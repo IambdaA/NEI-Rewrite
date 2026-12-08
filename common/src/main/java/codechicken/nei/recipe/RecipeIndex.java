@@ -5,7 +5,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 
+import codechicken.nei.Lang;
 import codechicken.nei.NotEnoughItems;
 import codechicken.nei.Presets;
 import codechicken.nei.item.RecipeRemoval;
@@ -25,9 +27,13 @@ import net.minecraft.world.item.crafting.display.SlotDisplayContext;
  */
 public final class RecipeIndex {
 
-    /** {@code catalysts}: the recipes a machine can make, by the machine (NEI's catalyst handler of a usage lookup). */
-    private record Index(Map<Item, List<RecipeView>> outputs, Map<Item, List<RecipeView>> inputs,
-            Map<Item, List<RecipeView>> catalysts, int total, List<RecipeView> crafting) {}
+    /**
+     * {@code catalysts}: the recipes a machine can make, by the machine (NEI's catalyst handler of a usage lookup).
+     * {@code byRecipe}: the views made from each recipe of the game's recipe list, by its id.
+     */
+    private record Index(VariantIndex<Item, RecipeView> outputs, VariantIndex<Item, RecipeView> inputs,
+            Map<Item, List<RecipeView>> catalysts, int total, List<RecipeView> crafting, List<RecipeView> all,
+            Map<net.minecraft.resources.ResourceKey<?>, List<RecipeView>> byRecipe) {}
 
     private static volatile Index index;
 
@@ -35,9 +41,84 @@ public final class RecipeIndex {
 
     private static volatile int revision;
 
-    public static void invalidate() {
+    // Built on a background thread, started on the first client tick in a world (prewarm): in a big pack (All the Mods 9
+    // Expert: 364,000 JEI recipes) reading every recipe takes close to a minute, and doing that on the client thread made
+    // a single-player world time out. A lookup made before the index is ready answers with no recipes at once and says
+    // so on screen; revision() changes when it is ready. The client thread never builds the index itself.
+
+    /** What a lookup answers while the index is being built. */
+    private static final Index EMPTY = new Index(VariantIndex.empty(), VariantIndex.empty(), Map.of(), 0, List.of(), List.of(), Map.of());
+
+    // client thread only
+    private static CompletableFuture<Index> pending;
+    private static int pendingRevision;
+    /** Builds one index at a time, in order (the JEI bridge reads JEI's tables while it builds). */
+    private static final java.util.concurrent.ExecutorService BUILDER = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        final Thread t = new Thread(r, "NEI recipe index");
+        t.setDaemon(true);
+        t.setPriority(Thread.NORM_PRIORITY - 1);
+        return t;
+    });
+
+    public static synchronized void invalidate() {
         index = null;
         revision++;
+    }
+
+    /** True once the index is built (a lookup then answers from it). */
+    public static boolean ready() {
+        return index != null;
+    }
+
+    /** Called every client tick: starts building the index in the background as soon as there is a world. */
+    public static void prewarm() {
+        if (Minecraft.getInstance().level == null) return;
+        RecipeSources.applyNextTick();
+        if (index == null && !RecipeSources.waiting()) start(); // JEI still loading: build once it is here
+    }
+
+    /** Makes the built index the current one, unless the recipes changed while it was being built. */
+    private static synchronized boolean publish(Index built, int builtFor) {
+        if (builtFor != revision) return false;
+        index = built;
+        revision++;
+        return true;
+    }
+
+    /** Starts the background build for the current recipes (once per revision); null without a world. */
+    private static CompletableFuture<Index> start() {
+        final var level = Minecraft.getInstance().level;
+        if (level == null) return null;
+        final int rev = revision;
+        if (pending != null && pendingRevision == rev) return pending;
+
+        final List<RecipeHolder<?>> recipes = ClientRecipes.all();
+        final ContextMap context = SlotDisplayContext.fromLevel(level);
+        final CompletableFuture<Index> job = new CompletableFuture<>();
+        BUILDER.execute(() -> {
+            for (int attempt = 1; ; attempt++) {
+                if (rev != revision) {
+                    job.complete(EMPTY); // the recipes changed while waiting: a newer build follows
+                    return;
+                }
+                try {
+                    final Index built = build(context, recipes);
+                    publish(built, rev);
+                    job.complete(built);
+                    return;
+                } catch (Throwable e) {
+                    // a mod's category or a reload racing the read: try once more here, never on the client thread
+                    NotEnoughItems.LOGGER.error("NEI could not build its recipe index in the background (attempt {} of 2)", attempt, e);
+                    if (attempt == 2) {
+                        job.completeExceptionally(e);
+                        return;
+                    }
+                }
+            }
+        });
+        pending = job;
+        pendingRevision = rev;
+        return job;
     }
 
     /** Changes whenever the index is dropped (new recipes arrived): what was worked out from it is stale. */
@@ -45,9 +126,62 @@ public final class RecipeIndex {
         return revision;
     }
 
+    /** Every recipe that makes the item, in any variant (a bookmark's recipe is found among them). */
     public static List<RecipeView> recipesFor(Item item) {
-        return get().outputs().getOrDefault(item, List.of());
+        return get().outputs().any(item);
     }
+
+    /**
+     * The recipes that make this stack: for an item JEI tells variants of (a potion's contents), those of its variant and
+     * those that make the plain item; otherwise every recipe of the item.
+     */
+    public static List<RecipeView> recipesFor(ItemStack stack) {
+        return get().outputs().get(stack.getItem(), variantOf(stack), exact(stack));
+    }
+
+    /** The recipes that use this stack (variants as in {@link #recipesFor(ItemStack)}), with a machine's recipes. */
+    public static List<RecipeView> usesOf(ItemStack stack, boolean withCatalysts) {
+        final Index i = get();
+        if (exact(stack)) return i.inputs().get(stack.getItem(), variantOf(stack), true); // a bee or chemical is no machine
+        return withMade(i, i.inputs().get(stack.getItem(), variantOf(stack)), stack.getItem(), withCatalysts);
+    }
+
+    /** True if {@link #recipesFor(ItemStack)} or {@link #usesOf(ItemStack, boolean)} would find something. */
+    public static boolean any(ItemStack stack, boolean uses, boolean withCatalysts) {
+        final Index i = get();
+        final String variant = variantOf(stack);
+        if (exact(stack)) return (uses ? i.inputs() : i.outputs()).has(stack.getItem(), variant, true);
+        if (!uses) return i.outputs().has(stack.getItem(), variant);
+        return i.inputs().has(stack.getItem(), variant)
+                || withCatalysts && !i.catalysts().getOrDefault(stack.getItem(), List.of()).isEmpty();
+    }
+
+    /**
+     * What tells this stack apart from other stacks of its item in the index: JEI's subtype ("" without one). A stack with
+     * no components (NBT on 1.20.1) is the plain item. Only an item with a JEI subtype interpreter has variants, so damage, a
+     * name or enchantments on a tool change nothing.
+     */
+    public static String variantOf(ItemStack stack) {
+        if (stack.isEmpty() || SHARED.contains(stack.getItem())) return "";
+        if (stack.isEmpty() || stack.getComponentsPatch().isEmpty()) return "";
+        return VariantIndex.variant(stack.getItem(), codechicken.nei.item.FluidDisplay.subtypeOf(stack), SHARED);
+    }
+
+    /**
+     * A carrier (a JEI ingredient that is no item, such as a bee or a chemical, in a glass bottle) finds only the recipes
+     * that list that ingredient: a plain glass bottle is another thing, not "any variant" of it.
+     */
+    private static boolean exact(ItemStack stack) {
+        return codechicken.nei.item.IngredientCarrier.is(stack);
+    }
+
+    /**
+     * Items whose kinds share one list of recipes although JEI tells them apart. As in GTNH NEI, every enchanted book finds
+     * every book recipe (its books differ only by NBT, and NEI matches by item and damage). JEI's shield interpreter reads
+     * banner patterns: a patterned shield keeps the shield's recipes, as before the index knew about variants.
+     */
+    private static final Set<Item> SHARED = Set.of(net.minecraft.world.item.Items.ENCHANTED_BOOK,
+            net.minecraft.world.item.Items.SHIELD);
 
     public static List<RecipeView> usesOf(Item item) {
         return usesOf(item, true);
@@ -59,7 +193,10 @@ public final class RecipeIndex {
      */
     public static List<RecipeView> usesOf(Item item, boolean withCatalysts) {
         final Index i = get();
-        final List<RecipeView> uses = i.inputs().getOrDefault(item, List.of());
+        return withMade(i, i.inputs().any(item), item, withCatalysts);
+    }
+
+    private static List<RecipeView> withMade(Index i, List<RecipeView> uses, Item item, boolean withCatalysts) {
         final List<RecipeView> made = withCatalysts ? i.catalysts().getOrDefault(item, List.of()) : List.of();
         if (made.isEmpty()) return uses;
         final List<RecipeView> all = new ArrayList<>(uses);
@@ -73,8 +210,8 @@ public final class RecipeIndex {
     public static Map<String, Map.Entry<RecipeView, Integer>> types() {
         final Map<String, java.util.Set<RecipeView>> seen = new java.util.TreeMap<>();
         final Index i = get();
-        for (Map<Item, List<RecipeView>> map : List.of(i.outputs(), i.inputs())) {
-            for (List<RecipeView> views : map.values()) {
+        for (VariantIndex<Item, RecipeView> map : List.of(i.outputs(), i.inputs())) {
+            for (List<RecipeView> views : map.lists()) {
                 for (RecipeView v : views) {
                     seen.computeIfAbsent(v.title(), k -> java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>())).add(v);
                 }
@@ -83,6 +220,11 @@ public final class RecipeIndex {
         final Map<String, Map.Entry<RecipeView, Integer>> out = new java.util.LinkedHashMap<>();
         for (var e : seen.entrySet()) out.put(e.getKey(), Map.entry(e.getValue().iterator().next(), e.getValue().size()));
         return out;
+    }
+
+    /** Every recipe once, in index order (NEI's "All Handler Recipes" dump). */
+    public static List<RecipeView> allViews() {
+        return get().all();
     }
 
     /** Every crafting-table recipe (shaped or shapeless), for the craftables panel. */
@@ -94,10 +236,81 @@ public final class RecipeIndex {
         return get().total();
     }
 
+    /** The views NEI made from the game's recipe with this id (a recipe holder's {@code id()}); empty if none. */
+    public static List<RecipeView> viewsOfRecipe(net.minecraft.resources.ResourceKey<?> id) {
+        return get().byRecipe().getOrDefault(id, List.of());
+    }
+
+    /**
+     * The id of the game's crafting recipe ({@code CraftingRecipe}, as vanilla and most mods register them) this view was made
+     * from, or null for a view from another source (a JEI plugin, a machine). Autocrafting at the server names the recipe by it.
+     */
+    public static net.minecraft.resources.Identifier craftingRecipeId(RecipeView view) {
+        if (view.crafting() == RecipeView.Crafting.NONE) return null;
+        for (var entry : get().byRecipe().entrySet()) {
+            for (RecipeView v : entry.getValue()) {
+                if (v != view) continue;
+                final var key = entry.getKey();
+                if (!key.registry().equals(net.minecraft.core.registries.Registries.RECIPE.identifier())) return null;
+                for (RecipeHolder<?> holder : ClientRecipes.all()) {
+                    if (holder.id().equals(key)) {
+                        return holder.value() instanceof net.minecraft.world.item.crafting.CraftingRecipe ? key.identifier() : null;
+                    }
+                }
+                return null;
+            }
+        }
+        return null;
+    }
+
     private static Index get() {
         Index i = index;
-        if (i == null) index = i = build();
-        return i;
+        if (i != null) return i;
+        if (!Minecraft.getInstance().isSameThread()) return EMPTY;
+        if (RecipeSources.waiting()) {
+            stillReading();
+            return EMPTY;
+        }
+
+        final CompletableFuture<Index> job = start();
+        if (job == null) return EMPTY;
+        // No waiting here: the first lookup used to block the game for up to 2 s, and a failed build used to run again on
+        // this thread (close to a minute in a big pack). Both builds failing leaves no recipes until the next reload.
+        if (job.isCompletedExceptionally()) failed();
+        else stillReading();
+        return EMPTY;
+    }
+
+    private static long lastNotice;
+
+    /** Tells the player the recipes could not be read, at most every 3 seconds. */
+    private static void failed() {
+        final long now = System.currentTimeMillis();
+        if (now - lastNotice < 3000) return;
+        lastNotice = now;
+        final var gui = Minecraft.getInstance().gui;
+        if (gui != null) {
+            gui.setOverlayMessage(Lang.of(
+                    "nei.index.read_failed"), false);
+        }
+    }
+
+    /** Tells the player the recipes are not there yet, at most every 3 seconds. */
+    private static void stillReading() {
+        final long now = System.currentTimeMillis();
+        if (now - lastNotice < 3000) return;
+        lastNotice = now;
+        final var gui = Minecraft.getInstance().gui;
+        if (gui != null) {
+            gui.setOverlayMessage(Lang.of(
+                    "nei.index.still_reading"), false);
+        }
+    }
+
+    /** False if NEI's "Remove" presets take this recipe out (a view made outside the index, such as a focus lookup's). */
+    public static boolean kept(RecipeView view) {
+        final Set<String> removed = Presets.removedIds();
+        return removed.isEmpty() || keepRecipe(view, removed);
     }
 
     /** NEI's "Remove" presets: see {@link RecipeRemoval#keep}. */
@@ -126,20 +339,18 @@ public final class RecipeIndex {
         return true;
     }
 
-    private static Index build() {
-        final Map<Item, List<RecipeView>> outputs = new HashMap<>();
-        final Map<Item, List<RecipeView>> inputs = new HashMap<>();
+    private static Index build(ContextMap context, List<RecipeHolder<?>> recipes) {
+        final VariantIndex<Item, RecipeView> outputs = new VariantIndex<>();
+        final VariantIndex<Item, RecipeView> inputs = new VariantIndex<>();
         final Map<Item, List<RecipeView>> catalysts = new HashMap<>();
         final List<RecipeView> crafting = new ArrayList<>();
+        final List<RecipeView> all = new ArrayList<>();
+        final Map<net.minecraft.resources.ResourceKey<?>, List<RecipeView>> byRecipe = new HashMap<>();
         int total = 0;
 
-        final var level = Minecraft.getInstance().level;
-        if (level == null) return new Index(outputs, inputs, catalysts, 0, crafting);
-
         final Set<String> removedIds = Presets.removedIds();
-        final ContextMap context = SlotDisplayContext.fromLevel(level);
 
-        for (RecipeHolder<?> holder : ClientRecipes.all()) {
+        for (RecipeHolder<?> holder : recipes) {
             final List<RecipeDisplay> displays;
             try {
                 displays = holder.value().display();
@@ -153,17 +364,17 @@ public final class RecipeIndex {
                     if (view == null) continue;
                     if (!removedIds.isEmpty() && !keepRecipe(view, removedIds)) continue;
                     total++;
+                    all.add(view);
+                    byRecipe.computeIfAbsent(holder.id(), k -> new ArrayList<>()).add(view);
                     if (view.crafting() != RecipeView.Crafting.NONE) crafting.add(view);
 
                     for (SlotView slot : view.slots()) {
-                        final Map<Item, List<RecipeView>> target = slot.output() ? outputs : inputs;
+                        final VariantIndex<Item, RecipeView> target = slot.output() ? outputs : inputs;
                         if (!slot.output() && !slot.indexed()) continue;
                         if (wildcardFluids(slot)) continue; // "any fluid" slot (a machine that takes or makes every fluid): not a recipe of each one
 
                         for (ItemStack option : slot.options()) {
-                            final List<RecipeView> list = target.computeIfAbsent(option.getItem(), k -> new ArrayList<>());
-                            // the same recipe is added once per matching slot; consecutive duplicates are the same view
-                            if (list.isEmpty() || list.get(list.size() - 1) != view) list.add(view);
+                            target.add(option.getItem(), variantOf(option), view);
                         }
                     }
                 } catch (RuntimeException e) {
@@ -174,25 +385,35 @@ public final class RecipeIndex {
 
         // Recipes from other sources (JEI bridge). Where a source exists, vanilla displays of modded machines that only
         // know their result (RecipeConverter cannot read their inputs) are dropped: the source has the full recipe.
+        // the sources may leave out what NEI drew itself (JEI's crafting, furnace ... recipes)
+        final Set<Object> ownIds = new java.util.HashSet<>();
+        for (var e : byRecipe.entrySet()) {
+            if (e.getValue().stream().anyMatch(v -> !resultOnly(v))) ownIds.add(e.getKey()); // result-only views may be dropped below
+        }
+        RecipeSources.setOwnIds(ownIds);
         final List<RecipeView> external = RecipeSources.all();
         if (!external.isEmpty()) {
             if (RecipeSources.anyComplete()) {
-                for (Map<Item, List<RecipeView>> map : List.of(outputs, inputs)) {
-                    for (List<RecipeView> views : map.values()) views.removeIf(RecipeIndex::resultOnly);
-                }
+                outputs.removeIf(RecipeIndex::resultOnly);
+                inputs.removeIf(RecipeIndex::resultOnly);
+                all.removeIf(RecipeIndex::resultOnly);
+                for (List<RecipeView> views : byRecipe.values()) views.removeIf(RecipeIndex::resultOnly);
             }
             for (RecipeView view : external) {
                 if (!removedIds.isEmpty() && !keepRecipe(view, removedIds)) continue;
+                // a source's view of a game recipe NEI has its own view of (the source's read can be from an earlier build)
+                final Object gameId = RecipeSources.gameIdOf(view); // non-null: a type NEI draws itself
+                if (gameId != null && !byRecipe.getOrDefault(gameId, List.of()).isEmpty()) continue;
                 total++;
+                all.add(view);
                 for (SlotView slot : view.slots()) {
                     if (!slot.output() && !slot.indexed()) continue;
-                    final Map<Item, List<RecipeView>> target = slot.output() ? outputs : inputs;
-                    for (ItemStack option : slot.options()) {
-                        final List<RecipeView> list = target.computeIfAbsent(option.getItem(), k -> new ArrayList<>());
-                        if (list.isEmpty() || list.get(list.size() - 1) != view) list.add(view);
-                    }
+                    final VariantIndex<Item, RecipeView> target = slot.output() ? outputs : inputs;
+                    for (ItemStack option : slot.options()) target.add(option.getItem(), variantOf(option), view);
                 }
-                // As in NEI, the "uses" of a machine are the recipes it can make
+                // As in NEI, the "uses" of a machine are the recipes it can make. Not for the types NEI draws itself:
+                // its own crafting and furnace recipes aren't listed there either
+                if (gameId != null) continue;
                 final List<ItemStack> allStations = new ArrayList<>(view.stations());
                 allStations.addAll(codechicken.nei.api.API.catalystsFor(view.title()));
                 for (ItemStack station : allStations) {
@@ -202,9 +423,11 @@ public final class RecipeIndex {
             }
         }
 
+        outputs.finish();
+        inputs.finish();
         NotEnoughItems.LOGGER.info("NEI indexed {} recipe displays; fluids with recipes: {}, with uses: {}", total,
-                outputs.keySet().stream().filter(codechicken.nei.item.FluidDisplay::isFluidItem).count(),
-                inputs.keySet().stream().filter(codechicken.nei.item.FluidDisplay::isFluidItem).count());
-        return new Index(outputs, inputs, catalysts, total, crafting);
+                outputs.keys().stream().filter(codechicken.nei.item.FluidDisplay::isFluidItem).count(),
+                inputs.keys().stream().filter(codechicken.nei.item.FluidDisplay::isFluidItem).count());
+        return new Index(outputs, inputs, catalysts, total, crafting, all, byRecipe);
     }
 }

@@ -36,6 +36,8 @@ public final class NeoPlatform implements Platform {
     @Override
     public int toolDamagePerCraft(net.minecraft.world.item.ItemStack stack) {
         if (!stack.isDamageableItem() || !staysInGrid(stack)) return 0;
+        final int gt = Platform.gregTechDamagePerCraft(stack);
+        if (gt > 0) return gt;
         final net.minecraft.world.item.ItemStackTemplate rest = stack.getItem().getCraftingRemainder(stack);
         return Math.max(1, rest.create().getDamageValue() - stack.getDamageValue());
     }

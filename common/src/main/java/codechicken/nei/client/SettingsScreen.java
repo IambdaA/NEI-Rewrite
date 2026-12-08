@@ -2,6 +2,7 @@ package codechicken.nei.client;
 
 import codechicken.nei.Cfg;
 import codechicken.nei.ItemList;
+import codechicken.nei.Lang;
 import codechicken.nei.NEIConfig;
 import codechicken.nei.item.ColorMath;
 import codechicken.nei.item.SortOrder;
@@ -99,7 +100,7 @@ final class SettingsScreen extends Screen {
     }
 
     private SettingsScreen(Screen parent, String page) {
-        super(Component.literal(page == null ? "NEI Options" : NEIConfig.SECTIONS.getOrDefault(page, page)));
+        super(Component.literal(page == null ? Lang.get("nei.settings.title") : NEIConfig.sectionName(page, page)));
         this.parent = parent;
         this.page = page;
         this.sorter = "inventory.itemsort".equals(page);
@@ -297,22 +298,22 @@ final class SettingsScreen extends Screen {
 
     /** NEI's OptionIntegerField: wide enough for the biggest value, at least 60, at most what the label leaves. */
     private int boxW(Font font, NEIConfig.Option o) {
-        if (o.kind() == NEIConfig.Kind.TEXT) return Math.max(60, rowW() - font.width(o.label()) - 26);
+        if (o.kind() == NEIConfig.Kind.TEXT) return Math.max(60, rowW() - font.width(o.labelText()) - 26);
         final int maxInput = font.width(String.valueOf(o.max())) + 32;
-        return Math.max(60, Math.min(maxInput, rowW() - font.width(o.label())) - 16);
+        return Math.max(60, Math.min(maxInput, rowW() - font.width(o.labelText())) - 16);
     }
 
     /** The width NEI's text field would have: a number field fits its biggest value, a text field what the label leaves. */
     private int stubBoxW(Font font, NEIConfig.Option o) {
         final int maxInput = o.max() > 0 ? font.width(String.valueOf(o.max())) + 32 : rowW();
-        return Math.max(60, Math.min(maxInput, rowW() - font.width(o.label())) - 16);
+        return Math.max(60, Math.min(maxInput, rowW() - font.width(o.labelText())) - 16);
     }
 
     /** A text field that cannot be used: the vanilla field's frame, NEI's default value in grey. */
     private void drawStubField(GuiGraphicsExtractor g, Font font, NEIConfig.Option o, int top) {
         final int w = stubBoxW(font, o);
         final int x = rowX() + rowW() - w;
-        g.text(font, Component.literal(crop(font, o.label(), x - rowX() - 10)), rowX() + 10, top + 6, 0xFF808080, true);
+        g.text(font, Component.literal(crop(font, o.labelText(), x - rowX() - 10)), rowX() + 10, top + 6, 0xFF808080, true);
         g.fill(x, top, x + w, top + 20, 0xFF555555);
         g.fill(x + 1, top + 1, x + w - 1, top + 19, 0xFF000000);
         g.text(font, Component.literal(crop(font, buttonText(o), w - 8)), x + 4, top + 6, 0xFF707070, false);
@@ -334,21 +335,21 @@ final class SettingsScreen extends Screen {
             case BOOL -> {
                 final String[] text = NEIConfig.BOOL_TEXT.get(o.value());
                 final boolean on = this.<Boolean>get(o);
-                yield text != null ? text[on ? 0 : 1] : on ? "Yes" : "No";
+                yield Lang.get(text != null ? text[on ? 0 : 1] : on ? "nei.options.value.yes" : "nei.options.value.no");
             }
             case CHOICE -> {
                 final String[] names = NEIConfig.CHOICES.get(o.value());
-                yield names[Math.max(0, Math.min(names.length - 1, this.<Integer>get(o)))];
+                yield Lang.get(names[Math.max(0, Math.min(names.length - 1, this.<Integer>get(o)))]);
             }
             case COLOR -> ColorMath.hex(parse(o));
-            case MODE -> NEIConfig.MODE_NAMES[NEIConfig.cheatMode()];
-            case ACTION, STUB, STUB_FIELD -> NEIConfig.STUB_TEXT.getOrDefault(o, "");
+            case MODE -> Lang.get(NEIConfig.MODE_NAMES[NEIConfig.cheatMode()]);
+            case ACTION, STUB, STUB_FIELD -> Lang.get(NEIConfig.STUB_TEXT.getOrDefault(o, ""));
             case INT, SET, TEXT -> "";
         };
     }
 
     private int buttonW(Font font, NEIConfig.Option o) {
-        if (o.label().isEmpty()) return rowW(); // an option without a prefix: the button takes the whole row (NEI)
+        if (o.labelText().isEmpty()) return rowW(); // an option without a prefix: the button takes the whole row (NEI)
         final int min = o.kind() == NEIConfig.Kind.COLOR ? 80 : 60;
         return Math.max(min, font.width(buttonText(o)) + 8);
     }
@@ -369,7 +370,7 @@ final class SettingsScreen extends Screen {
 
     private List<Component> drawSet(GuiGraphicsExtractor g, Font font, NEIConfig.Option o, int top, int mx, int my,
             boolean live, List<Component> tip) {
-        g.text(font, Component.literal(o.label()), rowX() + 10, top + 6, 0xFFFFFFFF, true);
+        g.text(font, Component.literal(o.labelText()), rowX() + 10, top + 6, 0xFFFFFFFF, true);
         final String[][] items = NEIConfig.SET_ITEMS.get(o.value());
         final List<String> on = NEIConfig.entries((Cfg.StringValue) o.value());
         List<Component> result = tip;
@@ -378,11 +379,11 @@ final class SettingsScreen extends Screen {
             final int bx = setX(items.length) + k * 24;
             Draw.neiButton(g, bx, top, 20, 20, on.contains(items[k][0]) ? 1 : 0);
             setIcon(g, items[k][0], bx, top);
-            if (live && Draw.in(mx, my, bx, top, 20, 20)) result = List.of(Component.literal(items[k][1]));
+            if (live && Draw.in(mx, my, bx, top, 20, 20)) result = List.of(Component.literal(Lang.get(items[k][1])));
         }
         if (live && Draw.in(mx, my, rowX() + 4, top + 4, 50, 20)) { // NEI: the label's own tip
             result = new ArrayList<>();
-            for (String l : ZoomMath.wrap(o.tip(), 260, font::width)) result.add(Component.literal(l));
+            for (String l : ZoomMath.wrap(o.tipText(), 260, font::width)) result.add(Component.literal(l));
         }
         return result;
     }
@@ -462,14 +463,14 @@ final class SettingsScreen extends Screen {
                 if (top + 20 < AREA_Y || top > AREA_Y + areaH()) continue;
                 final Entry e = entries.get(i);
                 if (e.option() == null) {
-                    final String label = NEIConfig.SECTIONS.get(e.section());
+                    final String label = NEIConfig.sectionName(e.section(), e.section());
                     button(g, font, rowX(), top, rowW(), label, live && Draw.in(mx, my, rowX(), top, rowW(), 20));
                     continue;
                 }
                 final NEIConfig.Option o = e.option();
                 if (live && inWindow(mx, my) && Draw.in(mx, my, rowX(), top, rowW(), 20)) {
                     tip = new ArrayList<>();
-                    for (String l : ZoomMath.wrap(o.tip(), 260, font::width)) tip.add(Component.literal(l));
+                    for (String l : ZoomMath.wrap(o.tipText(), 260, font::width)) tip.add(Component.literal(l));
                 }
                 if (o.kind() == NEIConfig.Kind.STUB_FIELD) {
                     drawStubField(g, font, o, top);
@@ -480,7 +481,7 @@ final class SettingsScreen extends Screen {
                     continue;
                 }
                 if (field(o)) {
-                    g.text(font, Component.literal(o.label()), rowX() + 10, top + 6, 0xFFFFFFFF, true);
+                    g.text(font, Component.literal(o.labelText()), rowX() + 10, top + 6, 0xFFFFFFFF, true);
                     final EditBox b = box(o);
                     final int w = boxW(font, o);
                     b.setWidth(w);
@@ -492,11 +493,34 @@ final class SettingsScreen extends Screen {
                 final int bw = buttonW(font, o);
                 final int bx = rowX() + rowW() - bw;
                 final boolean greyed = o.kind() == NEIConfig.Kind.STUB || disabled(o);
-                if (!o.label().isEmpty()) {
-                    g.text(font, Component.literal(crop(font, o.label(), bx - rowX() - 10)), rowX() + 10, top + 6,
+                if (!o.labelText().isEmpty()) {
+                    g.text(font, Component.literal(crop(font, o.labelText(), bx - rowX() - 10)), rowX() + 10, top + 6,
                             greyed ? 0xFF808080 : 0xFFFFFFFF, true);
                 }
                 final boolean hot = live && Draw.in(mx, my, bx, top, bw, 20);
+                if (live && NEIConfig.ACTION_RES.containsKey(o) && hot && inWindow(mx, my)) {
+                    final List<Component> warning = ItemIconDumper.warningTip(); // NEI: a big PNG dump needs Shift
+                    if (warning != null) tip = warning;
+                }
+                if (o.kind() == NEIConfig.Kind.ACTION && NEIConfig.ACTION_LEFT_TEXT.containsKey(o)) {
+                    // NEI's second dump button (Combined), left of the Dump button where a mode button would be
+                    final int lbx = bx - 66;
+                    final boolean leftHot = live && Draw.in(mx, my, lbx, top, 60, 20);
+                    Draw.neiButton(g, lbx, top, 60, 20, leftHot ? 2 : 1);
+                    final String leftText = Lang.get(NEIConfig.ACTION_LEFT_TEXT.get(o));
+                    g.text(font, Component.literal(leftText), lbx + (60 - font.width(leftText)) / 2, top + 6,
+                            leftHot ? 0xFFFFFFA0 : 0xFFE0E0E0, true);
+                }
+                if (o.kind() == NEIConfig.Kind.ACTION && NEIConfig.ACTION_RES.containsKey(o)
+                        && NEIConfig.ACTION_MODES.get(o).getAsInt() == ItemIconDumper.PNG) {
+                    // NEI's icon size button (PNG mode), left of the mode button
+                    final int rbx = bx - 132;
+                    final boolean resHot = live && Draw.in(mx, my, rbx, top, 60, 20);
+                    Draw.neiButton(g, rbx, top, 60, 20, resHot ? 2 : 1);
+                    final String resText = ItemIconDumper.resText();
+                    g.text(font, Component.literal(resText), rbx + (60 - font.width(resText)) / 2, top + 6,
+                            resHot ? 0xFFFFFFA0 : 0xFFE0E0E0, true);
+                }
                 if (o.kind() == NEIConfig.Kind.ACTION && NEIConfig.ACTION_MODES.containsKey(o)) {
                     // NEI's DataDumper mode button, 60 wide, 6 left of the Dump button
                     final int mbx = bx - 66;
@@ -541,15 +565,15 @@ final class SettingsScreen extends Screen {
         g.fill(bx + 1, by + 1, bx + 6, by + bh, 0xFF555555);
         g.fill(bx + 1, by + 1, bx + 5, by + bh - 1, 0xFFC6C6C6);
 
-        button(g, font, backX(), backY(), backW(), "Back", live && Draw.in(mx, my, backX(), backY(), backW(), 20));
+        button(g, font, backX(), backY(), backW(), Lang.get("nei.settings.back"), live && Draw.in(mx, my, backX(), backY(), backW(), 20));
 
         if (!sorter) { // GuiOptionList's worldButton: 60 x 16 at the top right. Per world overrides are not built.
             final int gx = width - 75;
+            final String global = Lang.get("nei.settings.global");
             Draw.neiButton(g, gx, 2, 60, 16, 0);
-            g.text(font, Component.literal("Global"), gx + (60 - font.width("Global")) / 2, 6, 0xFF707070, true);
+            g.text(font, Component.literal(global), gx + (60 - font.width(global)) / 2, 6, 0xFF707070, true);
             if (live && Draw.in(mx, my, gx, 2, 60, 16)) {
-                tip = List.of(Component.literal("Options apply to all worlds"),
-                        Component.literal("Not implemented in NEI Rewrite yet: per world overrides (the W buttons)."));
+                tip = List.of(Lang.of("nei.settings.global_tip"), Lang.of("nei.settings.global_tip2"));
             }
         }
 
@@ -577,9 +601,9 @@ final class SettingsScreen extends Screen {
         final SortSlot over = live ? sortAt(mx, my) : null;
         for (SortSlot s : sortSlots) if (s != dragged) drawSortSlot(g, font, s, over, partial);
         if (dragged != null) drawSortSlot(g, font, dragged, over, partial);
-        if (over != null && !dragging && SortOrder.tip(over.key) != null) {
+        if (over != null && !dragging && SortOrder.tipKey(over.key) != null) {
             final List<Component> tip = new ArrayList<>();
-            for (String l : ZoomMath.wrap(SortOrder.tip(over.key), 260, font::width)) tip.add(Component.literal(l));
+            for (String l : ZoomMath.wrap(Lang.get(SortOrder.tipKey(over.key)), 260, font::width)) tip.add(Component.literal(l));
             return tip;
         }
         return null;
@@ -588,7 +612,7 @@ final class SettingsScreen extends Screen {
     private void drawSortSlot(GuiGraphicsExtractor g, Font font, SortSlot s, SortSlot over, float partial) {
         final double y = s.ya + (s.y - s.ya) * partial;
         final int top = (int) Math.round(winY() - scrolled() + y);
-        button(g, font, winX(), top, winW(), SortOrder.label(s.key), over == s);
+        button(g, font, winX(), top, winW(), Lang.get(SortOrder.labelKey(s.key)), over == s);
     }
 
     private static double approachExp(double a, double b, double ratio, double cap) {
@@ -626,12 +650,12 @@ final class SettingsScreen extends Screen {
     }
 
     private void back() {
-        Minecraft.getInstance().setScreen(parent);
+        Screens.open(parent);
     }
 
     @Override
     public void onClose() {
-        Minecraft.getInstance().setScreen(root());
+        Screens.open(root());
     }
 
     @Override
@@ -719,7 +743,7 @@ final class SettingsScreen extends Screen {
             scrollClickY = -1;
         } else if (!sorter && inWindow(mx, my)) {
             final int slot = slotAt(my);
-            if (slot >= 0 && slot == pressSlot && button == pressButton) activate(slot, mx, my);
+            if (slot >= 0 && slot == pressSlot && button == pressButton) activate(slot, mx, my, button);
         }
         if (button == 0) dragging = false;
         pressSlot = -1;
@@ -728,7 +752,7 @@ final class SettingsScreen extends Screen {
     }
 
     /** A click that went down and up on the same row (GuiScrollSlot.slotClicked, then OptionButton.mouseClicked). */
-    private void activate(int slot, double mx, double my) {
+    private void activate(int slot, double mx, double my, int button) {
         final Entry e = entries.get(slot);
         final Font font = Minecraft.getInstance().font;
         final int top = rowTop(slot);
@@ -737,15 +761,15 @@ final class SettingsScreen extends Screen {
                 click();
                 final String key = e.section();
                 if ("world.highlight_tips".equals(key)) {
-                    Minecraft.getInstance().setScreen(new HighlightTipsScreen(this)); // NEI's GuiHighlightTips
+                    Screens.open(new HighlightTipsScreen(this)); // NEI's GuiHighlightTips
                 } else if ("world.panels".equals(key)) {
-                    Minecraft.getInstance().setScreen(new PanelSettingsScreen(this)); // NEI's GuiPanelSettings
+                    Screens.open(new PanelSettingsScreen(this)); // NEI's GuiPanelSettings
                 } else if ("world.presets".equals(key)) {
                     final Screen container = root(); // the presets window opens over the inventory
-                    Minecraft.getInstance().setScreen(container);
+                    Screens.open(container);
                     NEIClientEvents.openPresets(container);
                 } else {
-                    Minecraft.getInstance().setScreen(new SettingsScreen(this, key));
+                    Screens.open(new SettingsScreen(this, key));
                 }
             }
             return;
@@ -758,6 +782,20 @@ final class SettingsScreen extends Screen {
             return;
         }
         final int bw = buttonW(font, o);
+        if (o.kind() == NEIConfig.Kind.ACTION && NEIConfig.ACTION_LEFT_TEXT.containsKey(o)
+                && Draw.in(mx, my, rowX() + rowW() - bw - 66, top, 60, 20)) {
+            NEIConfig.ACTIONS_LEFT.getOrDefault(o, () -> {}).run();
+            click();
+            return;
+        }
+        if (o.kind() == NEIConfig.Kind.ACTION && NEIConfig.ACTION_RES.containsKey(o)
+                && NEIConfig.ACTION_MODES.get(o).getAsInt() == ItemIconDumper.PNG
+                && Draw.in(mx, my, rowX() + rowW() - bw - 132, top, 60, 20)) {
+            ItemIconDumper.cycleRes(button == 1 ? -1 : 1); // NEI: left forward, right backward
+            NEIConfig.changed();
+            click();
+            return;
+        }
         if (o.kind() == NEIConfig.Kind.ACTION && NEIConfig.ACTION_MODES.containsKey(o)
                 && Draw.in(mx, my, rowX() + rowW() - bw - 66, top, 60, 20)) {
             final Cfg.IntValue mode = NEIConfig.ACTION_MODES.get(o);
@@ -774,7 +812,7 @@ final class SettingsScreen extends Screen {
                 set(o, (this.<Integer>get(o) + 1) % NEIConfig.CHOICES.get(o.value()).length);
                 ItemList.refilter(); // the search modes change what the current search finds
             }
-            case COLOR -> picker.open(NEIConfig.SECTIONS.getOrDefault(o.section(), "NEI Options") + ": " + o.label(),
+            case COLOR -> picker.open(NEIConfig.sectionName(o.section(), Lang.get("nei.settings.title")) + ": " + o.labelText(),
                     parse(o), hex -> set(o, hex));
             case ACTION -> NEIConfig.ACTIONS.getOrDefault(o, () -> {}).run();
             default -> { }

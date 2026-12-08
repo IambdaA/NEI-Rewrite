@@ -6,6 +6,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import codechicken.nei.client.ClientHooks;
+import codechicken.nei.client.Screens;
 import net.minecraft.client.KeyboardHandler;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -18,7 +19,7 @@ public abstract class KeyboardHandlerMixin {
     @Inject(method = "charTyped", at = @At("HEAD"), cancellable = true)
     private void nei$charTyped(long window, CharacterEvent event, CallbackInfo ci) {
         final Minecraft mc = Minecraft.getInstance();
-        final Screen screen = mc.screen;
+        final Screen screen = Screens.current();
         if (screen != null && window == mc.getWindow().handle() && ClientHooks.charTyped(screen, event)) ci.cancel();
     }
 }

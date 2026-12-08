@@ -37,7 +37,10 @@ public final class TreeGraph {
         childrenOf.clear();
         childrenOf.putAll(math.childrenOf);
 
-        for (TreeSlot root : roots) computeSubtreeMissing(root);
+        final Map<TreeSlot, Boolean> memo = new HashMap<>();
+        for (TreeSlot root : roots) computeSubtreeMissing(root, memo);
+        // merged tree: a box that points at another box is missing what that box is missing
+        for (TreeSlot item : items) if (item.primary != null) computeSubtreeMissing(item, memo);
 
         for (Map.Entry<TreeSlot, List<TreeSlot>> entry : childrenOf.entrySet()) {
             if (entry.getValue().stream().anyMatch(child -> child.leftAmount != 0)) {
@@ -82,13 +85,21 @@ public final class TreeGraph {
         }
     }
 
-    private boolean computeSubtreeMissing(TreeSlot node) {
-        boolean hasMissing = !childrenOf.containsKey(node);
+    private boolean computeSubtreeMissing(TreeSlot node, Map<TreeSlot, Boolean> memo) {
+        final Boolean known = memo.get(node);
+        if (known != null) return known;
+        memo.put(node, false);
 
-        for (TreeSlot child : childrenOf.getOrDefault(node, Collections.emptyList())) {
-            hasMissing |= child.leftAmount != 0 && computeSubtreeMissing(child);
+        final List<TreeSlot> children = childrenOf.get(node);
+        boolean hasMissing = children == null && (node.primary == null || computeSubtreeMissing(node.primary, memo));
+
+        if (children != null) {
+            for (TreeSlot child : children) {
+                hasMissing |= child.leftAmount != 0 && computeSubtreeMissing(child, memo);
+            }
         }
 
+        memo.put(node, hasMissing);
         if (hasMissing) subtreeMissingCache.add(node);
         return hasMissing;
     }

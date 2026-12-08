@@ -1,5 +1,6 @@
 package codechicken.nei.recipe;
 
+import codechicken.nei.Lang;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 
@@ -69,10 +70,10 @@ public final class CraftingBridge {
             try {
                 return c.transfer(menu, player, view, max);
             } catch (RuntimeException e) {
-                return "Could not place the recipe";
+                return Lang.get("nei.transfer.place_failed");
             }
         }
         final Provider p = provider;
-        return p == null ? "No recipe transfer for this screen (needs JEI, or a mod that registers one)" : p.transfer(menu, player, view, max);
+        return p == null ? Lang.get("nei.transfer.no_handler") : p.transfer(menu, player, view, max);
     }
 }

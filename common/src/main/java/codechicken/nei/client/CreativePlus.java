@@ -96,7 +96,7 @@ public final class CreativePlus {
 
     /** NEI's {@code checkCreativeInv}: the extended inventory closes when creative+ ends (the button, or another gamemode). */
     public static void onTick() {
-        final Screen screen = Minecraft.getInstance().screen;
+        final Screen screen = Screens.current();
         if (isScreen(screen) && !active()) screen.onClose();
     }
 
@@ -109,7 +109,7 @@ public final class CreativePlus {
     /** NEI's {@code processCreativeCycling}: Ctrl + scroll with no screen open (it used to be a hotbar change). */
     public static boolean onScroll(double dy) {
         final Minecraft mc = Minecraft.getInstance();
-        if (!ctrlDown() || mc.screen != null || !active()) return false;
+        if (!ctrlDown() || Screens.current() != null || !active()) return false;
         if (dy == 0) return false;
         // NEI: the wheel up moved the hotbar selection back, which cycled the rows by -1
         NotEnoughItems.platform().sendToServer(new PlusPackets.Cycle(dy > 0 ? -1 : 1));

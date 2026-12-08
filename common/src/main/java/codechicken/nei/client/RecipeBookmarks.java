@@ -78,19 +78,32 @@ final class RecipeBookmarks {
     /** Like {@link #results(RecipeView, ItemStack)} with the wanted result as an id ("" for the first one, null for all). */
     static List<RecipeItem> resultsFor(RecipeView view, String onlyId) {
         final Map<String, Integer> counts = new LinkedHashMap<>();
+        // a chanced slot adds nothing to an item that also has a certain slot; an item with only chanced slots is chanced
+        final Set<String> chanced = new LinkedHashSet<>();
         for (SlotView s : view.slots()) {
             if (!s.output() || s.options().isEmpty() || s.options().get(0).isEmpty()) continue;
-            counts.merge(id(s.options().get(0)), Math.max(1, s.options().get(0).getCount()), Integer::sum);
+            final String sid = id(s.options().get(0));
+            final int n = Math.max(1, s.options().get(0).getCount());
+            if (s.chanced()) {
+                if (!counts.containsKey(sid)) {
+                    counts.put(sid, n);
+                    chanced.add(sid);
+                }
+            } else if (chanced.remove(sid)) {
+                counts.put(sid, n);
+            } else {
+                counts.merge(sid, n, Integer::sum);
+            }
         }
         if (onlyId != null && counts.size() > 1) {
             final String keep = !onlyId.isEmpty() && counts.containsKey(onlyId) ? onlyId
-                    : counts.keySet().iterator().next();
+                    : counts.keySet().stream().filter(k -> !chanced.contains(k)).findFirst().orElse(counts.keySet().iterator().next());
             final int count = counts.get(keep);
             counts.clear();
             counts.put(keep, count);
         }
         final List<RecipeItem> out = new ArrayList<>();
-        counts.forEach((k, v) -> out.add(new RecipeItem(k, v)));
+        counts.forEach((k, v) -> out.add(new RecipeItem(k, v, null, chanced.contains(k))));
         return out;
     }
 

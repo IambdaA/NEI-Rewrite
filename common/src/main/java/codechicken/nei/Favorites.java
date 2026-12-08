@@ -1,8 +1,6 @@
 package codechicken.nei;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -42,15 +40,19 @@ public final class Favorites {
         boolean seeded = false;
         try {
             Path f = file;
-            if (!Files.exists(f)) { // a new world starts with a copy of the global ones
+            if (!SafeFile.exists(f)) { // a new world starts with a copy of the global ones
                 f = HistoryFile.plainFile("favorites");
-                seeded = !f.equals(file) && Files.exists(f);
+                seeded = !f.equals(file) && SafeFile.exists(f);
             }
-            if (Files.exists(f)) {
-                for (String line : Files.readAllLines(f, StandardCharsets.UTF_8)) {
+            if (SafeFile.exists(f)) {
+                int bad = 0;
+                for (String line : SafeFile.readLines(f)) {
+                    if (line.isBlank()) continue;
                     final String[] parts = line.trim().split("\\s+");
                     if (parts.length == 2 && !parts[0].startsWith("#")) BY_ITEM.put(parts[0], parts[1]);
+                    else if (!parts[0].startsWith("#")) bad++;
                 }
+                if (bad > 0) SafeFile.backupUnreadable(f); // the next save drops those lines (GTNH NEI keeps a copy too)
             }
         } catch (IOException e) {
             NotEnoughItems.LOGGER.warn("Could not read favorites: {}", e.toString());
@@ -61,11 +63,7 @@ public final class Favorites {
     private static void save() {
         final List<String> lines = new ArrayList<>();
         for (Map.Entry<String, String> e : BY_ITEM.entrySet()) lines.add(e.getKey() + " " + e.getValue());
-        try {
-            Files.write(file(), lines, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            NotEnoughItems.LOGGER.warn("Could not save favorites: {}", e.toString());
-        }
+        SafeFile.writeLater(file(), lines);
     }
 
     /** The favorite recipe key of an item, or null (always null while the favorites are hidden, as in NEI). */

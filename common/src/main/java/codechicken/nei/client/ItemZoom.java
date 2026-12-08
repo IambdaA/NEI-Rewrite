@@ -2,6 +2,7 @@ package codechicken.nei.client;
 
 import com.mojang.blaze3d.platform.InputConstants;
 
+import codechicken.nei.Lang;
 import codechicken.nei.NEIConfig;
 import codechicken.nei.item.ZoomMath;
 import net.minecraft.client.Minecraft;
@@ -88,7 +89,7 @@ final class ItemZoom {
 
         if (NEIConfig.ZOOM_ENABLED.getAsBoolean() && NEIConfig.ZOOM_HELP.getAsBoolean()
                 && !NEIKeys.ZOOM_TOGGLE.isUnbound()) {
-            final String help = Component.translatable("nei.itemzoom.toggle", "Shift + " + NEIKeys.name(NEIKeys.ZOOM_TOGGLE))
+            final String help = Component.translatable("nei.itemzoom.toggle", Lang.get("nei.zoom.shift_key", NEIKeys.name(NEIKeys.ZOOM_TOGGLE)))
                     .getString();
             int y = below + 10 + shift;
             for (String line : ZoomMath.wrap(help, place.availableWidth, font::width)) {

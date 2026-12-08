@@ -19,6 +19,8 @@ public final class NotEnoughItems {
 
     public static void init(Platform p) {
         platform = p;
+        // only called while a chain is worked out, which happens on the client
+        codechicken.nei.bookmark.ChainMath.usesPerTool = id -> codechicken.nei.client.BookmarkPanel.usesPerTool(id);
     }
 
     public static Platform platform() {

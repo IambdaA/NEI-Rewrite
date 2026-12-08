@@ -1,5 +1,6 @@
 package codechicken.nei.client;
 
+import codechicken.nei.Lang;
 import codechicken.nei.NEIConfig;
 import codechicken.nei.NotEnoughItems;
 import codechicken.nei.net.CheatPackets;
@@ -29,7 +30,7 @@ final class Magnet {
     static void toggle() {
         final var player = Minecraft.getInstance().player;
         if (!available()) { // NEI toggles only with its server counterpart
-            if (player != null) player.sendSystemMessage(Component.literal("The magnet needs NEI Rewrite on the server."));
+            if (player != null) player.sendSystemMessage(Lang.of("nei.magnet.needs_server"));
             return;
         }
         final boolean now = !on();

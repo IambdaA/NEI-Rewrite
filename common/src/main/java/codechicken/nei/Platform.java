@@ -29,9 +29,47 @@ public interface Platform {
         return rest != null && rest.item().value() == stack.getItem();
     }
 
-    /** How much durability one craft takes from a tool that stays in the grid (0: not such a tool). */
+    /** GregTech's methods per item class, found once (see gregTechDamagePerCraft). An empty array: not a GregTech tool. */
+    java.util.Map<Class<?>, java.lang.reflect.Method[]> GREGTECH_METHODS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * The durability one craft takes from a GregTech tool, as GregTech's own stats say: a fixed number. GregTech's crafting
+     * remainder is rolled per craft and per player (usually 0, so the difference is 1). 0: not a GregTech tool, or it did not
+     * say. Reflection only, as GregTech is not compiled against.
+     */
+    static int gregTechDamagePerCraft(net.minecraft.world.item.ItemStack stack) {
+        try {
+            final Object item = stack.getItem();
+            final java.lang.reflect.Method[] methods =
+                    GREGTECH_METHODS.computeIfAbsent(item.getClass(), Platform::findGregTechMethods);
+            if (methods.length == 0) return 0;
+            final Object stats = methods[0].invoke(item);
+            if (stats == null) return 0;
+            return Math.max(0, (Integer) methods[1].invoke(stats, stack));
+        } catch (Throwable t) {
+            return 0;
+        }
+    }
+
+    /** The item's getToolStats and the stats' getToolDamagePerCraft (interface defaults included); empty when either is missing. */
+    private static java.lang.reflect.Method[] findGregTechMethods(Class<?> itemClass) {
+        try {
+            final java.lang.reflect.Method stats = itemClass.getMethod("getToolStats");
+            return new java.lang.reflect.Method[] {
+                    stats, stats.getReturnType().getMethod("getToolDamagePerCraft", net.minecraft.world.item.ItemStack.class) };
+        } catch (Throwable t) {
+            return new java.lang.reflect.Method[0];
+        }
+    }
+
+    /**
+     * How much durability one craft takes from a tool that stays in the grid (0: not such a tool). GregTech's own number comes
+     * first: its crafting remainder is rolled per craft and per player, so it is not the number to measure.
+     */
     default int toolDamagePerCraft(net.minecraft.world.item.ItemStack stack) {
         if (!stack.isDamageableItem() || !staysInGrid(stack)) return 0;
+        final int gt = gregTechDamagePerCraft(stack);
+        if (gt > 0) return gt;
         final net.minecraft.world.item.ItemStackTemplate rest = stack.getItem().getCraftingRemainder();
         return Math.max(1, rest.create().getDamageValue() - stack.getDamageValue());
     }

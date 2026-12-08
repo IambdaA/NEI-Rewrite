@@ -149,7 +149,41 @@ public final class API {
     }
 
 
+    /**
+     * Hides items while the game runs, until {@link #unhideItems} brings them back (another mod taking items out of a
+     * recipe viewer's list, e.g. JEI's {@code removeIngredientsAtRuntime}). An item counts as hidden in every form with the
+     * same subtype (what JEI tells kinds apart by, such as an NTM fluid icon's fluid), not only with the same components.
+     */
+    public static void hideItems(java.util.Collection<ItemStack> items) {
+        boolean changed = false;
+        for (ItemStack s : items) {
+            if (s.isEmpty()) continue;
+            changed |= RUNTIME_HIDDEN.computeIfAbsent(s.getItem(), k -> java.util.concurrent.ConcurrentHashMap.newKeySet())
+                    .add(codechicken.nei.item.FluidDisplay.listSubtypeOf(s));
+        }
+        if (changed && ItemList.isLoaded()) ItemList.refilter();
+    }
+
+    /** Shows items again that {@link #hideItems} hid. */
+    public static void unhideItems(java.util.Collection<ItemStack> items) {
+        boolean changed = false;
+        for (ItemStack s : items) {
+            final java.util.Set<String> subtypes = s.isEmpty() ? null : RUNTIME_HIDDEN.get(s.getItem());
+            if (subtypes == null) continue;
+            changed |= subtypes.remove(codechicken.nei.item.FluidDisplay.listSubtypeOf(s));
+            if (subtypes.isEmpty()) RUNTIME_HIDDEN.remove(s.getItem());
+        }
+        if (changed && ItemList.isLoaded()) ItemList.refilter();
+    }
+
+    private static final java.util.Map<net.minecraft.world.item.Item, java.util.Set<String>> RUNTIME_HIDDEN =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     public static boolean hides(ItemEntry e) {
+        if (!RUNTIME_HIDDEN.isEmpty()) {
+            final java.util.Set<String> subtypes = RUNTIME_HIDDEN.get(e.stack.getItem());
+            if (subtypes != null && subtypes.contains(codechicken.nei.item.FluidDisplay.listSubtypeOf(e.stack))) return true;
+        }
         for (ItemStack s : HIDDEN) if (ItemStack.isSameItemSameComponents(s, e.stack)) return true;
         for (ItemFilter f : HIDDEN_RULES) if (f.matches(e)) return true;
         return false;

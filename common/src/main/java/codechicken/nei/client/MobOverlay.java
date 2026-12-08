@@ -1,5 +1,6 @@
 package codechicken.nei.client;
 
+import codechicken.nei.Lang;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -58,8 +59,8 @@ final class MobOverlay {
         final var player = Minecraft.getInstance().player;
         if (player == null) return;
         // NEI's nei.chat.moboverlay.0 / .1: red "Off", dark green "On"
-        player.sendSystemMessage(Component.literal("Mob Spawning Overlay: ")
-                .append(Component.literal(enabled ? "On" : "Off").withStyle(style -> style.withColor(enabled ? 0x00AA00 : 0xFF5555))));
+        player.sendSystemMessage(Lang.of("nei.mobs.overlay")
+                .append(Lang.of(enabled ? "nei.mobs.on" : "nei.mobs.off").withStyle(style -> style.withColor(enabled ? 0x00AA00 : 0xFF5555))));
     }
     public static void onTick() {
         final Minecraft mc = Minecraft.getInstance();
@@ -99,7 +100,7 @@ final class MobOverlay {
             }
         } catch (RuntimeException e) {
             NotEnoughItems.LOGGER.warn("Mob spawn overlay failed, switching it off", e);
-            mc.player.sendSystemMessage(Component.literal("Mob spawn overlay failed: " + e));
+            mc.player.sendSystemMessage(Lang.of("nei.mobs.failed", String.valueOf(e)));
             on = false;
             CELLS.clear();
         }

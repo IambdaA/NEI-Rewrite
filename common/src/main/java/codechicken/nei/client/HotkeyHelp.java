@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import codechicken.nei.Bookmarks;
+import codechicken.nei.Lang;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -63,8 +64,24 @@ final class HotkeyHelp {
         if (glfwKey == 341 || glfwKey == 345) ctrlDown = pressed; // left / right control
     }
 
+    private static String shift(String key) {
+        return Lang.get("nei.hotkeys.with_shift", key);
+    }
+
+    private static String ctrl(String key) {
+        return Lang.get("nei.hotkeys.with_ctrl", key);
+    }
+
+    private static String ctrlShift(String key) {
+        return Lang.get("nei.hotkeys.with_ctrl_shift", key);
+    }
+
+    private static String shiftCtrl(String key) {
+        return Lang.get("nei.hotkeys.with_shift_ctrl", key);
+    }
+
     static String favoriteKeyName() {
-        return "SHIFT + " + NEIKeys.name(NEIKeys.FAVORITE_ITEM);
+        return shift(NEIKeys.name(NEIKeys.FAVORITE_ITEM));
     }
 
     /** Set by the recipe window each frame: the item under the mouse is a result of its recipe. */
@@ -100,79 +117,79 @@ final class HotkeyHelp {
         final List<Line> lines = new ArrayList<>();
         if (where == Where.SUBSET) {
             // NEI's SubsetWidget#handleHotkeys for a hovered item
-            if (codechicken.nei.NEIConfig.CHEAT_ENABLED.getAsBoolean()) lines.add(new Line("CTRL + LMB", "Give out an Item"));
-            if (SubsetMenu.searchByClick()) lines.add(new Line("SHIFT + LMB", "Search by Item"));
-            lines.add(new Line("LMB", "Show Item"));
-            lines.add(new Line("RMB", "Hide Item"));
+            if (codechicken.nei.NEIConfig.CHEAT_ENABLED.getAsBoolean()) lines.add(new Line(Lang.get("nei.hotkeys.ctrl_lmb"), Lang.get("nei.hotkeys.give_item")));
+            if (SubsetMenu.searchByClick()) lines.add(new Line(Lang.get("nei.hotkeys.shift_lmb"), Lang.get("nei.hotkeys.search_item")));
+            lines.add(new Line(Lang.get("nei.hotkeys.lmb"), Lang.get("nei.hotkeys.show_item")));
+            lines.add(new Line(Lang.get("nei.hotkeys.rmb"), Lang.get("nei.hotkeys.hide_item")));
         }
         if (where == Where.LIST && listGroupSize > 1) {
-            lines.add(new Line("ALT + LMB", (listGroupExpanded ? "Collapse Group (" : "Expand Group (") + listGroupSize + " items)"));
+            lines.add(new Line(Lang.get("nei.hotkeys.alt_lmb"), Lang.get(listGroupExpanded ? "nei.hotkeys.collapse_group" : "nei.hotkeys.expand_group", listGroupSize)));
         }
         if (where == Where.BOOKMARK) {
             // As in NEI: plain items only say "Remove Item"; recipe slots offer "Remove Recipe" with Shift
             final String key = NEIKeys.name(NEIKeys.BOOKMARK);
             if (slotType == 0) {
-                lines.add(new Line(key, "Remove Item"));
+                lines.add(new Line(key, Lang.get("nei.hotkeys.remove_item")));
             } else if (slotType == 2 || !slotOnlyResult) {
-                lines.add(new Line(key, "Remove Item"));
-                lines.add(new Line("SHIFT + " + key, "Remove Recipe"));
+                lines.add(new Line(key, Lang.get("nei.hotkeys.remove_item")));
+                lines.add(new Line(shift(key), Lang.get("nei.hotkeys.remove_recipe")));
             } else {
-                lines.add(new Line(key, "Remove Recipe"));
+                lines.add(new Line(key, Lang.get("nei.hotkeys.remove_recipe")));
             }
         } else if (where == Where.TREE || where == Where.TREE_ROOT) {
             // the tree window (NEI's GuiCraftingTree#handleHotkeys, then the shortcut handler's item lines)
             if (where == Where.TREE_ROOT) {
-                lines.add(new Line("CTRL + Scroll", "Change Quantity"));
-                lines.add(new Line("CTRL + ALT + Scroll", "Change Quantity with Multiplier"));
+                lines.add(new Line(Lang.get("nei.hotkeys.ctrl_scroll"), Lang.get("nei.hotkeys.change_quantity")));
+                lines.add(new Line(Lang.get("nei.hotkeys.ctrl_alt_scroll"), Lang.get("nei.hotkeys.change_quantity_multiplier")));
             }
             final String key = NEIKeys.name(NEIKeys.BOOKMARK);
-            lines.add(new Line(key, "Add Bookmark"));
-            lines.add(new Line("CTRL + " + key, "Add Bookmark with Count"));
+            lines.add(new Line(key, Lang.get("nei.hotkeys.add_bookmark")));
+            lines.add(new Line(ctrl(key), Lang.get("nei.hotkeys.add_bookmark_count")));
         } else {
             // NEI always offers "Add Bookmark" outside the bookmark panel, then the count / recipe variants
             final String key = NEIKeys.name(NEIKeys.BOOKMARK);
-            lines.add(new Line(key, "Add Bookmark"));
-            lines.add(new Line("CTRL + " + key, "Add Bookmark with Count"));
+            lines.add(new Line(key, Lang.get("nei.hotkeys.add_bookmark")));
+            lines.add(new Line(ctrl(key), Lang.get("nei.hotkeys.add_bookmark_count")));
             if (where == Where.LIST && hasFavoriteTree(stack)) {
-                lines.add(new Line("SHIFT + " + NEIKeys.name(NEIKeys.FAVORITE), "Save Recipe Tree"));
+                lines.add(new Line(shift(NEIKeys.name(NEIKeys.FAVORITE)), Lang.get("nei.hotkeys.save_tree")));
             }
-            if (where == Where.LIST) chatLine(lines, "Send Item to Chat");
+            if (where == Where.LIST) chatLine(lines, Lang.get("nei.hotkeys.chat_item"));
             if (where == Where.RECIPE) {
-                lines.add(new Line("CTRL + SHIFT + " + key, "Add Bookmark with Recipe & Count"));
-                lines.add(new Line("SHIFT + " + key, "Add Bookmark with Recipe"));
+                lines.add(new Line(ctrlShift(key), Lang.get("nei.hotkeys.add_bookmark_recipe_count")));
+                lines.add(new Line(shift(key), Lang.get("nei.hotkeys.add_bookmark_recipe")));
                 fillLines(lines, stack, null);
                 craftLines(lines);
-                chatLine(lines, "Send Item to Chat");
-                lines.add(new Line("CTRL + SHIFT + " + NEIKeys.name(NEIKeys.CHAT_LINK), "Send Recipe to Chat"));
-                if (recipeResult) lines.add(new Line("SHIFT + " + NEIKeys.name(NEIKeys.FAVORITE_ITEM), "Favorite Recipe for this Result"));
+                chatLine(lines, Lang.get("nei.hotkeys.chat_item"));
+                lines.add(new Line(ctrlShift(NEIKeys.name(NEIKeys.CHAT_LINK)), Lang.get("nei.hotkeys.chat_recipe")));
+                if (recipeResult) lines.add(new Line(shift(NEIKeys.name(NEIKeys.FAVORITE_ITEM)), Lang.get("nei.hotkeys.favorite_recipe_result")));
             }
         }
         if (where == Where.BOOKMARK) {
-            lines.add(new Line("CTRL + Scroll", "Change Quantity"));
-            lines.add(new Line("CTRL + ALT + Scroll", "Change Quantity with Multiplier"));
-            chatLine(lines, slotType == 0 ? "Send Item to Chat" : "Send Recipe to Chat");
+            lines.add(new Line(Lang.get("nei.hotkeys.ctrl_scroll"), Lang.get("nei.hotkeys.change_quantity")));
+            lines.add(new Line(Lang.get("nei.hotkeys.ctrl_alt_scroll"), Lang.get("nei.hotkeys.change_quantity_multiplier")));
+            chatLine(lines, Lang.get(slotType == 0 ? "nei.hotkeys.chat_item" : "nei.hotkeys.chat_recipe"));
             pullLines(lines);
             if (slotType != 2) fillLines(lines, stack, slotRecipeId);
             if (slotType != 2 && slotType != 0) craftLines(lines);
-            lines.add(new Line("SHIFT + LMB + Drag", "Move Position"));
-            if (slotAltToggle) lines.add(new Line("ALT + LMB", "Toggle Collapse/Expand"));
+            lines.add(new Line(Lang.get("nei.hotkeys.shift_lmb_drag"), Lang.get("nei.hotkeys.move_position")));
+            if (slotAltToggle) lines.add(new Line(Lang.get("nei.hotkeys.alt_lmb"), Lang.get("nei.hotkeys.toggle_collapse")));
         }
-        lines.add(new Line(NEIKeys.name(NEIKeys.RECIPE), "Recipe to make this item"));
-        lines.add(new Line(NEIKeys.name(NEIKeys.USAGE), "Recipes that use this item"));
-        if (TerminalSearchSync.isTerminal(net.minecraft.client.Minecraft.getInstance().screen)) {
-            lines.add(new Line(NEIKeys.name(NEIKeys.TERMINAL_NAME), "Search this in the terminal"));
+        lines.add(new Line(NEIKeys.name(NEIKeys.RECIPE), Lang.get("nei.hotkeys.recipe_make")));
+        lines.add(new Line(NEIKeys.name(NEIKeys.USAGE), Lang.get("nei.hotkeys.recipe_use")));
+        if (TerminalSearchSync.isTerminal(Screens.current())) {
+            lines.add(new Line(NEIKeys.name(NEIKeys.TERMINAL_NAME), Lang.get("nei.hotkeys.terminal_search")));
         }
         // As in NEI: the three copy lines follow the recipe / uses lines everywhere (oredict is "tags" here)
-        lines.add(new Line("CTRL + " + NEIKeys.name(NEIKeys.COPY_NAME), "Copy Item Name"));
-        lines.add(new Line("CTRL + " + NEIKeys.name(NEIKeys.COPY_TAGS), "Copy Item Tags"));
-        lines.add(new Line("CTRL + " + NEIKeys.name(NEIKeys.COPY_ID), "Copy Item ID"));
+        lines.add(new Line(ctrl(NEIKeys.name(NEIKeys.COPY_NAME)), Lang.get("nei.hotkeys.copy_name")));
+        lines.add(new Line(ctrl(NEIKeys.name(NEIKeys.COPY_TAGS)), Lang.get("nei.hotkeys.copy_tags")));
+        lines.add(new Line(ctrl(NEIKeys.name(NEIKeys.COPY_ID)), Lang.get("nei.hotkeys.copy_id")));
         if (where == Where.LIST || where == Where.SLOT) fillLines(lines, stack, null);
         if (where != Where.SLOT && where != Where.SUBSET) {
             // As in NEI: while cheating a plain click gives the item, so recipes / uses move to Shift + click
             final boolean cheating = where != Where.RECIPE && where != Where.TREE && where != Where.TREE_ROOT
                     && codechicken.nei.NEIConfig.CHEAT_ENABLED.getAsBoolean();
-            lines.add(new Line(cheating ? "SHIFT + LMB" : "LMB", "Recipe to make this item"));
-            lines.add(new Line(cheating ? "SHIFT + RMB" : "RMB", "Recipes that use this item"));
+            lines.add(new Line(Lang.get(cheating ? "nei.hotkeys.shift_lmb" : "nei.hotkeys.lmb"), Lang.get("nei.hotkeys.recipe_make")));
+            lines.add(new Line(Lang.get(cheating ? "nei.hotkeys.shift_rmb" : "nei.hotkeys.rmb"), Lang.get("nei.hotkeys.recipe_use")));
         }
 
         box(g, mx, my, sw, sh, stack.getHoverName().getString(), lines, ItemTooltip.extraLines(stack));
@@ -185,55 +202,55 @@ final class HotkeyHelp {
      */
     static void drawStrip(GuiGraphicsExtractor g, int mx, int my, int sw, int sh, boolean inGroup, boolean crafting) {
         final List<Line> lines = new ArrayList<>();
-        lines.add(new Line("LMB + Drag", "Create/Include Group"));
+        lines.add(new Line(Lang.get("nei.hotkeys.lmb_drag"), Lang.get("nei.hotkeys.create_group")));
         if (inGroup) {
-            lines.add(new Line("CTRL + Scroll", "Change Quantity"));
-            lines.add(new Line("CTRL + ALT + Scroll", "Change Quantity with Multiplier"));
-            lines.add(new Line("RMB + Drag", "Remove/Exclude Group"));
-            lines.add(new Line("LMB", "Toggle Group Mode"));
-            lines.add(new Line("RMB", "Toggle Crafting Chain"));
-            lines.add(new Line("SHIFT + " + NEIKeys.name(NEIKeys.REMOVE_GROUP), "Remove Group"));
-            chatLine(lines, "Send Bookmark Group to Chat");
+            lines.add(new Line(Lang.get("nei.hotkeys.ctrl_scroll"), Lang.get("nei.hotkeys.change_quantity")));
+            lines.add(new Line(Lang.get("nei.hotkeys.ctrl_alt_scroll"), Lang.get("nei.hotkeys.change_quantity_multiplier")));
+            lines.add(new Line(Lang.get("nei.hotkeys.rmb_drag"), Lang.get("nei.hotkeys.remove_group_drag")));
+            lines.add(new Line(Lang.get("nei.hotkeys.lmb"), Lang.get("nei.hotkeys.toggle_group_mode")));
+            lines.add(new Line(Lang.get("nei.hotkeys.rmb"), Lang.get("nei.hotkeys.toggle_chain")));
+            lines.add(new Line(shift(NEIKeys.name(NEIKeys.REMOVE_GROUP)), Lang.get("nei.hotkeys.remove_group")));
+            chatLine(lines, Lang.get("nei.hotkeys.chat_group"));
             pullLines(lines);
             if (crafting) craftLines(lines);
             // not in NEI: Cheat Mode gives what the chain still lacks of its ingredients
             if (crafting && codechicken.nei.NEIConfig.CHEAT_ENABLED.getAsBoolean() && !NEIKeys.GIVE_MISSING.isUnbound()) {
-                lines.add(new Line(NEIKeys.name(NEIKeys.GIVE_MISSING), "Give Missing Ingredients"));
+                lines.add(new Line(NEIKeys.name(NEIKeys.GIVE_MISSING), Lang.get("nei.hotkeys.give_missing")));
             }
-            lines.add(new Line("SHIFT + LMB + Drag", "Move Position"));
-            lines.add(new Line("ALT + LMB", "Toggle Collapse/Expand"));
-            if (crafting) lines.add(new Line(NEIKeys.name(NEIKeys.OPEN_TREE), "Open Crafting Tree"));
+            lines.add(new Line(Lang.get("nei.hotkeys.shift_lmb_drag"), Lang.get("nei.hotkeys.move_position")));
+            lines.add(new Line(Lang.get("nei.hotkeys.alt_lmb"), Lang.get("nei.hotkeys.toggle_collapse")));
+            if (crafting) lines.add(new Line(NEIKeys.name(NEIKeys.OPEN_TREE), Lang.get("nei.hotkeys.open_tree")));
         }
-        box(g, mx, my, sw, sh, "Bookmarks Group", lines, List.of());
+        box(g, mx, my, sw, sh, Lang.get("nei.hotkeys.title_group"), lines, List.of());
     }
 
     /** Help for the favorite (heart) button of a recipe (NEI's {@code GuiFavoriteButton#handleHotkeys}). */
     static void drawSubset(GuiGraphicsExtractor g, int mx, int my, int sw, int sh, String name) {
         final List<Line> lines = new ArrayList<>();
-        lines.add(new Line("Double LMB", "Show only this Subset"));
-        if (SubsetMenu.searchByClick()) lines.add(new Line("SHIFT + LMB", "Search by Subset"));
-        lines.add(new Line("LMB", "Show Subset"));
-        lines.add(new Line("RMB", "Hide Subset"));
+        lines.add(new Line(Lang.get("nei.hotkeys.double_lmb"), Lang.get("nei.hotkeys.show_only_subset")));
+        if (SubsetMenu.searchByClick()) lines.add(new Line(Lang.get("nei.hotkeys.shift_lmb"), Lang.get("nei.hotkeys.search_subset")));
+        lines.add(new Line(Lang.get("nei.hotkeys.lmb"), Lang.get("nei.hotkeys.show_subset")));
+        lines.add(new Line(Lang.get("nei.hotkeys.rmb"), Lang.get("nei.hotkeys.hide_subset")));
         box(g, mx, my, sw, sh, name, lines, List.of());
     }
 
     static void drawHeart(GuiGraphicsExtractor g, int mx, int my, int sw, int sh, boolean severalResults) {
         final List<Line> lines = new ArrayList<>();
-        lines.add(new Line("SHIFT + " + NEIKeys.name(NEIKeys.BOOKMARK), "Save Recipe Tree"));
-        lines.add(new Line("SHIFT + " + NEIKeys.name(NEIKeys.OPEN_TREE), "Open Crafting Tree"));
-        if (severalResults) lines.add(new Line("MOUSE WHEEL", "Change favorite result")); // NEI: recipe.favorite.change_result_index
-        box(g, mx, my, sw, sh, "Favorite", lines, List.of());
+        lines.add(new Line(shift(NEIKeys.name(NEIKeys.BOOKMARK)), Lang.get("nei.hotkeys.save_tree")));
+        lines.add(new Line(shift(NEIKeys.name(NEIKeys.OPEN_TREE)), Lang.get("nei.hotkeys.open_tree")));
+        if (severalResults) lines.add(new Line(Lang.get("nei.hotkeys.mouse_wheel"), Lang.get("nei.hotkeys.change_favorite"))); // NEI: recipe.favorite.change_result_index
+        box(g, mx, my, sw, sh, Lang.get("nei.hotkeys.title_favorite"), lines, List.of());
     }
 
     private static void chatLine(List<Line> lines, String text) {
-        lines.add(new Line("CTRL + " + NEIKeys.name(NEIKeys.CHAT_LINK), text));
+        lines.add(new Line(ctrl(NEIKeys.name(NEIKeys.CHAT_LINK)), text));
     }
 
     /** NEI lists the pull keys only while the open screen is a container it can pull from. */
     private static void pullLines(List<Line> lines) {
-        if (!ContainerPull.available(Minecraft.getInstance().screen)) return;
-        lines.add(new Line(NEIKeys.name(NEIKeys.PULL_ITEMS), "Pull all Items"));
-        lines.add(new Line("SHIFT + " + NEIKeys.name(NEIKeys.PULL_ITEMS), "Pull missing Items"));
+        if (!ContainerPull.available(Screens.current())) return;
+        lines.add(new Line(NEIKeys.name(NEIKeys.PULL_ITEMS), Lang.get("nei.hotkeys.pull_all")));
+        lines.add(new Line(shift(NEIKeys.name(NEIKeys.PULL_ITEMS)), Lang.get("nei.hotkeys.pull_missing")));
     }
 
     /**
@@ -242,15 +259,15 @@ final class HotkeyHelp {
      */
     private static void fillLines(List<Line> lines, ItemStack stack, String recipeKey) {
         if (NEIKeys.OVERLAY.isUnbound()
-                || !(Minecraft.getInstance().screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen)) {
+                || !(Screens.current() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen)) {
             return;
         }
         final String id = codechicken.nei.item.FluidDisplay.idOf(stack);
         final String key = recipeKey != null ? recipeKey : RecipeBookmarks.favoriteKeyFor(id);
         final codechicken.nei.recipe.RecipeView view = key == null ? null : RecipeBookmarks.resolveCached(id, key);
         if (view == null || !RecipeTransfer.canTransfer(screen, view)) return;
-        lines.add(new Line("SHIFT + " + NEIKeys.name(NEIKeys.OVERLAY), "Fill Crafting Grid"));
-        lines.add(new Line("SHIFT + CTRL + " + NEIKeys.name(NEIKeys.OVERLAY), "Fill Crafting Grid With Quantity"));
+        lines.add(new Line(shift(NEIKeys.name(NEIKeys.OVERLAY)), Lang.get("nei.hotkeys.fill_grid")));
+        lines.add(new Line(shiftCtrl(NEIKeys.name(NEIKeys.OVERLAY)), Lang.get("nei.hotkeys.fill_grid_quantity")));
     }
 
     /** The item has a favorite recipe whose tree Shift + the favorite key saves (NEI: recipe.favorite.bookmark_recipe). */
@@ -262,8 +279,8 @@ final class HotkeyHelp {
     /** NEI lists the craft keys for recipes while autocrafting is on. */
     private static void craftLines(List<Line> lines) {
         if (!AutoCraft.enabled()) return;
-        lines.add(new Line("SHIFT + CTRL + " + NEIKeys.name(NEIKeys.CRAFT_ITEMS), "Craft Missing Items"));
-        lines.add(new Line("SHIFT + " + NEIKeys.name(NEIKeys.CRAFT_ITEMS), "Craft Items"));
+        lines.add(new Line(shiftCtrl(NEIKeys.name(NEIKeys.CRAFT_ITEMS)), Lang.get("nei.hotkeys.craft_missing")));
+        lines.add(new Line(shift(NEIKeys.name(NEIKeys.CRAFT_ITEMS)), Lang.get("nei.hotkeys.craft_items")));
     }
 
     /**

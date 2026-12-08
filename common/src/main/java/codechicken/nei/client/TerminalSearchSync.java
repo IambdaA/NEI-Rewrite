@@ -45,7 +45,7 @@ final class TerminalSearchSync {
     }
 
     public static void onTick() {
-        final Screen screen = Minecraft.getInstance().screen;
+        final Screen screen = Screens.current();
         if (screen == null || !NEIConfig.SYNC_TERMINAL_SEARCH.get() || !screen.getClass().getName().startsWith(TERMINALS)) {
             tracked = null;
             terminal = null;

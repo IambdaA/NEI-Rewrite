@@ -1,5 +1,6 @@
 package codechicken.nei.client;
 
+import codechicken.nei.Lang;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
@@ -63,6 +64,8 @@ final class StatsPanel {
     private Object lastMath;
     private Set<TreeStats.Section> lastSections;
     private boolean lastSnapshot;
+    /** The recipe index the panel was made from: handler names come from it, so it is made again once it is ready. */
+    private int lastRevision;
     private int lastW = -1;
     private int lastH = -1;
 
@@ -107,11 +110,13 @@ final class StatsPanel {
             return;
         }
 
-        if (view.math == lastMath && sections.equals(lastSections) && view.state.useInventorySnapshot == lastSnapshot
+        if (view.math == lastMath && lastRevision == codechicken.nei.recipe.RecipeIndex.revision()
+                && sections.equals(lastSections) && view.state.useInventorySnapshot == lastSnapshot
                 && ww == lastW && wh == lastH) {
             return;
         }
         lastMath = view.math;
+        lastRevision = codechicken.nei.recipe.RecipeIndex.revision();
         lastSections = sections;
         lastSnapshot = view.state.useInventorySnapshot;
         lastW = ww;
@@ -141,7 +146,7 @@ final class StatsPanel {
 
         for (int i = 0; i < count; i++) {
             sizes[i] = blocks.get(i).size();
-            labelW[i] = font.width(blocks.get(i).label() + ":");
+            labelW[i] = font.width(Lang.get(blocks.get(i).labelKey()) + ":");
             columns[i] = sizes[i] == 0 ? 0 : (sizes[i] + maxRows - 1) / maxRows;
         }
 
@@ -187,7 +192,7 @@ final class StatsPanel {
 
     /** Puts a label and its slots at {@code x}; returns the height used. */
     private int place(TreeStats.Block block, int columns, int bx, int lineH) {
-        labels.add(new Label(block.label() + ":", bx, 0));
+        labels.add(new Label(Lang.get(block.labelKey()) + ":", bx, 0));
 
         final int gridY = lineH + 4;
         final int rowWidth = columns * SLOT + Math.max(0, columns - 1) * INLINE_GAP;

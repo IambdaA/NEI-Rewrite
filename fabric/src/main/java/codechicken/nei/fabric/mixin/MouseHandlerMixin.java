@@ -6,6 +6,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import codechicken.nei.client.ClientHooks;
+import codechicken.nei.client.Screens;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.MouseHandler;
 
@@ -16,6 +17,6 @@ public abstract class MouseHandlerMixin {
     @Inject(method = "onScroll", at = @At("HEAD"), cancellable = true)
     private void nei$scroll(long window, double xOffset, double yOffset, CallbackInfo ci) {
         final Minecraft mc = Minecraft.getInstance();
-        if (mc.screen == null && window == mc.getWindow().handle() && ClientHooks.worldScroll(yOffset)) ci.cancel();
+        if (Screens.current() == null && window == mc.getWindow().handle() && ClientHooks.worldScroll(yOffset)) ci.cancel();
     }
 }

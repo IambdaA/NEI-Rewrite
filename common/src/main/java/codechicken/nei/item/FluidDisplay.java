@@ -35,8 +35,29 @@ public final class FluidDisplay {
     }
 
     public static String subtypeOf(ItemStack stack) {
+        final String carried = IngredientCarrier.ingredientIdOf(stack); // a JEI ingredient that is no item: its id is the subtype
+        if (carried != null) return carried;
         try {
             final String s = subtypes.apply(stack);
+            return s == null ? "" : s;
+        } catch (RuntimeException e) {
+            return "";
+        }
+    }
+
+    /**
+     * The same identity as JEI's ingredient list tells stacks apart ({@code UidContext.Ingredient}), which can be finer than
+     * {@link #subtypeOf} (JEI's recipe context): what a mod hides from the list is matched by this. "" without JEI.
+     */
+    private static volatile java.util.function.Function<ItemStack, String> listSubtypes = s -> "";
+
+    public static void setListSubtypes(java.util.function.Function<ItemStack, String> f) {
+        listSubtypes = f == null ? s -> "" : f;
+    }
+
+    public static String listSubtypeOf(ItemStack stack) {
+        try {
+            final String s = listSubtypes.apply(stack);
             return s == null ? "" : s;
         } catch (RuntimeException e) {
             return "";
@@ -83,7 +104,7 @@ public final class FluidDisplay {
 
     /** Is this id a fluid: one of NEI's fluid display items, or an item whose tooltip gave an amount of fluid? */
     public static boolean isFluidId(String id) {
-        return id != null && (FLUID_ITEM_IDS.contains(id) || AMOUNT_IDS.contains(id));
+        return id != null && (FLUID_ITEM_IDS.contains(id) || AMOUNT_IDS.contains(id) || IngredientIds.isMeasuredCarrierId(id));
     }
 
     /** A fluid's display stack carrying the amount in millibuckets as its count (the count is what recipes and bookmarks add up). */
@@ -102,8 +123,7 @@ public final class FluidDisplay {
         if (!namedLikeFluid(stack)) return 0; // a pack, barrel or tank of a fluid is an item, only the fluid itself counts in mB
         final int amount = TOOLTIP_AMOUNTS.computeIfAbsent(stack.getComponentsPatch(), k -> {
             try {
-                for (var line : stack.getTooltipLines(net.minecraft.world.item.Item.TooltipContext.EMPTY,
-                        net.minecraft.client.Minecraft.getInstance().player, net.minecraft.world.item.TooltipFlag.NORMAL)) {
+                for (var line : codechicken.nei.client.Tooltips.offThread(() -> codechicken.nei.client.Tooltips.plainLines(stack))) {
                     final var m = MB.matcher(line.getString());
                     if (m.find()) return Integer.parseInt(m.group(1).replace(",", ""));
                 }
@@ -173,6 +193,7 @@ public final class FluidDisplay {
 
     /** The stack of a subtyped id (seen in recipes so far, else found in JEI's ingredient list), or empty. */
     public static ItemStack stackOf(String id) {
+        if (IngredientIds.isCarrierId(id)) return IngredientCarrier.ofCarrierId(id); // rebuilt from the id itself, with or without JEI
         ItemStack seen = KNOWN.get(id);
         if (seen == null && !scanned && scanner != null) {
             scanned = true;
@@ -355,6 +376,7 @@ public final class FluidDisplay {
 
     /** The mod that owns the stack: the fluid's mod for a display item, else the item's. */
     public static String ownerNamespace(ItemStack stack) {
+        if (IngredientCarrier.is(stack)) return IngredientCarrier.namespaceOf(stack);
         final Fluid fluid = fluidOf(stack);
         return (fluid != null ? BuiltInRegistries.FLUID.getKey(fluid) : BuiltInRegistries.ITEM.getKey(stack.getItem()))
                 .getNamespace();

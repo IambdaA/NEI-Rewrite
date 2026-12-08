@@ -3,6 +3,7 @@ package codechicken.nei.client;
 import java.util.ArrayList;
 import java.util.List;
 
+import codechicken.nei.Lang;
 import codechicken.nei.NEIConfig;
 import codechicken.nei.NotEnoughItems;
 import net.minecraft.client.KeyMapping;
@@ -82,27 +83,27 @@ final class Toolbar {
         final ItemStack carried = screen.getMenu().getCarried();
         final boolean shift = HotkeyHelp.isShiftDown();
         final List<String> deleteTips = new ArrayList<>();
-        if (shift) deleteTips.add("DELETE ALL ITEMS from current inventory screen");
-        else if (Deleting.canUseMode(screen)) deleteTips.add(Deleting.modeOn(screen) ? "Turn delete mode off" : "Turn delete mode on");
-        if (!carried.isEmpty()) deleteTips.add((shift ? "Delete ALL " : "Delete ") + carried.getHoverName().getString());
+        if (shift) deleteTips.add(Lang.get("nei.toolbar.delete_all"));
+        else if (Deleting.canUseMode(screen)) deleteTips.add(Lang.get(Deleting.modeOn(screen) ? "nei.toolbar.delete_mode_off" : "nei.toolbar.delete_mode_on"));
+        if (!carried.isEmpty()) deleteTips.add(Lang.get(shift ? "nei.toolbar.delete_all_of" : "nei.toolbar.delete_of", carried.getHoverName().getString()));
         list.add(new B("delete", 144, 12, Deleting.modeOn(screen), deleteTips, () -> Deleting.button(screen, false)));
-        list.add(new B("rain", 120, 12, raining, List.of(raining ? "Turn rain off" : "Turn rain on"), Toolbar::rain));
+        list.add(new B("rain", 120, 12, raining, List.of(Lang.get(raining ? "nei.toolbar.rain_off" : "nei.toolbar.rain_on")), Toolbar::rain));
         final int cur = currentMode();
-        list.add(new B("gamemode", 132, 12, creative, List.of("Current gamemode: " + MODES[cur],
-                "Click: Set gamemode to " + MODES[nextMode(cur)]), Toolbar::gamemode));
+        list.add(new B("gamemode", 132, 12, creative, List.of(Lang.get("nei.toolbar.gamemode_current", Lang.get(MODES[cur])),
+                Lang.get("nei.toolbar.gamemode_set", Lang.get(MODES[nextMode(cur)]))), Toolbar::gamemode));
 
         final boolean magnet = Magnet.on();
-        list.add(new B("magnet", 180, magnet ? 36 : 24, magnet, List.of(magnet ? "Turn magnet mode off" : "Turn magnet mode on"), Magnet::toggle));
+        list.add(new B("magnet", 180, magnet ? 36 : 24, magnet, List.of(Lang.get(magnet ? "nei.toolbar.magnet_off" : "nei.toolbar.magnet_on")), Magnet::toggle));
 
         // NEI's time buttons: dawn, noon, dusk, midnight (hours 0, 6, 12, 18 of the day)
         final int[][] icons = { { 132, 24 }, { 120, 24 }, { 144, 24 }, { 156, 24 } };
-        final String[] zones = { "dawn", "noon", "dusk", "midnight" };
+        final String[] zones = { "nei.toolbar.time_dawn", "nei.toolbar.time_noon", "nei.toolbar.time_dusk", "nei.toolbar.time_midnight" };
         for (int i = 0; i < 4; i++) {
             final int zone = i;
-            list.add(new B("time", icons[i][0], icons[i][1], false, List.of("Set time to " + zones[i]), () -> time(zone)));
+            list.add(new B("time", icons[i][0], icons[i][1], false, List.of(Lang.get(zones[i])), () -> time(zone)));
         }
 
-        list.add(new B("heal", 168, 24, false, List.of("Heal the player"), Toolbar::heal));
+        list.add(new B("heal", 168, 24, false, List.of(Lang.get("nei.toolbar.heal")), Toolbar::heal));
         list.removeIf(b -> !NEIConfig.canPerform(b.name()) || !commandOn(b.name())); // Utility Mode: only the chosen utilities
         return list;
     }
@@ -115,7 +116,8 @@ final class Toolbar {
         NEIConfig.runCommand(NEIConfig.COMMAND_RAIN, raining ? 0 : 1, raining ? "clear" : "rain"); // NEI's command.rain
     }
 
-    private static final String[] MODES = { "survival", "creative", "creative+", "adventure" };
+    private static final String[] MODES = { "nei.toolbar.mode_survival", "nei.toolbar.mode_creative", "nei.toolbar.mode_creative_plus",
+            "nei.toolbar.mode_adventure" }; // translation keys
 
     /** NEI's {@code getGamemode}: 0 survival, 1 creative, 2 creative+, 3 adventure. */
     private static int currentMode() {
@@ -189,7 +191,7 @@ final class Toolbar {
      */
     public static void onTick() {
         final var mc = Minecraft.getInstance();
-        final boolean usable = mc.screen == null && mc.player != null && NEIConfig.CHEAT_ENABLED.getAsBoolean()
+        final boolean usable = Screens.current() == null && mc.player != null && NEIConfig.CHEAT_ENABLED.getAsBoolean()
                 && Perms.canUseCommands();
         // Keys pressed meanwhile are drained so they do not fire later.
         final Runnable[] actions = { () -> time(0), () -> time(1), () -> time(2), () -> time(3), Toolbar::rain,

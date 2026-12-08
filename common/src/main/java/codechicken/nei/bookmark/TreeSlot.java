@@ -30,6 +30,12 @@ public final class TreeSlot {
     /** The item to draw: what the chain makes, or else the ingredient itself. */
     public final String itemId;
 
+    /**
+     * Merged tree only ({@link TreeMath}): the box this recipe's ingredients hang under, when that is another box. Null
+     * in a tree that shows every path.
+     */
+    public TreeSlot primary;
+
     TreeSlot(ChainMath.Node ingr, long inheritedRequestedAmount, long currentRequestedAmount, long producedAmount,
             long containerAmount, ChainMath.Node pref) {
         this.ingrItem = ingr.src;

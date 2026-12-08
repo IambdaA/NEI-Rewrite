@@ -25,6 +25,21 @@ public record RecipeView(String title, ItemStack station, List<SlotView> slots, 
     }
 
     /**
+     * The tab title as drawn: NEI's own English titles are kept as stored (catalysts and tabs match on that text) and
+     * translated here; any other title (a mod's, a station's name) is shown as it is.
+     */
+    public static String displayTitle(String title) {
+        return switch (title) {
+            case "Shaped Crafting" -> codechicken.nei.Lang.get("nei.recipe.title_shaped");
+            case "Shapeless Crafting" -> codechicken.nei.Lang.get("nei.recipe.title_shapeless");
+            case "Stonecutting" -> codechicken.nei.Lang.get("nei.recipe.title_stonecutting");
+            case "Smithing" -> codechicken.nei.Lang.get("nei.recipe.title_smithing");
+            case "Recipe" -> codechicken.nei.Lang.get("nei.recipe.title_default");
+            default -> title;
+        };
+    }
+
+    /**
      * A recipe that draws itself (a modded machine's JEI layout: frame, arrow, fluids, energy text). The window gives it
      * the room it asks for and calls these every frame; {@code slots} still describe its items for lookups and bookmarks.
      * Plain interface so nothing here loads JEI classes.
@@ -50,6 +65,21 @@ public record RecipeView(String title, ItemStack station, List<SlotView> slots, 
 
         boolean contains(int mx, int my);
 
+        /** The mouse wheel over the recipe (a scrolling list in it, such as a tag's items). True if the recipe used it. */
+        default boolean scrolled(double mx, double my, double scrollY) {
+            return false;
+        }
+
+        /** Whether {@link #drawIcon} has a picture: JEI's icon of the recipe's category. */
+        default boolean hasIcon() {
+            return false;
+        }
+
+        /** Draws the category's icon in a 16 x 16 box at (x, y), as JEI's tab does; false when there is none. */
+        default boolean drawIcon(GuiGraphicsExtractor g, int x, int y) {
+            return false;
+        }
+
         /** Marks the slot that holds this result (the favorite button's chosen result); nothing by default. Call after {@link #draw}. */
         default void highlightResult(GuiGraphicsExtractor g, ItemStack result, int color) {}
 
@@ -66,7 +96,7 @@ public record RecipeView(String title, ItemStack station, List<SlotView> slots, 
         /** Places the recipe's ingredients into the open menu ({@code max}: as many sets as possible). Null on success, else why not. */
         default String transfer(net.minecraft.world.inventory.AbstractContainerMenu menu, net.minecraft.world.entity.player.Player player,
                 boolean max) {
-            return "This recipe cannot be placed here";
+            return codechicken.nei.Lang.get("nei.transfer.cannot_place");
         }
     }
 
@@ -81,6 +111,12 @@ public record RecipeView(String title, ItemStack station, List<SlotView> slots, 
      * @param options every stack this slot can show (never empty)
      * @param output  true for result slots
      * @param indexed false for slots that should not make the recipe show up in "uses" (fuel slots list hundreds of items)
+     * @param chanced true for a result that drops only with a chance below 100% (never counted by the crafting chain)
      */
-    public record SlotView(int gx, int gy, List<ItemStack> options, boolean output, boolean indexed) {}
+    public record SlotView(int gx, int gy, List<ItemStack> options, boolean output, boolean indexed, boolean chanced) {
+
+        public SlotView(int gx, int gy, List<ItemStack> options, boolean output, boolean indexed) {
+            this(gx, gy, options, output, indexed, false);
+        }
+    }
 }

@@ -5,7 +5,8 @@
   "name": "NEI smoke test driver (dev only)",
   "environment": "client",
   "entrypoints": {
-    "client": ["codechicken.nei.smoketest.NeiSmokeTest"]
+    "client": ["codechicken.nei.smoketest.NeiSmokeTest"],
+    "jei_mod_plugin": ["codechicken.nei.smoketest.JeiProbe"]
   },
   "mixins": ["nei_smoketest.mixins.json"],
   "depends": {

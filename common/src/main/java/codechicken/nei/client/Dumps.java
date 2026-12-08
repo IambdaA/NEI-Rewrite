@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import codechicken.nei.ItemList;
+import codechicken.nei.Lang;
 import codechicken.nei.NotEnoughItems;
 import codechicken.nei.item.ItemEntry;
 import codechicken.nei.recipe.RecipeIndex;
@@ -35,7 +36,7 @@ public final class Dumps {
         try {
             if (name.equals("Item Panel") && mode == 1) {
                 itemPanelNbt(mc.gameDirectory.toPath().resolve("dumps").resolve(fileName));
-                if (mc.player != null) mc.player.sendSystemMessage(Component.literal("Item Panel contents were dumped to dumps/" + fileName));
+                if (mc.player != null) mc.player.sendSystemMessage(Lang.of("nei.dumps.item_panel", fileName));
                 return;
             }
             switch (name) {
@@ -55,15 +56,15 @@ public final class Dumps {
                 else for (String[] row : rows) w.println(concat(row));
             }
             // NEI's nei.options.tools.dump.dumped / itempanel.dumped / handlers.dumped
-            final String message = switch (name) {
-                case "Item Panel" -> "Item Panel contents were dumped to dumps/" + fileName;
-                case "NEI Handlers" -> "handlers were dumped to dumps/" + fileName;
-                default -> name + " IDs dumped to dumps/" + fileName;
+            final Component message = switch (name) {
+                case "Item Panel" -> Lang.of("nei.dumps.item_panel", fileName);
+                case "NEI Handlers" -> Lang.of("nei.dumps.handlers", fileName);
+                default -> Lang.of("nei.dumps.ids", name, fileName);
             };
-            if (mc.player != null) mc.player.sendSystemMessage(Component.literal(message));
+            if (mc.player != null) mc.player.sendSystemMessage(message);
         } catch (IOException | RuntimeException e) {
             NotEnoughItems.LOGGER.error("Error dumping {}", name, e);
-            if (mc.player != null) mc.player.sendSystemMessage(Component.literal("Could not dump " + name + ": " + e));
+            if (mc.player != null) mc.player.sendSystemMessage(Lang.of("nei.dumps.failed", name, e.toString()));
         }
     }
 

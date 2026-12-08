@@ -2,6 +2,7 @@ package codechicken.nei.client;
 
 import java.util.List;
 
+import codechicken.nei.Lang;
 import codechicken.nei.ItemList;
 import codechicken.nei.NEIConfig;
 import codechicken.nei.item.ItemEntry;
@@ -10,7 +11,6 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
 /**
@@ -32,7 +32,7 @@ final class PanelSettingsScreen extends Screen {
     private final Placeholder items = new Placeholder(NEIConfig.PANEL_ITEMS);
 
     PanelSettingsScreen(Screen parent) {
-        super(Component.literal("Panels Settings"));
+        super(Lang.of("nei.panels.title"));
         this.parent = parent;
     }
 
@@ -231,7 +231,7 @@ final class PanelSettingsScreen extends Screen {
     @Override
     public boolean keyPressed(KeyEvent event) {
         if (event.key() == KEY_ESCAPE || event.key() == KEY_BACKSPACE) {
-            Minecraft.getInstance().setScreen(parent);
+            Screens.open(parent);
             return true;
         }
         return super.keyPressed(event);
@@ -239,7 +239,7 @@ final class PanelSettingsScreen extends Screen {
 
     @Override
     public void onClose() {
-        Minecraft.getInstance().setScreen(parent);
+        Screens.open(parent);
     }
 
     @Override

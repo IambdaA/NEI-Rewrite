@@ -5,6 +5,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -19,6 +21,9 @@ import java.util.Set;
  * Unlike the bookmark panel the tree starts with nothing in the player's pocket: the plain items of the group are
  * ignored. {@code inventory} stands for the snapshot of the player's inventory ("Recompute tree using player
  * inventory") and may be empty.
+ *
+ * A group too large to walk every path ({@link ChainMath#STEP_BUDGET}) gets the merged tree: each recipe's ingredients
+ * hang under the first box of that recipe only, and every other box of it points there ({@link TreeSlot#primary}).
  */
 public final class TreeMath extends ChainMath {
 
@@ -30,7 +35,23 @@ public final class TreeMath extends ChainMath {
     private final Deque<TreeSlot> parentStack = new ArrayDeque<>();
     private TreeSlot lastItem;
 
+    /** Merged tree: the first box of each recipe (the one its ingredients hang under), and boxes that end at a root. */
+    private final Map<String, TreeSlot> primaryOf = new HashMap<>();
+    private final Set<TreeSlot> boundaries = Collections.newSetFromMap(new IdentityHashMap<>());
+
     private TreeMath() {}
+
+    /** For tests: a math with another step limit (0 always gives the merged tree). */
+    public static TreeMath withBudget(List<BookmarkGrid.Item> groupItems, List<BookmarkGrid.Item> inventory, Set<String> collapsed,
+            int stepBudget) {
+        final TreeMath math = new TreeMath();
+        math.stepBudget = stepBudget;
+        math.build(groupItems, collapsed);
+        math.initialItems.clear();
+        for (BookmarkGrid.Item item : inventory) math.initialItems.add(new Node(item, item.amount));
+        math.refresh();
+        return math;
+    }
 
     /**
      * @param groupItems the items of one crafting chain group, in list order
@@ -56,14 +77,21 @@ public final class TreeMath extends ChainMath {
     }
 
     @Override
-    protected void refresh() {
+    protected void resetWalk() {
         rootSlots.clear();
         items.clear();
         parentOf.clear();
         childrenOf.clear();
         parentStack.clear();
         lastItem = null;
+        primaryOf.clear();
+        boundaries.clear();
+    }
+
+    @Override
+    protected void refresh() {
         super.refresh();
+        if (merged) linkMerged();
     }
 
     @Override
@@ -74,6 +102,8 @@ public final class TreeMath extends ChainMath {
             // an output recipe's result: a root of the tree
             final long total = required.get(pref);
             final TreeSlot slot = new TreeSlot(ingr, Math.max(0, total - requested), requested, total, 0, pref);
+            // merged tree: what this output adds to a recipe hangs under this output's own box of it
+            primaryOf.clear();
             rootSlots.add(slot);
             items.add(slot);
             lastItem = slot;
@@ -82,6 +112,50 @@ public final class TreeMath extends ChainMath {
             items.add(slot);
             addChild(slot);
             lastItem = slot;
+        }
+
+        if (merged && pref != null) {
+            if (isForeignBoxBoundary(ingr)) boundaries.add(lastItem);
+            else primaryOf.putIfAbsent(pref.recipe, lastItem);
+        }
+    }
+
+    @Override
+    protected void mergedExpand(String recipe, boolean start) {
+        if (start) parentStack.push(primaryOf.get(recipe));
+        else parentStack.pop();
+    }
+
+    /**
+     * After a merged walk: a box whose recipe made nothing still shows what it is made of (all zero, once per recipe, as
+     * NEI's empty branches), and every other box of a recipe points at the box its ingredients hang under.
+     */
+    private void linkMerged() {
+        final Map<String, TreeSlot> shownAt = new HashMap<>();
+        for (TreeSlot slot : childrenOf.keySet()) if (slot.prefItem != null) shownAt.putIfAbsent(slot.prefItem.recipeId, slot);
+
+        final Set<String> expanded = new HashSet<>(shownAt.keySet());
+        // items grows while this runs: the zero boxes added here are linked too
+        for (int i = 0; i < items.size(); i++) {
+            final TreeSlot slot = items.get(i);
+            if (slot.prefItem == null || boundaries.contains(slot) || childrenOf.containsKey(slot)) continue;
+
+            final String recipe = slot.prefItem.recipeId;
+            if (expanded.add(recipe)) {
+                shownAt.put(recipe, slot);
+                parentStack.push(slot);
+                for (Node item : ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList())) {
+                    if (item.emptyFactor()) continue;
+                    final Node pref = preferred.get(item);
+                    final TreeSlot zero = new TreeSlot(item, 0, 0, 0, 0, pref);
+                    items.add(zero);
+                    addChild(zero);
+                    if (pref != null && isForeignBoxBoundary(item)) boundaries.add(zero);
+                }
+                parentStack.pop();
+            } else {
+                slot.primary = shownAt.get(recipe);
+            }
         }
     }
 
@@ -123,6 +197,7 @@ public final class TreeMath extends ChainMath {
     }
 
     private void calculateEmpty(Node ingr, List<String> visited) {
+        countStep();
         final Node pref = preferred.get(ingr);
         final TreeSlot slot = new TreeSlot(ingr, 0, 0, 0, 0, pref);
 

@@ -29,7 +29,7 @@ final class EffectAreas {
 
     /** The effect boxes whatever the option says. */
     static List<int[]> boxes() {
-        final Screen screen = Minecraft.getInstance().screen;
+        final Screen screen = Screens.current();
         if (!(screen instanceof InventoryScreen) && !(screen instanceof CreativeModeInventoryScreen)) return List.of();
         final var player = Minecraft.getInstance().player;
         if (player == null) return List.of();
