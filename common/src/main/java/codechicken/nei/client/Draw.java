@@ -19,7 +19,7 @@ final class Draw {
             if (standIn.isEmpty()) FluidDraw.draw(g, stack, x, y);
             else Gfx.item(g, standIn, x, y);
         }
-        else {
+        else if (!CarrierRenderer.draw(g, stack, x, y)) {
             Gfx.item(g, stack, x, y);
             if (stack.is(net.minecraft.world.item.Items.SPAWNER)) SpawnerLook.badge(g, stack, x, y); // NEI's mob inside the spawner
         }

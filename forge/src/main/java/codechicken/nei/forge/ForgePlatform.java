@@ -40,6 +40,8 @@ public final class ForgePlatform implements Platform {
     @Override
     public int toolDamagePerCraft(net.minecraft.world.item.ItemStack stack) {
         if (!stack.isDamageableItem() || !staysInGrid(stack)) return 0;
+        final int gt = Platform.gregTechDamagePerCraft(stack);
+        if (gt > 0) return gt;
         return Math.max(1, stack.getCraftingRemainingItem().getDamageValue() - stack.getDamageValue());
     }
 

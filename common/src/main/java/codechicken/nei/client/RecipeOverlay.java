@@ -13,6 +13,7 @@ import java.util.function.Consumer;
 import com.mojang.blaze3d.platform.InputConstants;
 
 import codechicken.nei.Bookmarks;
+import codechicken.nei.Lang;
 import codechicken.nei.NEIConfig;
 import codechicken.nei.api.API;
 import codechicken.nei.api.ItemFilter;
@@ -60,7 +61,8 @@ public final class RecipeOverlay {
     private static final int SEARCH_W = W - (5 + NAV_W) * 2 + 1 - 12 - 45; // NEI: the field between the magnifier and the page count
 
 
-    private record Group(String title, ItemStack icon, List<RecipeView> views, List<ItemStack> stations) {}
+    /** One tab. {@code iconFrom} draws JEI's category icon in place of {@code icon} when the tab has no machine (Information ...). */
+    private record Group(String title, ItemStack icon, RecipeView.Drawn iconFrom, List<RecipeView> views, List<ItemStack> stations) {}
 
     /** NEI's tab size: JEI style 24 x 24 ({@code GuiRecipeTabJEI}), creative style 28 x 31 ({@code GuiRecipeTabCreative}). */
     private static int tabW() {
@@ -82,13 +84,26 @@ public final class RecipeOverlay {
 
     private static final ResourceLocation CREATIVE_TABS = new ResourceLocation("minecraft", "textures/gui/container/creative_inventory/tabs.png");
 
-    private record Nav(Item item, boolean uses, ItemStack focus) {}
+    /** One step of the window's history: an item's recipes or uses, or ({@code fixed} not null) a recipe types view. */
+    private record Nav(Item item, boolean uses, ItemStack focus, List<RecipeView> fixed) {}
 
     /**
      * The stack a lookup was asked for. Some mods (NTM's fluid icons) use ONE item for many things and tell them apart by a
      * data component; a lookup of such a stack must only find recipes with that very stack, not with the item's other kinds.
      */
     private static ItemStack pendingFocus = ItemStack.EMPTY;
+    /**
+     * The stack a click in the window looks up: its variant picks the recipes of an item JEI tells variants of, and JEI's
+     * focus lookups get it whole. Unlike {@link #pendingFocus}, no component filter.
+     */
+    private static ItemStack clickedStack = ItemStack.EMPTY;
+
+    /** The stack a lookup of this item is about (JEI's focus, the variant): the one the lookup came from, components and all. */
+    private static ItemStack jeiStack(Item item) {
+        if (pendingFocus.getItem() == item) return pendingFocus;
+        if (clickedStack.getItem() == item) return clickedStack;
+        return new ItemStack(item);
+    }
 
     /** The stack the next lookup is about (set by {@link #focusNext}), or empty. */
     static ItemStack pendingFocus() {
@@ -137,6 +152,8 @@ public final class RecipeOverlay {
     private final Deque<Nav> history = new ArrayDeque<>();
     private Item item;
     private boolean uses;
+    /** The recipes of a recipe types view ({@link #showAll}), or null while an item's recipes or uses show. */
+    private List<RecipeView> fixed;
     private List<Group> groups = List.of();
     private int tab;
     private int tabOffset;
@@ -172,6 +189,8 @@ public final class RecipeOverlay {
     /** The slot of a grid recipe under the mouse (for the Accepts list), or null. */
     private SlotView hoveredSlot;
     private RecipeView hoveredView;
+    /** The recipes that drew themselves (JEI layouts) in the last frame, for the mouse wheel. */
+    private final List<RecipeView.Drawn> selfDrawn = new ArrayList<>();
     private RecipeView hoveredHeart;
     /** NEI's {@code selectedResult}: while the mouse is on a heart, the result it would favorite (the wheel changes it). */
     private RecipeView choiceView;
@@ -204,6 +223,17 @@ public final class RecipeOverlay {
     private boolean closeRequested;
 
     public RecipeOverlay(Screen screen, Item item, boolean uses) {
+        this(screen);
+        show(item, uses, false);
+    }
+
+    /** A recipe types view: these recipes, one tab per type ({@link #showAll}). */
+    public RecipeOverlay(Screen screen, List<RecipeView> views) {
+        this(screen);
+        showAll(views, false);
+    }
+
+    private RecipeOverlay(Screen screen) {
         this.screen = screen;
         search = new EditBox(Minecraft.getInstance().font, 0, 0, SEARCH_W, 14, Component.empty());
         search.setMaxLength(100);
@@ -213,7 +243,6 @@ public final class RecipeOverlay {
             scrollPx = 0;
         });
         layout(screen.width, screen.height);
-        show(item, uses, false);
     }
 
     public Screen screen() {
@@ -248,7 +277,39 @@ public final class RecipeOverlay {
         return closeRequested;
     }
 
+    /**
+     * True if a lookup of this item finds something. As in NEI, a lookup that finds nothing opens no window and leaves an open
+     * one as it is ({@code GuiCraftingRecipe.createRecipeGui} returns null). Without recipe data from the server the window
+     * still opens, to say so.
+     */
+    static boolean anyRecipes(Item item, boolean uses) {
+        return anyRecipes(item, uses, true);
+    }
+
+    /** With {@code askJei} false only the index counts: cheap enough for every alternative of a cycling slot. */
+    static boolean anyRecipes(Item item, boolean uses, boolean askJei) {
+        return anyRecipes(jeiStack(item), uses, askJei);
+    }
+
+    /**
+     * True if a lookup of this stack finds something. Where JEI tells variants of the item apart (a potion's contents), only
+     * the stack's variant and the plain item count, so a variant without recipes opens nothing.
+     */
+    static boolean anyRecipes(ItemStack stack, boolean uses, boolean askJei) {
+        if (ClientRecipes.all().isEmpty()) return true;
+        final Item item = stack.getItem();
+        if (RecipeIndex.any(stack, uses, !HotkeyHelp.isCtrlDown())) return true;
+        // recipes JEI makes only for a lookup of the stack (AE2's facades): asked only when the index has nothing
+        if (askJei && !codechicken.nei.recipe.FocusRecipes.find(stack, uses, !HotkeyHelp.isCtrlDown()).isEmpty()) return true;
+        if (!codechicken.nei.item.FluidDisplay.isFluidItem(item)) return false;
+        final ItemStack standIn = codechicken.nei.item.FluidDisplay.representative(
+                codechicken.nei.item.FluidDisplay.fluidOf(new ItemStack(item)));
+        return !standIn.isEmpty() && !(uses ? RecipeIndex.usesOf(standIn.getItem(), !HotkeyHelp.isCtrlDown())
+                : RecipeIndex.recipesFor(standIn.getItem())).isEmpty();
+    }
+
     public void show(Item item, boolean uses, boolean pushHistory) {
+        final long lookupStart = System.nanoTime();
         // a fluid its mod draws as an item of its own (NTM - Continuum's droplet, the fluid in a component): that mod's recipes
         // name the droplet, not the fluid, so the lookup is the droplet's (for this fluid only) plus what names the fluid itself
         List<RecipeView> fluidViews = List.of();
@@ -261,30 +322,38 @@ public final class RecipeOverlay {
                 pendingFocus = standIn;
             }
         }
-        if (pushHistory && this.item != null) history.push(new Nav(this.item, this.uses, this.focus));
+        if (pushHistory) pushNav();
         this.item = item;
         this.uses = uses;
+        this.fixed = null;
         this.focus = pendingFocus.getItem() == item ? pendingFocus : ItemStack.EMPTY;
         pendingFocus = ItemStack.EMPTY;
 
         // A machine's uses list the recipes it makes; Ctrl held leaves them out (NEI's skipCatalyst). Unlike NEI this does not
         // depend on JEI Style Recipe Catalysts: None only hides the machine column (the user's choice)
         final boolean catalystUses = !HotkeyHelp.isCtrlDown();
-        List<RecipeView> views = uses ? RecipeIndex.usesOf(item, catalystUses) : RecipeIndex.recipesFor(item);
-        // only for a stack that differs from its item's plain form: a component on the stack marks a kind of the item
-        if (!focus.isEmpty() && focus.hasTag()) {
+        // where JEI tells variants of the item apart (a potion's contents, an NTM fluid icon's fluid), the index looks up the variant
+        final ItemStack asked = focus.isEmpty() ? jeiStack(item) : focus;
+        final boolean variant = !RecipeIndex.variantOf(asked).isEmpty();
+        List<RecipeView> views = uses ? RecipeIndex.usesOf(asked, catalystUses) : RecipeIndex.recipesFor(asked);
+        // any other stack that differs from its item's plain form: the recipes that have every component it has
+        if (!variant && !focus.isEmpty() && focus.hasTag()) {
             final ItemStack wanted = focus;
             final int before = views.size();
             views = views.stream().filter(v -> hasFocus(v, wanted, uses)).toList();
             if (views.isEmpty() && before > 0) { // diagnostic for the next report
-                codechicken.nei.NotEnoughItems.LOGGER.info("NEI lookup filter: no recipe of {} has the stack {}; first recipe's stacks:",
+                codechicken.nei.NotEnoughItems.LOGGER.debug("NEI lookup filter: no recipe of {} has the stack {}; first recipe's stacks:",
                         codechicken.nei.item.FluidDisplay.idOf(item), wanted.getTag());
                 final var all = uses ? RecipeIndex.usesOf(item, catalystUses) : RecipeIndex.recipesFor(item);
                 for (SlotView s : all.get(0).slots()) for (ItemStack o : s.options()) {
-                    if (o.getItem() == item) codechicken.nei.NotEnoughItems.LOGGER.info("  {}", o.getTag());
+                    if (o.getItem() == item) codechicken.nei.NotEnoughItems.LOGGER.debug("  {}", o.getTag());
                 }
             }
         }
+        // then what JEI makes only for a lookup of this stack, each after its tab's recipes
+        views = codechicken.nei.recipe.FocusRecipes.merge(views,
+                codechicken.nei.recipe.FocusRecipes.find(asked, uses, catalystUses));
+        clickedStack = ItemStack.EMPTY;
         if (!fluidViews.isEmpty()) {
             final List<RecipeView> merged = new ArrayList<>(views);
             final java.util.Set<RecipeView> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
@@ -293,16 +362,41 @@ public final class RecipeOverlay {
             views = merged;
         }
         // diagnostic: what a lookup found (to see why a lookup lists unrelated things)
-        codechicken.nei.NotEnoughItems.LOGGER.info("NEI lookup {} of {}: {} recipes", uses ? "uses" : "recipes",
-                codechicken.nei.item.FluidDisplay.idOf(item), views.size());
-        for (int i = 0; i < Math.min(views.size(), 12); i++) {
+        codechicken.nei.NotEnoughItems.LOGGER.debug("NEI lookup {} of {}: {} recipes ({} ms)", uses ? "uses" : "recipes",
+                codechicken.nei.item.FluidDisplay.idOf(item), views.size(), (System.nanoTime() - lookupStart) / 1_000_000);
+        for (int i = 0; codechicken.nei.NotEnoughItems.LOGGER.isDebugEnabled() && i < Math.min(views.size(), 12); i++) {
             final StringBuilder sb = new StringBuilder();
             for (SlotView s : views.get(i).slots()) {
                 sb.append(s.output() ? " out" : " in").append('[').append(s.options().size()).append(": ")
                         .append(codechicken.nei.item.FluidDisplay.idOf(s.options().get(0))).append(']');
             }
-            codechicken.nei.NotEnoughItems.LOGGER.info("  {}:{}", views.get(i).title(), sb);
+            codechicken.nei.NotEnoughItems.LOGGER.debug("  {}:{}", views.get(i).title(), sb);
         }
+        setViews(views);
+    }
+
+    /**
+     * Every recipe of some recipe types, with no item looked up: what NEI's {@code GuiCraftingRecipe.openRecipeGui(handlerId)}
+     * shows (a handler's recipe area, e.g. the furnace's arrow, or a mod asking for its machine's recipes). One tab per type.
+     */
+    public void showAll(List<RecipeView> views, boolean pushHistory) {
+        if (pushHistory) pushNav();
+        this.item = null;
+        this.uses = false;
+        this.focus = ItemStack.EMPTY;
+        this.fixed = List.copyOf(views);
+        pendingFocus = ItemStack.EMPTY;
+        codechicken.nei.NotEnoughItems.LOGGER.debug("NEI recipe types view: {} recipes", views.size());
+        setViews(this.fixed);
+    }
+
+    /** Remembers what the window shows now, for {@link #back()}. */
+    private void pushNav() {
+        if (item != null || fixed != null) history.push(new Nav(item, uses, focus, fixed));
+    }
+
+    /** Groups the recipes into tabs (one per recipe type) and starts at the first tab's first page. */
+    private void setViews(List<RecipeView> views) {
         final Map<String, List<RecipeView>> byTitle = new LinkedHashMap<>();
         for (RecipeView v : views) byTitle.computeIfAbsent(v.title(), k -> new ArrayList<>()).add(v);
 
@@ -310,7 +404,9 @@ public final class RecipeOverlay {
         for (var e : byTitle.entrySet()) {
             final RecipeView first = e.getValue().get(0);
             ItemStack icon = first.station();
-            if (icon.isEmpty()) {
+            // no machine: JEI's own icon of the category, as on JEI's tab (Information, Bee Flowering ...)
+            final RecipeView.Drawn iconFrom = icon.isEmpty() && first.drawn() != null && first.drawn().hasIcon() ? first.drawn() : null;
+            if (icon.isEmpty()) { // the result: drawn when JEI has no icon, and it names the tab's mod
                 for (SlotView s : first.slots()) {
                     if (s.output()) {
                         icon = s.options().get(0);
@@ -318,6 +414,8 @@ public final class RecipeOverlay {
                     }
                 }
             }
+            // a tag page has no machine and no result: a name tag stands for the tag
+            if (icon.isEmpty() && codechicken.nei.recipe.RecipeSources.lastTab(first)) icon = new ItemStack(net.minecraft.world.item.Items.NAME_TAG);
             // NEI's station column: every block that can craft this type of recipe
             final List<ItemStack> stations = new ArrayList<>();
             for (RecipeView v : e.getValue()) {
@@ -328,8 +426,12 @@ public final class RecipeOverlay {
                     if (stations.stream().noneMatch(s -> s.getItem() == st.getItem())) stations.add(st);
                 }
             }
-            list.add(new Group(e.getKey(), icon, List.copyOf(e.getValue()), List.copyOf(stations)));
+            list.add(new Group(e.getKey(), icon, iconFrom, List.copyOf(e.getValue()), List.copyOf(stations)));
         }
+        // JEI's tag pages come after every other tab, in their order
+        final List<Group> last = new ArrayList<>();
+        list.removeIf(gr -> codechicken.nei.recipe.RecipeSources.lastTab(gr.views().get(0)) && last.add(gr));
+        list.addAll(last);
 
         this.groups = List.copyOf(list);
         searchOn = false;
@@ -455,9 +557,9 @@ public final class RecipeOverlay {
     }
 
     /** One tooltip line: the marker in gold, what it does in gray. */
-    private static Component syntax(String marker, String text) {
+    private static Component syntax(String marker, String textKey) {
         return Component.literal(marker).withStyle(ChatFormatting.GOLD)
-                .append(Component.literal("  " + text).withStyle(ChatFormatting.GRAY));
+                .append(Component.literal("  " + Lang.get(textKey)).withStyle(ChatFormatting.GRAY));
     }
 
     public boolean searchFocused() {
@@ -522,6 +624,15 @@ public final class RecipeOverlay {
     }
 
     public void render(GuiGraphics g, int mx, int my, int sw, int sh) {
+        final long start = System.nanoTime();
+        renderFrame(g, mx, my, sw, sh);
+        final long ms = (System.nanoTime() - start) / 1_000_000;
+        // diagnostic: a frame this slow is a freeze the player sees (a mod's recipe category reading or drawing slowly)
+        if (ms >= 250) codechicken.nei.NotEnoughItems.LOGGER.warn("NEI recipe window: a frame took {} ms ({} of {})", ms,
+                uses ? "uses" : "recipes", item == null ? "?" : codechicken.nei.item.FluidDisplay.idOf(item));
+    }
+
+    private void renderFrame(GuiGraphics g, int mx, int my, int sw, int sh) {
         layout(sw, sh);
         final Font font = Minecraft.getInstance().font;
 
@@ -531,6 +642,7 @@ public final class RecipeOverlay {
         hovered = ItemStack.EMPTY;
         hoveredSlot = null;
         hoveredView = null;
+        selfDrawn.clear();
         hoveredHeart = null;
         hoveredPick = false;
         prevChoiceView = choiceView; // set while the mouse was on a heart in the last frame
@@ -557,20 +669,25 @@ public final class RecipeOverlay {
         for (int i = tabOffset; tabsShown() && i < Math.min(groups.size(), tabOffset + perRow); i++) {
             final int tx = left + 4 + (i - tabOffset) * tw;
             final ItemStack icon = groups.get(i).icon();
+            final RecipeView.Drawn iconFrom = groups.get(i).iconFrom();
             if (NEIConfig.RECIPE_CREATIVE_TABS.getAsBoolean()) {
                 // the creative inventory's tab sprites (26 x 32), centred in NEI's 28 x 31 tab; the icon sits 22 above its bottom
                 // NEI's GuiRecipeTabCreative: the creative inventory's tabs.png, (28, 32) 28 x 32 selected, (28, 0) 28 x 30 not
                 if (i == tab) Gfx.blit(g, CREATIVE_TABS, tx, ty, 28f, 32f, 28, 32, 256, 256);
                 else Gfx.blit(g, CREATIVE_TABS, tx, ty, 28f, 0f, 28, 30, 256, 256);
-                if (!icon.isEmpty()) Draw.stack(g, icon, tx + (tw - 16) / 2, ty + th - 22);
+                if (iconFrom == null || !iconFrom.drawIcon(g, tx + (tw - 16) / 2, ty + th - 22)) {
+                    if (!icon.isEmpty()) Draw.stack(g, icon, tx + (tw - 16) / 2, ty + th - 22);
+                }
             } else {
                 Tex.blit(g, Tex.SPRITES, 256, 256, tx, ty, i == tab ? 0 : 24, 16, 24, 24);
-                if (!icon.isEmpty()) Draw.stack(g, icon, tx + 4, ty + 4);
+                if (iconFrom == null || !iconFrom.drawIcon(g, tx + 4, ty + 4)) {
+                    if (!icon.isEmpty()) Draw.stack(g, icon, tx + 4, ty + 4);
+                }
             }
             if (Draw.in(mx, my, tx, ty, tw, th)) {
                 // the owning mod's display name, as item tooltips show it (NTM, not the namespace "hbm")
                 final String mod = icon.isEmpty() ? "Minecraft" : ItemTooltip.modName(icon);
-                ItemTooltip.requestPlain(List.of(Component.literal(groups.get(i).title()),
+                ItemTooltip.requestPlain(List.of(Component.literal(RecipeView.displayTitle(groups.get(i).title())),
                         Component.literal(mod).withStyle(ChatFormatting.BLUE)));
             }
         }
@@ -584,7 +701,8 @@ public final class RecipeOverlay {
 
         // title row and page row (NEI: darkened bars with a < > button at each end)
         final Group group = group();
-        final String title = group == null ? (uses ? "Uses" : "Recipes") : group.title();
+        final String title = group == null ? Lang.get(uses ? "nei.recipe.uses" : "nei.recipe.recipes")
+                : RecipeView.displayTitle(group.title());
         final int rightX = left + W - 5 - NAV_W + 1;
         for (int row = 0; row < 2; row++) {
             final int by = top + 3 + row * 14;
@@ -595,7 +713,7 @@ public final class RecipeOverlay {
                 Gfx.text(g, font, Component.literal(count), left + 30 + SEARCH_W + 22 - font.width(count) / 2, by + 2,
                         0xFFFFFFFF, true);
             } else {
-                final String text = row == 0 ? title : "Page " + (page + 1) + "/" + pageCount();
+                final String text = row == 0 ? title : Lang.get("nei.recipe.page", page + 1, pageCount());
                 Gfx.text(g, font, Component.literal(text), left + (W - font.width(text)) / 2, by + 2, 0xFFFFFFFF, true);
             }
             if (row == 1 || groups.size() > 1) {
@@ -621,13 +739,14 @@ public final class RecipeOverlay {
             search.render(g, mx, my, 0f);
         }
         if (overSearch) {
-            final Component filterTitle = Component.literal("Recipe Filter").withStyle(ChatFormatting.WHITE);
+            final Component filterTitle = Lang.of("nei.recipe.filter_title").withStyle(ChatFormatting.WHITE);
             // As elsewhere in NEI: the hotkeys show while Alt is held
             ItemTooltip.requestPlain(HotkeyHelp.helpDown()
-                    ? List.of(filterTitle, syntax("Up / Down", "search history"), syntax("RMB", "clear the field"),
-                            syntax("Esc", "leave the field"))
-                    : ItemTooltip.hinted(filterTitle, syntax("<", "ingredients"), syntax(">", "results"),
-                            syntax("^", "stations"), syntax("&", "after a marker: all must match")));
+                    ? List.of(filterTitle, syntax(Lang.get("nei.recipe.key_updown"), "nei.recipe.filter_history"),
+                            syntax(Lang.get("nei.recipe.key_rmb"), "nei.recipe.filter_clear"),
+                            syntax(Lang.get("nei.recipe.key_esc"), "nei.recipe.filter_leave"))
+                    : ItemTooltip.hinted(filterTitle, syntax("<", "nei.recipe.filter_ingredients"), syntax(">", "nei.recipe.filter_results"),
+                            syntax("^", "nei.recipe.filter_stations"), syntax("&", "nei.recipe.filter_all")));
         }
 
         if (group != null) drawStations(g, group.stations(), mx, my);
@@ -636,8 +755,8 @@ public final class RecipeOverlay {
         // recipes
         if (group == null) {
             final String msg = ClientRecipes.all().isEmpty()
-                    ? "No recipe data yet (join a world first)"
-                    : "No recipes found";
+                    ? Lang.get("nei.recipe.no_data")
+                    : Lang.get("nei.recipe.none_found");
             Gfx.text(g, font, Component.literal(msg), left + 8, top + HEAD + 6, 0xFF702020, false);
         } else {
             final List<RecipeView> shown = views();
@@ -659,7 +778,7 @@ public final class RecipeOverlay {
                 }
             }
             if (shown.isEmpty()) {
-                Gfx.text(g, font, Component.literal("No recipes match"), left + 8, top + HEAD + 6, 0xFF702020, false);
+                Gfx.text(g, font, Lang.of("nei.recipe.none_match"), left + 8, top + HEAD + 6, 0xFF702020, false);
             }
         }
 
@@ -677,7 +796,7 @@ public final class RecipeOverlay {
                 && RecipeBookmarks.favoriteChoices(hoveredView).contains(codechicken.nei.item.FluidDisplay.idOf(hovered));
         if (!hovered.isEmpty()) {
             // a fluid display item has no tooltip of its own: the amount the recipe needs goes under its name
-            final List<Component> amount = codechicken.nei.item.FluidDisplay.is(hovered) && hovered.getCount() > 1
+            final List<Component> amount = (codechicken.nei.item.FluidDisplay.is(hovered) || codechicken.nei.item.IngredientCarrier.isMeasured(hovered)) && hovered.getCount() > 1
                     ? List.of(Component.literal(hovered.getCount() + " mB").withStyle(net.minecraft.ChatFormatting.GRAY)) : List.of();
             ItemTooltip.request(hovered, HotkeyHelp.Where.RECIPE, amount);
             // NEI's HoveredRecipe RECIPE_GUI: an item outside the recipes (a machine) shows its favorite recipe
@@ -698,14 +817,14 @@ public final class RecipeOverlay {
             if (several && choice != null) {
                 final ItemEntry chosen = codechicken.nei.ItemList.find(choice);
                 if (chosen != null) {
-                    state.add(Component.literal("Result: ").withStyle(net.minecraft.ChatFormatting.GRAY)
+                    state.add(Lang.of("nei.recipe.result").withStyle(net.minecraft.ChatFormatting.GRAY)
                             .append(chosen.stack.getHoverName()));
-                    state.add(Component.literal("Scroll to choose the result").withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
+                    state.add(Lang.of("nei.recipe.scroll_result").withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
                 }
             }
             ItemTooltip.requestHeart(several, state);
         }
-        else if (hoveredPick) ItemTooltip.requestPlain(List.of(Component.literal("Use for recipe tree")));
+        else if (hoveredPick) ItemTooltip.requestPlain(List.of(Lang.of("nei.recipe.use_for_tree")));
     }
 
     private static final int BAR_W = 6; // the Scroll mode's bar beside the machines
@@ -777,26 +896,26 @@ public final class RecipeOverlay {
 
     private void drawHandlerInfo(GuiGraphics g, Font font, Group group) {
         final List<String[]> rows = new ArrayList<>();
-        rows.add(new String[] { "Name", group.title() });
+        rows.add(new String[] { Lang.get("nei.recipe.info_name"), RecipeView.displayTitle(group.title()) });
         final RecipeView first = group.views().isEmpty() ? null : group.views().get(0);
         final ItemStack icon = group.icon();
-        rows.add(new String[] { "Mod Name", icon.isEmpty() ? "Minecraft" : ItemTooltip.modName(icon) });
-        rows.add(new String[] { "Mod ID", icon.isEmpty() ? "minecraft" : codechicken.nei.item.FluidDisplay.ownerNamespace(icon) });
-        rows.add(new String[] { "Order", String.valueOf(tab) });
-        rows.add(new String[] { "Recipes", String.valueOf(group.views().size()) });
-        rows.add(new String[] { "Height", String.valueOf(cellH()) });
-        rows.add(new String[] { "Width", String.valueOf(first != null && first.drawn() != null ? Math.max(166, first.drawn().width()) : 166) });
-        rows.add(new String[] { "Multi Widgets", String.valueOf(perPage() > 1) });
-        rows.add(new String[] { "Show Favorites", String.valueOf(NEIConfig.FAVORITES_ENABLED.getAsBoolean()) });
-        rows.add(new String[] { "Show Overlays", String.valueOf(screen instanceof AbstractContainerScreen<?>) });
-        rows.add(new String[] { "Machines", String.valueOf(group.stations().size()) });
+        rows.add(new String[] { Lang.get("nei.recipe.info_mod_name"), icon.isEmpty() ? "Minecraft" : ItemTooltip.modName(icon) });
+        rows.add(new String[] { Lang.get("nei.recipe.info_mod_id"), icon.isEmpty() ? "minecraft" : codechicken.nei.item.FluidDisplay.ownerNamespace(icon) });
+        rows.add(new String[] { Lang.get("nei.recipe.info_order"), String.valueOf(tab) });
+        rows.add(new String[] { Lang.get("nei.recipe.info_recipes"), String.valueOf(group.views().size()) });
+        rows.add(new String[] { Lang.get("nei.recipe.info_height"), String.valueOf(cellH()) });
+        rows.add(new String[] { Lang.get("nei.recipe.info_width"), String.valueOf(first != null && first.drawn() != null ? Math.max(166, first.drawn().width()) : 166) });
+        rows.add(new String[] { Lang.get("nei.recipe.info_multi"), String.valueOf(perPage() > 1) });
+        rows.add(new String[] { Lang.get("nei.recipe.info_favorites"), String.valueOf(NEIConfig.FAVORITES_ENABLED.getAsBoolean()) });
+        rows.add(new String[] { Lang.get("nei.recipe.info_overlays"), String.valueOf(screen instanceof AbstractContainerScreen<?>) });
+        rows.add(new String[] { Lang.get("nei.recipe.info_machines"), String.valueOf(group.stations().size()) });
 
         infoX = left + W + 8;
         infoY = top;
         infoH = 6 + 12 + 4 + rows.size() * 11 + 4;
         Tex.nine(g, Tex.RECIPE_BG, 256, 256, infoX - 4, infoY - 4, INFO_W + 8, infoH + 8, 0, 0, 184, 174, 9, 9, 9, 9);
         Gfx.fill(g, infoX + 4, infoY + 6, infoX + INFO_W - 4, infoY + 18, 0x30000000);
-        final String title = "Debug Recipe Handler";
+        final String title = Lang.get("nei.recipe.info_title");
         Gfx.text(g, font, Component.literal(title), infoX + (INFO_W - font.width(title)) / 2, infoY + 8, 0xFFFFFFFF, true);
         int y = infoY + 22;
         for (String[] row : rows) {
@@ -815,6 +934,25 @@ public final class RecipeOverlay {
             if (s.options().size() > 1 && s.options().stream().anyMatch(o -> ItemStack.isSameItemSameTags(o, stack))) return s;
         }
         return null;
+    }
+
+    /**
+     * The stack a recipe / use lookup of the hovered stack opens. When the hovered slot cycles through several items (a tag:
+     * steel plates of many mods) and the item shown right now has nothing to open, the first alternative that has something
+     * opens instead (favorite items first), so the click or key need not wait for the cycle to reach it. Any other stack,
+     * or a shown item that has recipes itself, is returned as it is.
+     */
+    ItemStack lookupStack(ItemStack shown, boolean uses) {
+        if (shown.isEmpty() || shown != hovered || anyRecipes(shown, uses, true)) return shown;
+        final SlotView slot = hoveredSlot != null ? hoveredSlot : hoveredView != null ? cyclingSlotOf(hoveredView, shown) : null;
+        if (slot == null || slot.options().size() < 2) return shown;
+        for (ItemStack o : acceptsList(slot)) if (!sameVariant(o, shown) && anyRecipes(o, uses, false)) return o;
+        return shown;
+    }
+
+    /** The same item and, where JEI tells its variants apart, the same variant. */
+    private static boolean sameVariant(ItemStack a, ItemStack b) {
+        return a.getItem() == b.getItem() && RecipeIndex.variantOf(a).equals(RecipeIndex.variantOf(b));
     }
 
     /** NEI's {@code AcceptsFollowingTooltipLineHandler}: the slot's alternatives once each, manual favorite items first. */
@@ -873,6 +1011,7 @@ public final class RecipeOverlay {
         final RecipeView.Drawn d = view.drawn();
         final int x = Math.max(left + 2, left + (W - d.width()) / 2);
         d.draw(g, x, cellTop, mx, my);
+        selfDrawn.add(d);
 
         if (prevChoiceView == view && choice != null) {
             final ItemEntry chosen = codechicken.nei.ItemList.find(choice);
@@ -1062,7 +1201,7 @@ public final class RecipeOverlay {
         final int h = cardHeight(view);
         Tex.nine(g, Tex.RECIPE_BG, 256, 256, x - 4, y - 4, w + 8, h + 8, 0, 0, 184, 174, 9, 9, 9, 9);
         Gfx.fill(g, x + 5, y + 5, x + w - 5, y + 17, 0x30000000);
-        final String title = view.title();
+        final String title = RecipeView.displayTitle(view.title());
         Gfx.text(g, font, Component.literal(title), x + 5 + (w - 10 - font.width(title)) / 2, y + 7, 0xFFFFFFFF, true);
 
         final int cellTop = y + 17;
@@ -1201,7 +1340,7 @@ public final class RecipeOverlay {
                     if (error != null) {
                         setStatus(error, 0xFF702020);
                     } else {
-                        setStatus("Ingredients placed", 0xFF206020);
+                        setStatus(Lang.get("nei.recipe.placed"), 0xFF206020);
                         closeRequested = true;
                     }
                     return;
@@ -1212,7 +1351,7 @@ public final class RecipeOverlay {
                     if (error != null) {
                         setStatus(error, 0xFF702020);
                     } else {
-                        setStatus("Ingredients placed", 0xFF206020);
+                        setStatus(Lang.get("nei.recipe.placed"), 0xFF206020);
                         closeRequested = true;
                     }
                     return;
@@ -1236,12 +1375,12 @@ public final class RecipeOverlay {
                 missing = r.missing();
                 if (r.error() != null) setStatus(r.error(), 0xFF702020);
                 else if (!r.missing().isEmpty()) {
-                    setStatus("Missing " + r.missing().size() + " ingredient(s)", 0xFF702020);
+                    setStatus(Lang.get("nei.recipe.missing", r.missing().size()), 0xFF702020);
                     // As in NEI (the + always goes back to the inventory): once anything is in the grid the window closes;
                     // it only stays open, with the missing ingredients marked, when nothing could be placed
                     if (r.placed() > 0) closeRequested = true;
                 } else {
-                    setStatus("Ingredients placed", 0xFF206020);
+                    setStatus(Lang.get("nei.recipe.placed"), 0xFF206020);
                     closeRequested = true; // NEI closes the recipe window once the recipe is in the grid
                 }
                 return;
@@ -1260,7 +1399,10 @@ public final class RecipeOverlay {
         if (button == 0 || button == 1) {
             for (Hit hit : slotHits) {
                 if (hit.at(mx, my) && !(cut && hit.x() >= left)) {
-                    show(hit.stack().getItem(), button == 1, true);
+                    final ItemStack target = lookupStack(hit.stack(), button == 1);
+                    clickedStack = target;
+                    if (anyRecipes(target, button == 1, true)) show(target.getItem(), button == 1, true);
+                    else clickedStack = ItemStack.EMPTY;
                     return;
                 }
             }
@@ -1290,6 +1432,10 @@ public final class RecipeOverlay {
             catScroll = Math.max(0, Math.min(catScroll + dir * 16, catContent - (catH - 14)));
             return;
         }
+        // a recipe with a scrolling list of its own (a tag page's items) takes the wheel over its layout
+        for (RecipeView.Drawn d : selfDrawn) {
+            if (d.contains((int) mx, (int) my) && d.scrolled(mx, my, scrollY)) return;
+        }
         if (infinite() && inArea(mx, my) && maxScroll() > 0) {
             scrollPx = Math.max(0, Math.min(scrollPx + dir * 18, maxScroll()));
             return;
@@ -1313,6 +1459,10 @@ public final class RecipeOverlay {
     public boolean back() {
         if (history.isEmpty()) return false;
         final Nav nav = history.pop();
+        if (nav.fixed() != null) {
+            showAll(nav.fixed(), false);
+            return true;
+        }
         pendingFocus = nav.focus();
         show(nav.item(), nav.uses(), false);
         return true;
@@ -1347,7 +1497,7 @@ public final class RecipeOverlay {
         if (RecipeBookmarks.favoriteChoices(hoveredView).contains(id)) {
             final boolean was = RecipeBookmarks.isFavoriteFor(hoveredView, id);
             RecipeBookmarks.toggleFavorite(hoveredView, id);
-            setStatus(was ? "Favorite recipe removed" : "Favorite recipe for " + hovered.getHoverName().getString(), 0xFF206020);
+            setStatus(was ? Lang.get("nei.recipe.favorite_removed") : Lang.get("nei.recipe.favorite_for", hovered.getHoverName().getString()), 0xFF206020);
             return true;
         }
         return false;

@@ -15,8 +15,8 @@ description='''
 NEI Rewrite is an unofficial rewrite of the GTNH fork of NotEnoughItems (NEI) for modern Minecraft, made by Iambda.
 It is new code, not the original 1.7.10 mod: it follows NEI's behaviour but is written from scratch for Forge and Fabric.
 
-IMPORTANT: recipes of modded machines (AE2, Create, Mekanism ...) need JEI installed. NEI reads them from JEI's plugins
-(JEI's own screens are turned off). Without JEI only vanilla recipes show.
+Recipes of modded machines (AE2, Create, Mekanism ...) come from their JEI plugins. JEI is optional: without it NEI runs
+those plugins with its built-in copy of JEI's library, with it NEI uses that JEI (JEI's own screens are turned off).
 
 Item panel with NEI search syntax, recipe and usage lookup, bookmarks with groups, todo lists and crafting trees,
 recipe transfer, autocrafting, item subsets, cheat tools and more.

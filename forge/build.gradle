@@ -42,12 +42,40 @@ sourceSets {
         compileClasspath += main.compileClasspath
     }
 }
+// The driver's JEI plugin (JeiProbe) needs JEI's API: without JEI (jei_version=none) it is left out
+if (jei_version == 'none') {
+    sourceSets.smoketest.java.exclude('codechicken/nei/smoketest/JeiProbe.java')
+}
 // reobfuscate() publishes the remapped jar through the source set's api/runtimeElements, which only main has
 ['smoketestRuntimeElements', 'smoketestApiElements'].each { configurations.create(it) { canBeConsumed = true; canBeResolved = false } }
 def smoketestJar = tasks.register('smoketestJar', Jar) {
     from sourceSets.smoketest.output
     archiveBaseName = 'nei-smoketest-forge-1.20.1'
     archiveClassifier = 'dev'
+}
+
+// Unit tests (common/src/unitTest): plain Java checks of the classes that need no game (no test library, the runner is
+// codechicken.nei.unittest.UnitTests). They get the main classes and main's compile classpath (so the Minecraft jars are
+// on the classpath), but a test must only call classes that do not read the game or the config: those fail at runtime.
+// ./gradlew :forge:unitTest runs them; `check` runs them too.
+sourceSets {
+    unitTest {
+        java.srcDir '../common/src/unitTest/java'
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+tasks.register('unitTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the plain Java unit tests in common/src/unitTest. Fails the build when one check fails.'
+    mainClass = 'codechicken.nei.unittest.UnitTests'
+    classpath = sourceSets.unitTest.runtimeClasspath
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+}
+tasks.named('check') {
+    dependsOn tasks.named('unitTest')
 }
 
 legacyForge {
@@ -84,6 +112,96 @@ dependencies {
     if (jei_version != 'none') {
         compileOnly "mezz.jei:jei-${minecraft_version}-common-api:${jei_version}"
         modRuntimeOnly "mezz.jei:jei-${minecraft_version}-forge:${jei_version}"
+        // NEI's background start for an installed JEI (codechicken.nei.jei.start) calls JEI's own startup classes. At run
+        // time it only goes in when the installed JEI has all of them (JeiFixPlugin).
+        modCompileOnly("mezz.jei:jei-${minecraft_version}-forge:${jei_version}") { transitive = false }
+    }
+}
+
+// The JEI host (1.4): a nested jar with mod id "jei" that runs JEI's own library (MIT, by mezz) when JEI itself is not
+// installed; a real JEI in the mods folder always wins over a nested jar with the same id. It is built from JEI's Forge
+// mod jar of jei_version (15.59.0.210, a JEI from before mezz_config), which is in SRG names: its classes are copied as
+// they are, and the host's own few classes (src/jeihost, ../common/src/jeihost) are reobfuscated to SRG like the mod.
+if (jei_version != 'none') {
+    configurations {
+        jeiHostSource { transitive = false }
+    }
+    dependencies {
+        jeiHostSource "mezz.jei:jei-${minecraft_version}-forge:${jei_version}"
+    }
+    sourceSets {
+        jeihost {
+            java.srcDir 'src/jeihost/java'
+            java.srcDir '../common/src/jeihost/java'
+            compileClasspath += main.compileClasspath
+        }
+    }
+    // the host compiles against JEI's mod jar in the names the code uses (remapped from SRG)
+    var jeiHostNamed = obfuscation.createRemappingConfiguration(configurations.jeihostCompileOnly)
+    dependencies {
+        add(jeiHostNamed.name, "mezz.jei:jei-${minecraft_version}-forge:${jei_version}")
+    }
+    ['jeihostRuntimeElements', 'jeihostApiElements'].each { configurations.create(it) { canBeConsumed = true; canBeResolved = false } }
+    var jeiHostClassesJar = tasks.register('jeiHostClassesJar', Jar) {
+        from sourceSets.jeihost.output
+        archiveBaseName = 'nei-jei-host-classes'
+        archiveClassifier = 'dev'
+        destinationDirectory = layout.buildDirectory.dir('jeihost/dev')
+    }
+    var jeiHostClassesSrg = obfuscation.reobfuscate(jeiHostClassesJar, sourceSets.jeihost) {
+        archiveBaseName = 'nei-jei-host-classes'
+        archiveClassifier = ''
+        destinationDirectory = layout.buildDirectory.dir('jeihost/srg')
+    }
+    var jeiHostMetadata = tasks.register('jeiHostMetadata', ProcessResources) {
+        inputs.property 'jei_version', jei_version
+        expand jei_version: jei_version
+        from 'src/jeihost/templates'
+        into layout.buildDirectory.dir('generated/jeiHostMetadata')
+    }
+    // What of JEI's jar the host takes: the API, JEI's core (common, library) and its Forge platform code. Not JEI's
+    // screens (gui), its mod classes, its chat code or its Forge GUI plugin.
+    var jeiHostJar = tasks.register('jeiHostJar', Jar) {
+        archiveFileName = "nei-jei-host-forge-${minecraft_version}-${jei_version}.jar"
+        destinationDirectory = layout.buildDirectory.dir('jeihost')
+        from({ zipTree(jeiHostClassesSrg.get().archiveFile) }) { exclude 'META-INF/MANIFEST.MF' }
+        from jeiHostMetadata
+        from '../common/src/jeihost/resources' // JEI's MIT license (META-INF/LICENSE-JEI.txt)
+        from({ zipTree(configurations.jeiHostSource.singleFile) }) {
+            include 'mezz/jei/api/**', 'mezz/jei/common/**', 'mezz/jei/library/**', 'mezz/jei/package-info.class'
+            // NEI's own copies in common/src/jeihost replace these: IngredientSupplierBuilder skips render-only slots
+            // (JEI 15.71's fix), PluginCaller tells HostStarter which plugin failed, RecipeRegistration holds back
+            // recipes added from other threads during the background start
+            exclude 'mezz/jei/library/gui/recipes/supplier/builder/IngredientSupplierBuilder*'
+            exclude 'mezz/jei/library/load/PluginCaller.class'
+            exclude 'mezz/jei/library/load/registration/RecipeRegistration.class'
+            include 'mezz/jei/forge/platform/**', 'mezz/jei/forge/events/**', 'mezz/jei/forge/network/**'
+            include 'mezz/jei/forge/config/**', 'mezz/jei/forge/input/**', 'mezz/jei/forge/ingredients/**'
+            include 'mezz/jei/forge/startup/ForgePluginFinder*', 'mezz/jei/forge/startup/StartEventObserver*'
+            include 'assets/jei/**', 'META-INF/accesstransformer.cfg', 'pack.mcmeta'
+            include 'META-INF/services/mezz.jei.common.platform.IPlatformHelper'
+        }
+        dependsOn jeiHostClassesSrg
+    }
+    // Forge's JarJar list of the nested jar (the range lets a real JEI of any version win, as it does anyway by mod id)
+    var jeiHostJarJar = tasks.register('jeiHostJarJar') {
+        dependsOn jeiHostJar
+        var out = layout.buildDirectory.file('jeihost/meta/metadata.json')
+        inputs.property 'jei_version', jei_version
+        outputs.file out
+        doLast {
+            var jars = [[identifier: [group: 'codechicken.nei', artifact: "nei-jei-host-forge-${minecraft_version}".toString()],
+                         version   : [range: "[${jei_version},)".toString(), artifactVersion: jei_version],
+                         path      : "META-INF/jarjar/${jeiHostJar.get().archiveFileName.get()}".toString(), isObfuscated: false]]
+            out.get().asFile.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([jars: jars]))
+        }
+    }
+    tasks.named('jar') {
+        // Forge finds mixin configs through the jar's manifest. This one is NEI's fix for older JEI's recipe indexing
+        // (common/src/main/resources/notenoughitems-jei.mixins.json)
+        manifest.attributes('MixinConfigs': 'notenoughitems-jei.mixins.json')
+        from(jeiHostJar) { into 'META-INF/jarjar' }
+        from(jeiHostJarJar) { into 'META-INF/jarjar' }
     }
 }
 

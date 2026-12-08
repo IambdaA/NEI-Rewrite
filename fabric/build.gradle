@@ -42,6 +42,10 @@ sourceSets {
         runtimeClasspath += main.runtimeClasspath
     }
 }
+// The driver's JEI plugin (JeiProbe) needs JEI's API: without JEI (jei_version=none) it is left out
+if (jei_version == 'none') {
+    sourceSets.smoketest.java.exclude('codechicken/nei/smoketest/JeiProbe.java')
+}
 def smoketestJar = tasks.register('smoketestJar', Jar) {
     from sourceSets.smoketest.output
     archiveBaseName = "nei-smoketest-fabric-${minecraft_version}"
@@ -85,6 +89,88 @@ dependencies {
         modCompileOnly "mezz.jei:jei-${minecraft_version}-common-api-intermediary:${jei_version}"
         modCompileOnly "mezz.jei:jei-${minecraft_version}-fabric-api:${jei_version}"
         modRuntimeOnly "mezz.jei:jei-${minecraft_version}-fabric:${jei_version}"
+        // NEI's background start for an installed JEI (codechicken.nei.jei.start) calls JEI's own startup classes. At run
+        // time it only goes in when the installed JEI has all of them (JeiFixPlugin).
+        modCompileOnly("mezz.jei:jei-${minecraft_version}-fabric:${jei_version}") { transitive = false }
+    }
+}
+
+// The JEI host (1.4): a nested jar with mod id "jei" that runs JEI's own library (MIT, by mezz) when JEI itself is not
+// installed; Fabric Loader prefers a jar in the mods folder over a nested one with the same id. It is built from JEI's
+// Fabric mod jar of jei_version (15.59.0.210, a JEI from before mezz_config), which is in intermediary names: its classes
+// are copied as they are, and the host's own few classes (src/jeihost, ../common/src/jeihost) are remapped like the mod.
+if (jei_version != 'none') {
+    configurations {
+        jeiHostSource { transitive = false }
+    }
+    dependencies {
+        jeiHostSource "mezz.jei:jei-${minecraft_version}-fabric:${jei_version}"
+    }
+    sourceSets {
+        jeihost {
+            java.srcDir 'src/jeihost/java'
+            java.srcDir '../common/src/jeihost/java'
+            compileClasspath += main.compileClasspath
+        }
+    }
+    // the host compiles against JEI's mod jar in the names the code uses (Loom remaps it)
+    loom.createRemapConfigurations(sourceSets.jeihost)
+    dependencies {
+        modJeihostCompileOnly "mezz.jei:jei-${minecraft_version}-fabric:${jei_version}"
+    }
+    var jeiHostClassesJar = tasks.register('jeiHostClassesJar', Jar) {
+        from sourceSets.jeihost.output
+        archiveBaseName = 'nei-jei-host-classes'
+        archiveClassifier = 'dev'
+        destinationDirectory = layout.buildDirectory.dir('jeihost/dev')
+    }
+    var jeiHostClassesRemapped = tasks.register('remapJeiHostClassesJar', net.fabricmc.loom.task.RemapJarTask) {
+        dependsOn jeiHostClassesJar
+        inputFile = jeiHostClassesJar.flatMap { it.archiveFile }
+        archiveBaseName = 'nei-jei-host-classes'
+        archiveClassifier = ''
+        destinationDirectory = layout.buildDirectory.dir('jeihost/intermediary')
+    }
+    var jeiHostMetadata = tasks.register('jeiHostMetadata', ProcessResources) {
+        inputs.property 'jei_version', jei_version
+        expand jei_version: jei_version
+        from 'src/jeihost/templates'
+        into layout.buildDirectory.dir('generated/jeiHostMetadata')
+    }
+    // What of JEI's jar the host takes: the API, JEI's core (common, library), its Fabric platform code, and the two
+    // mixins that tell JEI when the recipes have arrived and when the world is left. Not JEI's screens (gui), its mod
+    // classes, or its key mapping and chat code.
+    var jeiHostJar = tasks.register('jeiHostJar', Jar) {
+        dependsOn jeiHostClassesRemapped
+        archiveFileName = "nei-jei-host-fabric-${minecraft_version}-${jei_version}.jar"
+        destinationDirectory = layout.buildDirectory.dir('jeihost')
+        from({ zipTree(jeiHostClassesRemapped.get().archiveFile) }) { exclude 'META-INF/MANIFEST.MF', 'fabric.mod.json' }
+        from jeiHostMetadata
+        from '../common/src/jeihost/resources' // JEI's MIT license (META-INF/LICENSE-JEI.txt)
+        from({ zipTree(configurations.jeiHostSource.singleFile) }) {
+            include 'mezz/jei/api/**', 'mezz/jei/common/**', 'mezz/jei/library/**', 'mezz/jei/package-info.class'
+            // NEI's own copies in common/src/jeihost replace these: IngredientSupplierBuilder skips render-only slots
+            // (JEI 15.71's fix), PluginCaller tells HostStarter which plugin failed, RecipeRegistration holds back
+            // recipes added from other threads during the background start
+            exclude 'mezz/jei/library/gui/recipes/supplier/builder/IngredientSupplierBuilder*'
+            exclude 'mezz/jei/library/load/PluginCaller.class'
+            exclude 'mezz/jei/library/load/registration/RecipeRegistration.class'
+            include 'mezz/jei/fabric/package-info.class', 'mezz/jei/fabric/platform/**', 'mezz/jei/fabric/events/**'
+            include 'mezz/jei/fabric/network/**', 'mezz/jei/fabric/config/**', 'mezz/jei/fabric/input/**'
+            include 'mezz/jei/fabric/ingredients/**', 'mezz/jei/fabric/startup/FabricPluginFinder*'
+            include 'mezz/jei/fabric/mixin/package-info.class', 'mezz/jei/fabric/mixin/ClientPacketListenerRecipeUpdateMixin*'
+            include 'mezz/jei/fabric/mixin/MinecraftMixin*'
+            include 'assets/jei/**', 'jei.accesswidener'
+            include 'META-INF/services/mezz.jei.common.platform.IPlatformHelper'
+        }
+    }
+    tasks.named('jar') {
+        from(jeiHostJar) { into 'META-INF/jars' }
+        // and list it in NEI's fabric.mod.json (only in the jar: the dev run uses the real JEI)
+        var hostFile = "META-INF/jars/nei-jei-host-fabric-${minecraft_version}-${jei_version}.jar"
+        filesMatching('fabric.mod.json') {
+            filter { String line -> line.contains('"accessWidener"') ? "${line}\n  \"jars\": [{ \"file\": \"${hostFile}\" }]," : line }
+        }
     }
 }
 

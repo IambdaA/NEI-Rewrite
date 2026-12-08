@@ -3,6 +3,7 @@ package codechicken.nei.client;
 import java.util.ArrayList;
 import java.util.List;
 
+import codechicken.nei.Lang;
 import codechicken.nei.NotEnoughItems;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -137,7 +138,7 @@ final class ItemTooltip {
                 HotkeyHelp.drawHeart(g, mx, my, sw, sh, pendingHeartMulti);
             } else {
                 final List<Component> heartLines = new java.util.ArrayList<>();
-                heartLines.add(Component.literal("Favorite"));
+                heartLines.add(Lang.of("nei.hotkeys.title_favorite"));
                 heartLines.addAll(pendingHeartState);
                 if (hintShown()) heartLines.add(hintLine());
                 box(g, mx, my, sw, sh, heartLines, 0, 0);
@@ -148,7 +149,7 @@ final class ItemTooltip {
             if (HotkeyHelp.helpDown()) {
                 HotkeyHelp.drawStrip(g, mx, my, sw, sh, pendingStrip >= 2, pendingStrip == 3);
             } else {
-                box(g, mx, my, sw, sh, hinted(Component.literal("Bookmarks Group")), 0, 0,
+                box(g, mx, my, sw, sh, hinted(Lang.of("nei.hotkeys.title_group")), 0, 0,
                         pendingChain.isEmpty() ? null : new Stack(new ArrayList<>(pendingChain)));
             }
             return;
@@ -180,9 +181,11 @@ final class ItemTooltip {
     }
 
     private static List<Component> normalLines(ItemStack stack) {
+        final List<Component> carried = CarrierRenderer.tooltip(stack); // a JEI ingredient that is no item: JEI's own lines
+        if (carried != null) return carried;
         try {
-            return SpawnerLook.recolored(stack, withoutOpWarning(stack,
-                    stack.getTooltipLines(Minecraft.getInstance().player, TooltipFlag.NORMAL)));
+            // as vanilla's slots: the level's context, and the advanced lines with F3+H
+            return SpawnerLook.recolored(stack, withoutOpWarning(stack, Tooltips.lines(stack)));
         } catch (RuntimeException e) {
             return List.of(stack.getHoverName()); // a broken third-party tooltip must not break the panel
         }
@@ -216,8 +219,9 @@ final class ItemTooltip {
 
     /** "SHIFT + F: Favorite recipe for this result" with the keys highlighted. */
     private static Component favoriteLine() {
-        return Component.literal(HotkeyHelp.favoriteKeyName()).withStyle(s -> s.withColor(0xFFFF55))
-                .append(Component.literal(": Favorite recipe for this result").withStyle(s -> s.withColor(0xAAAAAA)));
+        return Lang.of("nei.tooltip.favorite_recipe_result",
+                Component.literal(HotkeyHelp.favoriteKeyName()).withStyle(s -> s.withColor(0xFFFF55)))
+                .withStyle(s -> s.withColor(0xAAAAAA));
     }
 
     /** NEI's inventory.hotkeysHelpText: whether tooltips end with the "Hold ALT for hotkeys" line. */
@@ -234,9 +238,8 @@ final class ItemTooltip {
 
     /** "Hold ALT for hotkeys" with ALT highlighted. */
     static Component hintLine() {
-        return Component.literal("Hold ").withStyle(s -> s.withColor(0xAAAAAA))
-                .append(Component.literal("ALT").withStyle(s -> s.withColor(0xFFFF55)))
-                .append(Component.literal(" for hotkeys").withStyle(s -> s.withColor(0xAAAAAA)));
+        return Lang.of("nei.tooltip.hold_alt", Lang.of("nei.tooltip.alt").withStyle(s -> s.withColor(0xFFFF55)))
+                .withStyle(s -> s.withColor(0xAAAAAA));
     }
 
     private static void draw(GuiGraphics g, int mx, int my, int sw, int sh, ItemStack stack) {
@@ -271,17 +274,20 @@ final class ItemTooltip {
                 && "minecraft".equals(net.minecraft.core.registries.BuiltInRegistries.FLUID.getKey(fluid).getNamespace())) {
             int at = 0;
             if (codechicken.nei.NEIConfig.FLUID_TEMPERATURE.getAsBoolean()) {
-                extra.add(at++, Component.literal("Temperature: " + String.format("%,d", NotEnoughItems.platform().fluidTemperature(fluid)) + "K")
+                extra.add(at++, Lang.of("nei.tooltip.temperature", String.format("%,d", NotEnoughItems.platform().fluidTemperature(fluid)))
                         .withStyle(net.minecraft.ChatFormatting.RED));
             }
             if (codechicken.nei.NEIConfig.FLUID_STATE.getAsBoolean()) {
-                extra.add(at, Component.literal("State: " + (NotEnoughItems.platform().fluidGaseous(fluid) ? "Gas" : "Liquid"))
+                extra.add(at, Lang.of(NotEnoughItems.platform().fluidGaseous(fluid) ? "nei.tooltip.state_gas" : "nei.tooltip.state_liquid")
                         .withStyle(net.minecraft.ChatFormatting.GREEN));
             }
         }
 
+        // another mod (or JEI) may have put the mod name in already: it is shown once, last, as in NEI
+        final String modText = modName(stack);
+        extra.removeIf(line -> net.minecraft.ChatFormatting.stripFormatting(line.getString()).trim().equals(modText));
         final Component hint = hintLine();
-        final Component mod = Component.literal(modName(stack)).withStyle(s -> s.withColor(0x5555FF).withItalic(true));
+        final Component mod = Component.literal(modText).withStyle(s -> s.withColor(0x5555FF).withItalic(true));
 
         final List<Component> lines = new ArrayList<>();
         lines.add(name);
@@ -296,8 +302,18 @@ final class ItemTooltip {
         final int gapAfterName = 2;
         final int gapBeforeMod = extra.isEmpty() && !favoriteHint ? 0 : 4;
         final List<Block> blocks = new ArrayList<>();
-        if (pendingAccepts.size() > 1) blocks.add(new ItemLine("Accepts following", net.minecraft.ChatFormatting.GRAY, pendingAccepts,
-                List.of(), pendingActive, 4, 0, true));
+        if (pendingAccepts.size() > 1) {
+            // NEI shows 4 rows (the rest as "+n"); with Shift held, as many rows as fit on the screen, so a big tag can be
+            // read in full
+            final int all = HotkeyHelp.isShiftDown() ? Math.max(4, (sh - 16 - (lines.size() + 2) * 10) / ItemLine.SLOT - 1) : 4;
+            blocks.add(new ItemLine(Lang.get("nei.tooltip.accepts_following"), net.minecraft.ChatFormatting.GRAY, pendingAccepts, List.of(),
+                    pendingActive, all, 0, true));
+            final int fits = 4 * ItemLine.MAX_COLUMNS;
+            if (!HotkeyHelp.isShiftDown() && pendingAccepts.size() > fits) {
+                lines.add(lines.size() - 1, Lang.of("nei.tooltip.shift_all_accepted", pendingAccepts.size())
+                        .withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
+            }
+        }
         if (pendingRecipe != null) blocks.add(new RecipeBlock(pendingRecipe));
         box(g, mx, my, sw, sh, lines, gapAfterName, gapBeforeMod, blocks.isEmpty() ? null : new Stack(blocks));
     }
@@ -371,6 +387,7 @@ final class ItemTooltip {
         /** Ids whose number is a tool's durability use (drawn in blue), not a count. */
         java.util.Set<String> durability = java.util.Set.of();
         final List<String> names = new ArrayList<>();
+        final int maxNamedRows;
         int nameRows;
         int columns;
         int rows;
@@ -379,7 +396,6 @@ final class ItemTooltip {
 
         ItemLine(String label, net.minecraft.ChatFormatting color, List<ItemStack> items, List<Long> amounts, ItemStack activeStack,
                 int maxRows, int maxNamedRows, boolean favorites) {
-            final Font font = Minecraft.getInstance().font;
             this.label = label;
             this.color = color;
             this.items = items;
@@ -393,7 +409,16 @@ final class ItemTooltip {
                 }
             }
             active = a;
+            this.maxNamedRows = maxNamedRows;
+            setMaxRows(maxRows);
+        }
+
+        /** NEI's {@code ItemsTooltipLineHandler#setMaxRows}: lays the items out again in at most {@code maxRows} rows. */
+        void setMaxRows(int maxRows) {
             if (items.isEmpty()) return;
+            final Font font = Minecraft.getInstance().font;
+            names.clear();
+            nameRows = 0;
             if (!layoutWithNames(font, Math.max(1, maxRows), maxNamedRows)) layoutAsGrid(font, Math.max(1, maxRows));
         }
 

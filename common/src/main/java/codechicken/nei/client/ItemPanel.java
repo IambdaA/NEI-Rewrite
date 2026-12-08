@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.function.Supplier;
 
 import codechicken.nei.Collapsible;
+import codechicken.nei.Lang;
 import codechicken.nei.NEIConfig;
 import codechicken.nei.item.ItemEntry;
 import codechicken.nei.item.ItemGroups;
@@ -80,6 +81,19 @@ public final class ItemPanel {
         if (arranged == null) return -1;
         final Integer g = arranged.groupOf.get(index);
         return g != null && arranged.members.get(g).size() > 1 ? g : -1;
+    }
+
+    /** Stacks with the amount as their count, kept between frames instead of a copy per slot per frame. */
+    private final java.util.IdentityHashMap<ItemEntry, net.minecraft.world.item.ItemStack> countedStacks = new java.util.IdentityHashMap<>();
+
+    private net.minecraft.world.item.ItemStack counted(ItemEntry entry, int n) {
+        net.minecraft.world.item.ItemStack s = countedStacks.get(entry);
+        if (s == null || s.getCount() != n) {
+            if (countedStacks.size() > 4096) countedStacks.clear();
+            s = Stacks.withCount(entry.stack, n);
+            countedStacks.put(entry, s);
+        }
+        return s;
     }
 
     private boolean groupButtonShown() {
@@ -236,6 +250,14 @@ public final class ItemPanel {
         return index < items().size() ? index : -1;
     }
 
+    /** The entries on the current page, in order. */
+    public List<ItemEntry> visibleEntries() {
+        if (!isVisible()) return List.of();
+        final List<ItemEntry> items = items();
+        final int from = Math.min(items.size(), page * perPage());
+        return List.copyOf(items.subList(from, Math.min(items.size(), from + perPage())));
+    }
+
     /** The entry under the mouse, or null. */
     public ItemEntry entryAt(double mx, double my) {
         if (!isVisible() || mx < x || my < gridY) return null;
@@ -345,7 +367,7 @@ public final class ItemPanel {
 
             if (amounts != null) {
                 final int n = amounts.applyAsInt(entry);
-                if (n > 1) Gfx.decorations(g, font, Stacks.withCount(entry.stack, n), cx + 1, cy + 1);
+                if (n > 1) Gfx.decorations(g, font, counted(entry, n), cx + 1, cy + 1);
             }
             Draw.endSlotScale(g, SLOT);
         }
@@ -353,8 +375,8 @@ public final class ItemPanel {
         if (groupButtonShown()) {
             final boolean over = Draw.in(mx, my, groupButtonX(), navY, BTN, BTN);
             Draw.button(g, groupButtonX(), navY, BTN, BTN, over);
-            Gfx.text(g, font, Component.literal("G"), groupButtonX() + 4, navY + 3, 0xFFFFFFFF, false);
-            if (over) ItemTooltip.requestPlain(List.of(Component.literal("Collapse/Expand All Collapsible Items")));
+            Gfx.text(g, font, Lang.of("nei.itempanel.group_glyph"), groupButtonX() + 4, navY + 3, 0xFFFFFFFF, false);
+            if (over) ItemTooltip.requestPlain(List.of(Lang.of("nei.itempanel.collapse_all")));
         }
 
         if (hovered != null) {

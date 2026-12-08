@@ -1,8 +1,6 @@
 package codechicken.nei;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -65,16 +63,29 @@ public final class Bookmarks {
         int wantedActive = 0;
         try {
             Path f = file;
-            if (!Files.exists(f)) { // a new world starts with a copy of the global bookmarks (NEI copies the file)
+            if (!SafeFile.exists(f)) { // a new world starts with a copy of the global bookmarks (NEI copies the file)
                 f = HistoryFile.plainFile("bookmarks");
                 seeded = !f.equals(file);
             }
-            if (Files.exists(f)) {
+            if (SafeFile.exists(f)) {
+                badLines = 0;
                 BookmarkGrid grid = null;
-                for (String raw : Files.readAllLines(f, StandardCharsets.UTF_8)) {
+                for (String raw : SafeFile.readLines(f)) {
                     final String line = raw.trim();
                     if (line.isEmpty()) continue;
-                    final String[] parts = line.split("\\s+");
+                    String[] parts = line.split("\\s+");
+                    // the stack's own data (enchantments, a name ...), saved as the last token "d=..." when it has any
+                    String data = null;
+                    if (parts.length > 3 && parts[parts.length - 1].startsWith(DATA)) {
+                        data = parts[parts.length - 1].substring(DATA.length());
+                        parts = java.util.Arrays.copyOf(parts, parts.length - 1);
+                    }
+                    // a chanced result: the token "~c" after the options (older files have none)
+                    boolean chanced = false;
+                    if (parts.length > 5 && parts[parts.length - 1].equals(CHANCED)) {
+                        chanced = true;
+                        parts = java.util.Arrays.copyOf(parts, parts.length - 1);
+                    }
 
                     if (parts[0].equals("#active")) {
                         wantedActive = parseInt(parts, 1, 0);
@@ -100,7 +111,9 @@ public final class Bookmarks {
                         }
                     } else if (parts[0].equals("#collapse") && parts.length > 2 && grid != null) {
                         grid.group(parseInt(parts, 1, 0)).collapsedRecipes.add(parts[2]);
-                    } else if (!parts[0].startsWith("#")) {
+                    } else if (parts[0].startsWith("#")) {
+                        badLines++; // a "#" line this version doesn't know
+                    } else {
                         if (grid == null) {
                             grid = new BookmarkGrid();
                             SPACES.add(grid);
@@ -114,12 +127,17 @@ public final class Bookmarks {
                         if (linked != null) {
                             item.type = type == 2 ? 2 : type == 1 ? 1 : 0;
                             item.recipeId = linked;
-                            item.factor = Math.max(1, parseInt(parts, 5, 1));
+                            item.factor = Math.max(0, Math.min(MAX_AMOUNT, parseInt(parts, 5, 1))); // 0: the recipe does not use it up
                             if (parts.length > 6) item.options = List.of(parts[6].split(","));
+                            item.chanced = item.type == 1 && chanced;
+                            if (item.chanced) item.amount = 0;
                         }
+                        item.data = data;
                         grid.items.add(item);
                     }
                 }
+                // GTNH NEI keeps a copy of a file with lines it couldn't read, since the next save drops them
+                if (badLines > 0) SafeFile.backupUnreadable(f);
             }
         } catch (IOException e) {
             NotEnoughItems.LOGGER.warn("Could not read bookmarks: {}", e.toString());
@@ -127,14 +145,18 @@ public final class Bookmarks {
         if (SPACES.isEmpty()) SPACES.add(new BookmarkGrid());
         for (BookmarkGrid g : SPACES) g.changed();
         active = Math.max(0, Math.min(wantedActive, SPACES.size() - 1));
-        if (seeded && Files.exists(HistoryFile.plainFile("bookmarks"))) save();
+        if (seeded && SafeFile.exists(HistoryFile.plainFile("bookmarks"))) save();
     }
+
+    /** Lines of the file being loaded that didn't read cleanly (a number that isn't one, an unknown "#" line). */
+    private static int badLines;
 
     private static int parseInt(String[] parts, int index, int fallback) {
         if (index >= parts.length) return fallback;
         try {
             return Integer.parseInt(parts[index]);
         } catch (NumberFormatException e) {
+            badLines++;
             return fallback;
         }
     }
@@ -155,14 +177,13 @@ public final class Bookmarks {
             for (BookmarkGrid.Item e : g.items) {
                 lines.add(e.id + " " + e.amount + " " + e.groupId
                         + (e.recipeId != null ? " " + e.type + " " + e.recipeId + " " + e.factor
-                                + (e.options != null ? " " + String.join(",", e.options) : "") : ""));
+                                + (e.options != null ? " " + String.join(",", e.options) : "") : "")
+                        + (e.chanced && e.type == 1 ? " " + CHANCED : "")
+                        + (e.data != null ? " " + DATA + e.data : ""));
             }
         }
-        try {
-            Files.write(file(), lines, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            NotEnoughItems.LOGGER.warn("Could not save bookmarks: {}", e.toString());
-        }
+        // written by the background writer, so a bookmark click doesn't wait for the disk
+        SafeFile.writeLater(file(), lines);
     }
 
     // ---- pages (NEI: namespaces) ----
@@ -250,6 +271,36 @@ public final class Bookmarks {
 
     public static synchronized boolean toggle(String registryId) {
         return toggle(registryId, null, false);
+    }
+
+    /**
+     * NEI's {@code addItem} for a stack dropped from a drag: adds the item with this amount, and does nothing if it is
+     * bookmarked already (unlike {@link #toggle}, which would remove it).
+     *
+     * @return true if it was added
+     */
+    public static synchronized boolean add(String registryId, int amount) {
+        final BookmarkGrid g = grid();
+        if (g.find(registryId, null) != null) return false;
+        g.add(registryId, Math.min(amount, MAX_AMOUNT), null);
+        save();
+        return true;
+    }
+
+    /** Token that starts a saved bookmark's stack data. */
+    static final String DATA = "d=";
+    /** Token that marks a saved result as chanced (a drop below 100%). */
+    static final String CHANCED = "~c";
+
+    /**
+     * Keeps a stack's own data (what its id does not cover: enchantments, a name, damage) on the plain bookmark of its
+     * id, so the bookmark shows and gives that stack. {@code data} is from {@code BookmarkStacks.encode}; null clears it.
+     */
+    public static synchronized void setData(String registryId, String data) {
+        final BookmarkGrid.Item item = grid().find(registryId, null);
+        if (item == null || java.util.Objects.equals(item.data, data)) return;
+        item.data = data;
+        save();
     }
 
     public static synchronized boolean existsRecipe(String recipeId) {

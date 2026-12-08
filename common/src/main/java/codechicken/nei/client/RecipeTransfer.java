@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import codechicken.nei.Lang;
 import codechicken.nei.recipe.RecipeView;
 import codechicken.nei.recipe.RecipeView.SlotView;
 import net.minecraft.client.Minecraft;
@@ -183,14 +184,14 @@ final class RecipeTransfer {
         final Grid grid = gridOf(menu);
         final Minecraft mc = Minecraft.getInstance();
         if (grid == null || mc.gameMode == null || mc.player == null || !canTransfer(screen, view)) {
-            return new Result(0, 0, Set.of(), "This recipe does not fit here");
+            return new Result(0, 0, Set.of(), Lang.get("nei.transfer.no_fit"));
         }
         if (!menu.getCarried().isEmpty()) {
-            return new Result(0, 0, Set.of(), "Put down the item on your cursor first");
+            return new Result(0, 0, Set.of(), Lang.get("nei.transfer.cursor_first"));
         }
 
         // 1. empty the grid
-        if (!clearGrid(screen)) return new Result(0, 0, Set.of(), "Inventory is full, could not clear the crafting grid");
+        if (!clearGrid(screen)) return new Result(0, 0, Set.of(), Lang.get("nei.transfer.inventory_full"));
 
         // 2. plan: for each ingredient, the inventory slot to take one item from. With maxSets > 1 (NEI's maxTransfer,
         // Shift + click on the "+") whole sets are planned one after another while every ingredient is still available

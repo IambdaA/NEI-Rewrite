@@ -67,11 +67,15 @@ final class RecipeConverter {
             fixedTitle = "Stonecutting";
             if (!cutter.getIngredients().isEmpty()) add(slots, 1, 1, cutter.getIngredients().get(0), false, true);
         } else if (recipe instanceof SmithingRecipe smithing) {
-            // 1.20.1 hides the three slots; the recipe only answers whether a stack fits (the slots are the matching items)
+            // 1.20.1 hides the three slots; the recipe only answers whether a stack fits (the slots are the matching items).
+            // The stacks tried are those of the recipe's own ingredients (vanilla's and most mods' smithing recipes keep
+            // them in fields). Trying every item in the game took 13 s in All the Mods 9 Expert, so that is only done for
+            // a slot none of them fits.
             fixedTitle = "Smithing";
-            addMatching(slots, 0, 1, smithing::isTemplateIngredient);
-            addMatching(slots, 1, 1, smithing::isBaseIngredient);
-            addMatching(slots, 2, 1, smithing::isAdditionIngredient);
+            final List<ItemStack> candidates = ingredientStacks(recipe);
+            addMatching(slots, 0, 1, smithing::isTemplateIngredient, candidates);
+            addMatching(slots, 1, 1, smithing::isBaseIngredient, candidates);
+            addMatching(slots, 2, 1, smithing::isAdditionIngredient, candidates);
         } else {
             return null;
         }
@@ -88,14 +92,53 @@ final class RecipeConverter {
         return new RecipeView(title, station, List.copyOf(slots), info, crafting);
     }
 
-    private static void addMatching(List<SlotView> slots, int gx, int gy, Predicate<ItemStack> fits) {
+    private static void addMatching(List<SlotView> slots, int gx, int gy, Predicate<ItemStack> fits, List<ItemStack> candidates) {
         final List<ItemStack> options = new ArrayList<>();
-        for (Item item : BuiltInRegistries.ITEM) {
-            final ItemStack stack = new ItemStack(item);
-            if (fits.test(stack)) options.add(stack);
+        for (ItemStack stack : candidates) {
+            if (fits.test(stack) && options.stream().noneMatch(o -> ItemStack.isSameItemSameTags(o, stack))) options.add(stack.copy());
             if (options.size() >= MAX_OPTIONS) break;
         }
+        if (options.isEmpty()) {
+            for (Item item : BuiltInRegistries.ITEM) {
+                final ItemStack stack = new ItemStack(item);
+                if (fits.test(stack)) options.add(stack);
+                if (options.size() >= MAX_OPTIONS) break;
+            }
+        }
         if (!options.isEmpty()) slots.add(new SlotView(gx, gy, options, false, true));
+    }
+
+    private static final java.util.Map<Class<?>, List<java.lang.reflect.Field>> INGREDIENT_FIELDS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** The stacks of every Ingredient the recipe keeps in a field (its class and the classes above it), in field order. */
+    private static List<ItemStack> ingredientStacks(Recipe<?> recipe) {
+        final List<ItemStack> out = new ArrayList<>();
+        try {
+            for (java.lang.reflect.Field field : INGREDIENT_FIELDS.computeIfAbsent(recipe.getClass(), RecipeConverter::ingredientFields)) {
+                if (field.get(recipe) instanceof Ingredient ingredient) {
+                    for (ItemStack stack : ingredient.getItems()) if (!stack.isEmpty()) out.add(stack);
+                }
+            }
+        } catch (IllegalAccessException | RuntimeException e) {
+            return List.of(); // every slot is then matched against all items
+        }
+        return out;
+    }
+
+    private static List<java.lang.reflect.Field> ingredientFields(Class<?> type) {
+        final List<java.lang.reflect.Field> out = new ArrayList<>();
+        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                if (java.lang.reflect.Modifier.isStatic(field.getModifiers()) || field.getType() != Ingredient.class) continue;
+                try {
+                    field.setAccessible(true);
+                    out.add(field);
+                } catch (RuntimeException e) {
+                    return List.of();
+                }
+            }
+        }
+        return out;
     }
 
     private static boolean add(List<SlotView> slots, int gx, int gy, Ingredient ingredient, boolean output, boolean indexed) {

@@ -1,5 +1,6 @@
 package codechicken.nei.client;
 
+import codechicken.nei.Lang;
 import java.util.List;
 import java.util.Map;
 
@@ -51,7 +52,7 @@ public final class BookmarkPanel {
     private static final int BORDER_CHAIN = 0x6645DA75;
     private static final int BORDER_RECIPE = 0x99A033A0;
 
-    private final String[] emptyHint;
+    private final String[] emptyHint; // lang keys, translated when drawn
 
     private int x;
     private int top;
@@ -213,7 +214,7 @@ public final class BookmarkPanel {
 
     public ItemEntry entryAt(double mx, double my) {
         final BookmarkGrid.Item item = itemAt(mx, my);
-        return item == null ? null : ItemList.find(item.id);
+        return item == null ? null : BookmarkStacks.entry(item);
     }
 
     /** Row (on the current page) of the group strip under the mouse, or -1. */
@@ -449,7 +450,7 @@ public final class BookmarkPanel {
             final int rel = slot.getKey() - page * perPage();
             final BookmarkGrid.Item item = laid.get(slot.getValue());
             if (rel < 0 || rel >= perPage() || !grid.inUnit(unit, item)) continue;
-            final ItemEntry entry = ItemList.find(item.id);
+            final ItemEntry entry = BookmarkStacks.entry(item);
             if (entry == null) continue;
 
             final int cx = gridX() + (rel % columns) * SLOT;
@@ -522,13 +523,16 @@ public final class BookmarkPanel {
                 final boolean over = Draw.in(mx, my, pullX(), nsY, BTN, BTN);
                 Draw.button(g, pullX(), nsY, BTN, BTN, over);
                 Gfx.text(g, font, Component.literal("P"), pullX() + 4, nsY + 3, 0xFFFFFFFF, false);
-                if (over) ItemTooltip.requestPlain(List.of(Component.literal("Pull all bookmarked items from storage to inventory")));
+                if (over) ItemTooltip.requestPlain(List.of(Lang.of("nei.bookmarks.pull_tip")));
             }
         }
 
+        // NEI's postDraw: while a stack is dragged over the panel, the slot a new bookmark would take is lit
+        if (ItemDrag.active() && contains(mx, my)) drawNextSlot(g, grid, lay, page);
+
         if (grid.isEmpty()) {
             for (int i = 0; i < emptyHint.length; i++) {
-                Gfx.text(g, font, Component.literal(emptyHint[i]), gridX() + 2, gridY + 2 + i * 10, 0xFFA0A0A0, true);
+                Gfx.text(g, font, Lang.of(emptyHint[i]), gridX() + 2, gridY + 2 + i * 10, 0xFFA0A0A0, true);
             }
             return;
         }
@@ -548,7 +552,7 @@ public final class BookmarkPanel {
             if (rel < 0 || rel >= perPage()) continue;
 
             final BookmarkGrid.Item item = laid.get(slot.getValue());
-            final ItemEntry entry = ItemList.find(item.id);
+            final ItemEntry entry = BookmarkStacks.entry(item);
             if (entry == null) continue;
 
             final int cx = gridX() + (rel % columns) * SLOT;
@@ -607,15 +611,34 @@ public final class BookmarkPanel {
      * What a crafting chain group's tooltip lists: what the chain makes, what it needs and, with Shift, the crafts on the
      * way and the ingredients against the inventory. A tool that stays in the grid and wears down (GregTech's hammers,
      * files, saws ...) is counted in durability: every craft that uses it adds the damage one craft does, so two recipes
-     * using the same hammer add up their uses instead of asking for two hammers. Those ids are in {@code tools}.
+     * using the same hammer add up their uses instead of asking for two hammers. A tool that stays in the grid and takes no
+     * damage (an unbreakable one, like GregTech's neutronium tools) does every craft, so the chain needs one of it, counted as
+     * an item (NEI's container items: a stack that comes back as itself is used again). Both kinds are in {@code tools}.
+     * {@code wear} is the durability one craft takes from each ingredient (0: an unbreakable tool; -1, or no entry: not a
+     * tool that stays in the grid), so a worn tool's number is its uses times its wear.
      */
     public record ChainTotals(Map<String, long[]> outputs, Map<String, long[]> inputs, Map<String, long[]> crafts,
-            Map<String, long[]> missing, Map<String, long[]> available, java.util.Set<String> tools) {}
+            Map<String, long[]> missing, Map<String, long[]> available, java.util.Set<String> tools,
+            Map<String, Integer> wear) {}
 
-    /** The durability one craft takes from this item when it is a tool that stays in the grid, else 0. */
+    /**
+     * The durability one craft takes from this item when it is a tool that stays in the grid: 0 for one that takes none
+     * (unbreakable), -1 when it is not such a tool.
+     */
     public static int toolWear(String id) {
         final codechicken.nei.item.ItemEntry entry = ItemList.find(id);
-        return entry == null ? 0 : codechicken.nei.NotEnoughItems.platform().toolDamagePerCraft(entry.stack);
+        if (entry == null || !codechicken.nei.NotEnoughItems.platform().staysInGrid(entry.stack)) return -1;
+        return codechicken.nei.NotEnoughItems.platform().toolDamagePerCraft(entry.stack);
+    }
+
+    /** For {@link ChainMath#usesPerTool}: crafts one fresh tool does (0: not a tool that stays in the grid). */
+    public static long usesPerTool(String id) {
+        final int wear = toolWear(id);
+        if (wear < 0) return 0;
+        if (wear == 0) return Long.MAX_VALUE;
+        final codechicken.nei.item.ItemEntry entry = ItemList.find(id);
+        final int max = entry == null ? 0 : entry.stack.getMaxDamage();
+        return Math.max(1, (max + wear - 1) / wear);
     }
 
     /**
@@ -660,8 +683,10 @@ public final class BookmarkPanel {
             if (calc.type == ChainMath.Calc.INGREDIENT) {
                 if (need <= 0) continue;
                 final int perCraft = wear.computeIfAbsent(item.id, BookmarkPanel::toolWear);
-                if (perCraft > 0) tools.add(item.id);
-                inputs.computeIfAbsent(item.id, k -> new long[1])[0] += perCraft > 0 ? need * perCraft : need;
+                if (perCraft >= 0) tools.add(item.id);
+                final long[] in = inputs.computeIfAbsent(item.id, k -> new long[1]);
+                if (perCraft == 0) in[0] = 1; // unbreakable: one does every craft, also over several recipes
+                else in[0] += perCraft > 0 ? need * perCraft : need;
                 continue;
             }
             if (need > 0 && (calc.type == ChainMath.Calc.RESULT || shift && calc.type == ChainMath.Calc.REMAINDER)) {
@@ -676,11 +701,26 @@ public final class BookmarkPanel {
         final Map<String, long[]> available = new java.util.LinkedHashMap<>();
         if (shift) {
             final Map<String, Long> have = new java.util.HashMap<>();
+            // a filled bucket of a fluid the chain needs counts as 1000 mB of it (the give-missing key hands fluids
+            // over as buckets)
+            final Map<net.minecraft.world.item.Item, String> buckets = new java.util.HashMap<>();
+            for (String id : inputs.keySet()) {
+                if (!codechicken.nei.item.FluidDisplay.isFluidId(id)) continue;
+                final codechicken.nei.item.ItemEntry entry = ItemList.find(id);
+                final net.minecraft.world.level.material.Fluid fluid = entry == null ? null
+                        : codechicken.nei.item.FluidDisplay.fluidOf(entry.stack);
+                if (fluid != null && fluid.getBucket() != net.minecraft.world.item.Items.AIR) buckets.put(fluid.getBucket(), id);
+            }
             final var player = Minecraft.getInstance().player;
             if (player != null) {
                 for (int i = 0; i < 36; i++) {
                     final ItemStack s = player.getInventory().getItem(i);
                     if (s.isEmpty()) continue;
+                    final String fluidId = buckets.get(s.getItem());
+                    if (fluidId != null) {
+                        have.merge(fluidId, 1000L * s.getCount(), Long::sum);
+                        continue;
+                    }
                     final String id = codechicken.nei.item.FluidDisplay.idOf(s);
                     final long n = tools.contains(id) && s.isDamageableItem() ? s.getMaxDamage() - s.getDamageValue() : s.getCount();
                     have.merge(id, n, Long::sum);
@@ -693,14 +733,14 @@ public final class BookmarkPanel {
                 if (got > 0) available.put(e.getKey(), new long[] { got });
             }
         }
-        return new ChainTotals(outputs, inputs, crafts, missing, available, tools);
+        return new ChainTotals(outputs, inputs, crafts, missing, available, tools, wear);
     }
 
     /**
      * NEI's {@code RecipeChainTooltipLineHandler} without Shift: "Crafting Chain" lists what the chain makes (aqua; one item a
      * row with its name when it is the only one, up to Max Vertical Tooltip Rows), "Ingredients" what it needs (yellow), with
      * the amounts the panel calculates. Items before fluids, then the larger amounts first. A tool's number is the durability
-     * the chain takes from it, drawn in blue.
+     * the chain takes from it, drawn in blue; an unbreakable tool's is a plain count (one).
      */
     private static List<ItemTooltip.ItemLine> chainLines(BookmarkGrid grid, int groupId) {
         final boolean shift = HotkeyHelp.isShiftDown();
@@ -708,11 +748,13 @@ public final class BookmarkPanel {
         final int screenH = Minecraft.getInstance().getWindow().getGuiScaledHeight();
         final int maxRows = Math.max(1, (screenH - 26 - 40 - 13) / 18); // NEI's maxLineRows
         final List<ItemTooltip.ItemLine> lines = new java.util.ArrayList<>();
+        final java.util.Set<String> worn = new java.util.HashSet<>(); // tools whose number is durability (blue)
+        for (String id : t.tools()) if (t.wear().getOrDefault(id, 0) > 0) worn.add(id);
         // NEI's order: Crafting Chain, Required Crafts, Missing Items (Shift), Ingredients (with Shift: the ones you have)
         final List<Map<String, long[]>> maps = shift ? List.of(t.outputs(), t.crafts(), t.missing(), t.available())
                 : List.of(t.outputs(), t.inputs());
-        final String[] labels = shift ? new String[] { "Crafting Chain", "Required Crafts", "Missing Items", "Ingredients" }
-                : new String[] { "Crafting Chain", "Ingredients" };
+        final String[] labels = shift ? new String[] { Lang.get("nei.bookmarks.chain_title"), Lang.get("nei.bookmarks.chain_crafts"), Lang.get("nei.bookmarks.chain_missing"), Lang.get("nei.bookmarks.chain_ingredients") }
+                : new String[] { Lang.get("nei.bookmarks.chain_title"), Lang.get("nei.bookmarks.chain_ingredients") };
         final net.minecraft.ChatFormatting[] colors = shift
                 ? new net.minecraft.ChatFormatting[] { net.minecraft.ChatFormatting.AQUA, net.minecraft.ChatFormatting.BLUE,
                         net.minecraft.ChatFormatting.RED, net.minecraft.ChatFormatting.YELLOW }
@@ -736,10 +778,48 @@ public final class BookmarkPanel {
             final boolean vertical = pass == 0 && stacks.size() == 1 || shift && pass >= 2;
             final ItemTooltip.ItemLine line = new ItemTooltip.ItemLine(labels[pass], colors[pass], stacks, amounts, null,
                     maxRows, vertical ? NEIConfig.BOOKMARK_VERTICAL_ROWS.getAsInt() : 0, false);
-            line.durability = t.tools();
+            line.durability = worn;
             lines.add(line);
         }
+        fitToScreen(lines, screenH);
         return lines;
+    }
+
+    /**
+     * NEI's {@code CompositeTooltipLineHandler#fitToScreen}: the lines share the screen's height. The shortest lines keep
+     * their rows and each longer one gets a fair share of what is left, so the Shift view's lists stay on screen.
+     */
+    static void fitToScreen(List<ItemTooltip.ItemLine> lines, int screenH) {
+        if (lines.isEmpty()) return;
+        final List<ItemTooltip.ItemLine> ordered = new java.util.ArrayList<>(lines);
+        ordered.sort(java.util.Comparator.comparingInt((ItemTooltip.ItemLine l) -> l.rows));
+        int budget = (screenH - 26 - 40 - lines.size() * 13) / ItemTooltip.ItemLine.SLOT; // NEI's availableHeight
+        int rest = ordered.size();
+        for (ItemTooltip.ItemLine line : ordered) {
+            final int fair = Math.max(1, budget / rest);
+            if (line.rows > fair) line.setMaxRows(fair);
+            budget -= line.rows;
+            rest--;
+        }
+    }
+
+    /**
+     * NEI's {@code getNextSlot}: a dropped stack becomes a plain bookmark at the end of the default group, so it goes after
+     * the last slot, or to the next row when the last row belongs to another group or the default group is a todo list.
+     * Nothing is lit when that slot is on another page.
+     */
+    private void drawNextSlot(GuiGraphics g, BookmarkGrid grid, BookmarkLayout lay, int page) {
+        int next = lay.maxSlot;
+        if (next % columns != 0) {
+            final Integer last = lay.slotToItem.get(next - 1);
+            final boolean otherGroup = last == null || grid.layoutItems().get(last).groupId != BookmarkGrid.DEFAULT_GROUP_ID;
+            if (otherGroup || grid.group(BookmarkGrid.DEFAULT_GROUP_ID).todo) next += columns - next % columns;
+        }
+        final int rel = next - page * perPage();
+        if (rel < 0 || rel >= perPage()) return;
+        final int cx = gridX() + (rel % columns) * SLOT;
+        final int cy = gridY + (rel / columns) * SLOT;
+        g.fill(cx, cy, cx + SLOT, cy + SLOT, HIGHLIGHT);
     }
 
     /** NEI's {@code calculateGroupBorders} + {@code drawBorder}; shortcut: 1px lines, NEI's are 0.75px wide. */

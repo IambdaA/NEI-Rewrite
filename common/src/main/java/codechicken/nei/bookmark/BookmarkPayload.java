@@ -72,7 +72,7 @@ public final class BookmarkPayload {
                 final BookmarkGrid.Item item = new BookmarkGrid.Item(p[0], clamp(p[1]), 0);
                 item.type = Math.max(0, Math.min(2, (int) parse(p[2])));
                 item.recipeId = p[3].equals(NONE) ? null : p[3];
-                item.factor = (int) Math.max(1, Math.min(BookmarkGrid.MAX_AMOUNT, parse(p[4])));
+                item.factor = (int) Math.max(0, Math.min(BookmarkGrid.MAX_AMOUNT, parse(p[4]))); // 0: the recipe does not use it up
                 item.options = p[5].equals(NONE) ? null : List.of(p[5].split(","));
                 if (item.recipeId == null) item.type = 0;
                 items.add(item);

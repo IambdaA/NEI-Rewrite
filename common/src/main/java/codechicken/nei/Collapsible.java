@@ -1,8 +1,6 @@
 package codechicken.nei;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -77,8 +75,8 @@ public final class Collapsible {
         final SearchParser parser = new SearchParser();
         try {
             final Path file = NotEnoughItems.platform().configDir().resolve("notenoughitems-collapsible.txt");
-            if (!Files.exists(file)) Files.writeString(file, DEFAULTS, StandardCharsets.UTF_8);
-            parse(Files.readAllLines(file, StandardCharsets.UTF_8), parser, list);
+            if (!SafeFile.exists(file)) SafeFile.write(file, DEFAULTS.lines().toList());
+            parse(SafeFile.readLines(file), parser, list);
         } catch (IOException e) {
             NotEnoughItems.LOGGER.warn("Could not read collapsible items: {}", e.toString());
             parse(DEFAULTS.lines().toList(), parser, list);
@@ -192,18 +190,14 @@ public final class Collapsible {
     private static void saveStates() {
         final List<String> lines = new ArrayList<>();
         for (Group g : groups) lines.add((g.expanded ? "open " : "closed ") + g.key);
-        try {
-            Files.write(stateFile(), lines, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            NotEnoughItems.LOGGER.warn("Could not save collapsible items state: {}", e.toString());
-        }
+        SafeFile.writeLater(stateFile(), lines);
     }
 
     private static void loadStates(List<Group> list) {
         try {
-            if (!Files.exists(stateFile())) return;
+            if (!SafeFile.exists(stateFile())) return;
             final Map<String, Boolean> states = new HashMap<>();
-            for (String line : Files.readAllLines(stateFile(), StandardCharsets.UTF_8)) {
+            for (String line : SafeFile.readLines(stateFile())) {
                 if (line.startsWith("open ")) states.put(line.substring(5), true);
                 else if (line.startsWith("closed ")) states.put(line.substring(7), false);
             }

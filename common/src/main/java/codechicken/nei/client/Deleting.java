@@ -1,5 +1,6 @@
 package codechicken.nei.client;
 
+import codechicken.nei.Lang;
 import codechicken.nei.item.Stacks;
 import codechicken.nei.NotEnoughItems;
 import net.minecraft.client.Minecraft;
@@ -47,9 +48,9 @@ final class Deleting {
         modeScreen = screen;
     }
 
-    private static void say(String text) {
+    private static void say(Component text) {
         final var player = Minecraft.getInstance().player;
-        if (player != null) player.sendSystemMessage(Component.literal(text));
+        if (player != null) player.sendSystemMessage(text);
     }
 
     /** NEI's {@code setSlotContents}: changes the slot here at once and tells the server. */
@@ -59,7 +60,7 @@ final class Deleting {
             if (index == CheatPackets.CARRIED) { // the cursor stack needs no server
                 menu.setCarried(stack);
             } else {
-                say("Deleting items needs NEI Rewrite on the server.");
+                say(Lang.of("nei.delete.needs_server"));
             }
             return;
         }
@@ -101,7 +102,7 @@ final class Deleting {
     static void deleteEverything(AbstractContainerScreen<?> screen) {
         if (!canUseMode(screen)) return; // the vanilla creative screen's slots are not the server's
         if (!server()) {
-            say("Deleting items needs NEI Rewrite on the server.");
+            say(Lang.of("nei.delete.needs_server"));
             return;
         }
         final AbstractContainerMenu menu = screen.getMenu();

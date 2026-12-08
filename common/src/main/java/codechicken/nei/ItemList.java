@@ -36,6 +36,8 @@ public final class ItemList {
     private static volatile List<ItemEntry> filtered = List.of();
     private static volatile boolean loaded;
     private static volatile java.util.Map<String, ItemEntry> byId = java.util.Map.of();
+    /** The loaded entries in their natural order, before JEI's other ingredients are added and before sorting. */
+    private static List<ItemEntry> base = List.of();
 
     private static volatile String lastText = "";
     private static final AtomicInteger GENERATION = new AtomicInteger();
@@ -80,6 +82,11 @@ public final class ItemList {
         final ItemEntry entry = new ItemEntry(stack);
         SUBTYPED.put(registryId, entry);
         return entry;
+    }
+
+    /** Forgets the entries made on demand for subtyped ids (their names may have been made before JEI was ready). */
+    public static void forgetSubtyped() {
+        SUBTYPED.clear();
     }
 
     public static int totalCount() {
@@ -138,7 +145,21 @@ public final class ItemList {
         }
         NotEnoughItems.LOGGER.info("NEI item list: {} items, {} fluid display items made, {} of them still in the item registry",
                 list.size(), codechicken.nei.item.FluidDisplay.items().size(), codechicken.nei.item.FluidDisplay.stillRegistered());
+        base = List.copyOf(list);
+        publish();
+    }
 
+    /**
+     * Adds or drops JEI's ingredients that are neither items nor fluids (bees, chemicals ...) after JEI became ready or
+     * the option changed, without reading the items again. Client thread.
+     */
+    public static void carriersChanged() {
+        if (loaded) publish();
+    }
+
+    /** The loaded entries plus JEI's other ingredients, sorted, as the list everything reads from now on. */
+    private static void publish() {
+        final List<ItemEntry> list = withCarriers(base);
         for (int i = 0; i < list.size(); i++) list.get(i).order = i;
         list.sort(comparator());
 
@@ -150,6 +171,45 @@ public final class ItemList {
         Subsets.rebuild(all);
         PARSER.clearCache();
         updateFilter(lastText);
+    }
+
+    /**
+     * The entries with a carrier of each of JEI's other ingredients after the last entry of the same mod (Productive
+     * Bees' bees after its items), or at the end for a mod with no items, when the option is on.
+     */
+    private static List<ItemEntry> withCarriers(List<ItemEntry> entries) {
+        final List<ItemEntry> out = new ArrayList<>(entries);
+        if (!NEIConfig.SHOW_NON_ITEM_INGREDIENTS.getAsBoolean()) return out;
+        final java.util.Map<String, List<ItemEntry>> byMod = new java.util.LinkedHashMap<>();
+        for (ItemStack stack : codechicken.nei.item.IngredientCarrier.listed()) {
+            try {
+                final ItemEntry e = new ItemEntry(stack);
+                byMod.computeIfAbsent(e.modId, k -> new ArrayList<>()).add(e);
+            } catch (RuntimeException e) {
+                NotEnoughItems.LOGGER.warn("Skipping ingredient {}: {}", codechicken.nei.item.IngredientCarrier.ingredientIdOf(stack), e.toString());
+            }
+        }
+        if (byMod.isEmpty()) return out;
+        final java.util.Map<String, Integer> last = new java.util.HashMap<>();
+        for (int i = 0; i < entries.size(); i++) last.put(entries.get(i).modId, i);
+        out.clear();
+        final java.util.Map<Integer, List<ItemEntry>> after = new java.util.HashMap<>();
+        final List<ItemEntry> atEnd = new ArrayList<>();
+        int count = 0;
+        for (var e : byMod.entrySet()) {
+            final Integer at = last.get(e.getKey());
+            if (at == null) atEnd.addAll(e.getValue());
+            else after.computeIfAbsent(at, k -> new ArrayList<>()).addAll(e.getValue());
+            count += e.getValue().size();
+        }
+        for (int i = 0; i < entries.size(); i++) {
+            out.add(entries.get(i));
+            final List<ItemEntry> mine = after.get(i);
+            if (mine != null) out.addAll(mine);
+        }
+        out.addAll(atEnd);
+        NotEnoughItems.LOGGER.info("NEI item list: {} of JEI's other ingredients (bees, chemicals ...) added", count);
+        return out;
     }
 
     /** NEI's {@code ItemSorter}: the sort keys in the saved order, each deciding when the ones before it tie. */
@@ -198,9 +258,22 @@ public final class ItemList {
         }
     }
 
+    private static final java.util.ArrayDeque<Long> REFRESHES = new java.util.ArrayDeque<>();
+    private static boolean refreshWarned;
+
     /** Rebuilds the list after the API changed what it holds. Does nothing before the first load. */
     public static void refresh() {
-        if (loaded) load();
+        if (!loaded) return;
+        // every rebuild starts the search-text pass again: a mod that asks for one again and again would keep it busy
+        final long now = System.currentTimeMillis();
+        REFRESHES.addLast(now);
+        while (!REFRESHES.isEmpty() && now - REFRESHES.peekFirst() > 60_000) REFRESHES.pollFirst();
+        if (REFRESHES.size() > 5 && !refreshWarned) {
+            refreshWarned = true;
+            NotEnoughItems.LOGGER.warn("NEI's item list was rebuilt {} times in a minute; the last request came from {}", REFRESHES.size(),
+                    StackWalker.getInstance().walk(f -> f.skip(1).findFirst().map(Object::toString).orElse("?")));
+        }
+        load();
     }
 
     /** Re-filters in the background. A newer call supersedes an older one that has not finished yet. */
@@ -213,13 +286,57 @@ public final class ItemList {
         final List<ItemEntry> source = all;
 
         CompletableFuture.runAsync(() -> {
-            final List<ItemEntry> result = source.parallelStream().filter(e -> !Subsets.isHidden(e) && !Presets.hides(e) && !API.hides(e)
+            // one thread: the text it reads is prepared already (tooltips on the client thread, see prepareTooltips)
+            final List<ItemEntry> result = source.stream().filter(e -> !Subsets.isHidden(e) && !Presets.hides(e) && !API.hides(e)
                     && !codechicken.nei.item.FluidDisplay.standInListed(e.stack) && safeMatch(filter, e)).toList();
             if (generation == GENERATION.get()) filtered = result;
         }, WORKER).exceptionally(t -> {
             NotEnoughItems.LOGGER.error("Item search failed", t);
             return null;
         });
+    }
+
+    private static List<ItemEntry> preparing = List.of();
+    private static int prepared;
+    private static int ticksSinceRefilter;
+    private static int reportedFailures;
+
+    /**
+     * Client thread, every tick: makes the tooltip search text of a slice of the list (a few ms; more while a search is
+     * waiting for it). Other mods' tooltip code then runs only on the client thread, and the search thread reads
+     * finished strings. While a search misses text that isn't ready, it is run again every half second and once at the end.
+     */
+    public static void prepareTooltips() {
+        if (!loaded) return;
+        final List<ItemEntry> list = all;
+        if (list != preparing) {
+            preparing = list;
+            prepared = 0;
+        }
+        if (prepared >= list.size()) return;
+        final boolean wanted = ItemEntry.tooltipMissed;
+        // not while one of NEI's threads reads a tooltip: some mods' tooltip code allows one thread at a time
+        if (!codechicken.nei.client.Tooltips.tryBulk()) return;
+        int i = prepared;
+        try {
+            final long end = System.nanoTime() + (wanted ? 20_000_000L : 3_000_000L);
+            // an item whose tooltip fails gets empty search text and the pass goes on (prepareTooltip never throws)
+            while (i < list.size() && System.nanoTime() < end) {
+                list.get(i).prepareTooltip();
+                prepared = ++i;
+            }
+        } finally {
+            codechicken.nei.client.Tooltips.releaseBulk();
+        }
+        if (i >= list.size() && ItemEntry.failedTooltips() > reportedFailures) {
+            reportedFailures = ItemEntry.failedTooltips();
+            NotEnoughItems.LOGGER.warn("NEI: the tooltips of {} items failed while making the item list's search text", reportedFailures);
+        }
+        if (wanted && (i >= list.size() || ++ticksSinceRefilter >= 10)) {
+            ticksSinceRefilter = 0;
+            ItemEntry.tooltipMissed = false;
+            refilter();
+        }
     }
 
     /** Filters again with the last search text (after a subset was hidden or shown). */

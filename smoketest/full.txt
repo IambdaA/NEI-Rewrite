@@ -65,9 +65,10 @@ search dirt|sand
 wait 30
 finditem dirt
 finditem sand
+# a # search skips each tooltip's first line (the name), as GTNH NEI does: vanilla finds only a few items here
 search #diamond
 wait 30
-expect ItemList.getFiltered().size() >= 5
+expect ItemList.getFiltered().size() >= 1
 
 section 2 item panel pages, hide, focus, zoom
 search
@@ -803,7 +804,7 @@ section 26 NTM: a fluid is drawn with its own texture, like water
 requires hbm:liquidator_helmet !continuum
 expect standin:notenoughitems:fluid/hbm/unsaturateds == none
 
-section 27 autocraft the NTM liquidator helmet from its recipe chain (lead and rubber cladding, duct tape ...)
+section 27 autocraft the NTM liquidator helmet through every crafting-table step of its chain (hazmat helmet and cloth, glass pane, dye, bone meal, paper, string, cladding, duct tape)
 requires hbm:liquidator_helmet
 close
 wait 10
@@ -818,6 +819,19 @@ call Bookmarks.grid().changed()
 call NEIConfig.FAVORITES_ENABLED.set(true)
 call NEIConfig.FAVORITE_GENERATE.set(true)
 call NEIConfig.AUTOCRAFT.set(true)
+# every ingredient a crafting table can make gets that recipe as its favourite, so the chain only stops at raw materials
+# and machine-made parts (NTM's anvil plates, furnace glass and biorubber, assembly machine hazmat cloth). Slime balls and
+# coal powder stay raw: their table recipes undo a block or a pile of tiny dust made from them. GregTech removes the table
+# recipes of white dye from bone meal and paper from sugar cane: there the alternative after | is the table recipe.
+favor hbm:hazmat_helmet_grey shaped
+favor hbm:hazmat_cloth_grey shaped
+favor hbm:hazmat_cloth_red shaped
+favor minecraft:white_stained_glass_pane shaped minecraft:white_stained_glass
+favor minecraft:white_stained_glass shaped
+favor minecraft:white_dye shapeless minecraft:bone_meal|minecraft:lily_of_the_valley
+favor minecraft:bone_meal shapeless minecraft:bone
+favor minecraft:paper shaped minecraft:sugar_cane|hbm:powder_sawdust
+favor minecraft:string shapeless hbm:plant_flower_weed
 search liquidator suit helmet
 wait 30
 finditem liquidator suit helmet
@@ -830,13 +844,25 @@ press shift
 key a
 release shift
 wait 10
+probe chain
 expect chaingroups == 1
 expect chainout:hbm:liquidator_helmet == 1
 expect chaincraft:hbm:cladding_lead == 2
 expect chainin:hbm:cladding_lead == 0
 expect chaincraft:hbm:ducttape >= 10
 expect chainin:hbm:ducttape == 0
-probe chain
+expect chaincraft:hbm:hazmat_helmet_grey == 1
+expect chainin:hbm:hazmat_helmet_grey == 0
+expect chaincraft:hbm:hazmat_cloth_grey == 6
+expect chainin:hbm:hazmat_cloth_grey == 0
+expect chainin:hbm:hazmat_cloth_red == 0
+expect chainin:minecraft:white_stained_glass_pane == 0
+expect chainin:minecraft:white_stained_glass == 0
+expect chainin:minecraft:white_dye == 0
+expect chainin:minecraft:bone_meal == 0
+expect chainin:minecraft:paper == 0
+expect chainin:minecraft:string == 0
+expect chainin:hbm:plant_flower_weed >= 1
 key esc
 wait 5
 close
@@ -863,8 +889,32 @@ expect hotkeys contains Give Missing Ingredients
 release alt
 wait 3
 key g
-wait 20
-expect chain contains missing={}
+wait 40
+probe chain
+# nothing a crafting table needs is missing any more (a machine step deep in the chain may still list a fluid: NEI counts
+# fluids in the inventory only as fluid display items, not as buckets)
+expect chainmissing:hbm:ingot_biorubber == 0
+expect chainmissing:hbm:plate_lead == 0
+expect chainmissing:hbm:plate_iron == 0
+expect chainmissing:minecraft:slime_ball == 0
+expect chainmissing:hbm:powder_coal == 0
+expect chainmissing:hbm:plant_flower_weed == 0
+expect chainmissing:minecraft:sugar_cane == 0
+expect chainmissing:minecraft:redstone == 0
+# G gave raw materials and machine-made parts only: nothing a crafting table makes
+expect inv:hbm:hazmat_helmet_grey == 0
+expect inv:hbm:hazmat_cloth_grey == 0
+expect inv:hbm:hazmat_cloth_red == 0
+expect inv:minecraft:white_stained_glass_pane == 0
+expect inv:minecraft:white_stained_glass == 0
+expect inv:minecraft:white_dye == 0
+expect inv:minecraft:bone_meal == 0
+expect inv:minecraft:paper == 0
+expect inv:minecraft:string == 0
+expect inv:hbm:ducttape == 0
+expect inv:hbm:cladding_lead == 0
+expect inv:hbm:cladding_rubber == 0
+expect inv:hbm:plate_lead >= 8
 # back to Recipe Mode (section 24's), which the sections after this one expect
 cheatmode 0
 finditem BOOKMARKS liquidator suit helmet
@@ -872,7 +922,7 @@ wait 3
 press shift
 key c
 release shift
-waituntil inv:hbm:liquidator_helmet 1 120
+waituntil inv:hbm:liquidator_helmet 1 400
 expect inv:hbm:liquidator_helmet == 1
 shot s27-helmet-crafted
 close
@@ -950,7 +1000,7 @@ expect chain contains notenoughitems:fluid/hbm/
 # a packaged fluid is an item (one pack), not 32000 of them because its tooltip says 32000mB
 expect chainin:@packaged_natural_gas <= 1
 
-section 32 GregTech: the LV cutter's recipe chain; a tool counts the durability the chain takes from it (in blue)
+section 32 GregTech: the LV cutter's recipe chain; a tool counts the durability the chain takes from it (in blue), an unbreakable tool counts once
 requires gtceu:lv_cutter
 close
 wait 10
@@ -975,6 +1025,13 @@ favor gtceu:copper_single_wire shaped
 favor gtceu:tin_plate shaped
 favor gtceu:wrought_iron_plate shaped
 favor gtceu:cobalt_brass_plate shaped
+# which tool of a tag the chain takes changes from launch to launch: pin cobalt brass ones as favourite items (NEI's
+# Shift + F over an alternative), so the durability numbers below are the same in every run
+call Favorites.set("gtceu:cobalt_brass_hammer","favorite_item:gtceu:cobalt_brass_hammer")
+call Favorites.set("gtceu:cobalt_brass_file","favorite_item:gtceu:cobalt_brass_file")
+call Favorites.set("gtceu:iv_cobalt_brass_wire_cutter","favorite_item:gtceu:iv_cobalt_brass_wire_cutter")
+call Favorites.set("gtceu:lv_cobalt_brass_wrench","favorite_item:gtceu:lv_cobalt_brass_wrench")
+call Favorites.set("gtceu:cobalt_brass_buzzsaw","favorite_item:gtceu:cobalt_brass_buzzsaw")
 search basic cutter
 wait 30
 finditem basic cutter
@@ -1001,7 +1058,7 @@ expect chaintool:*_wrench == true
 expect chainuses:*_wire_cutter == 24
 expect chainuses:*_hammer == 18
 expect chainuses:*_file == 10
-expect chainin:*_hammer >= 18
+expect chainin:gtceu:cobalt_brass_hammer == 36
 probe chain
 key esc
 wait 5
@@ -1016,8 +1073,50 @@ givechain *_hammer
 wait 10
 expect chainmissing:*_hammer == 0
 expect chainhave:*_hammer >= 18
+# an unbreakable tool (GregTech's neutronium ones) comes back from every craft unchanged: the chain needs one of each,
+# counted as an item (NEI's container items)
+call Favorites.set("gtceu:cobalt_brass_hammer",null)
+call Favorites.set("gtceu:cobalt_brass_file",null)
+call Favorites.set("gtceu:iv_cobalt_brass_wire_cutter",null)
+call Favorites.set("gtceu:lv_cobalt_brass_wrench",null)
+call Favorites.set("gtceu:cobalt_brass_buzzsaw",null)
+call Favorites.set("gtceu:neutronium_hammer","favorite_item:gtceu:neutronium_hammer")
+call Favorites.set("gtceu:neutronium_file","favorite_item:gtceu:neutronium_file")
+call Favorites.set("gtceu:iv_neutronium_wire_cutter","favorite_item:gtceu:iv_neutronium_wire_cutter")
+call Favorites.set("gtceu:lv_neutronium_wrench","favorite_item:gtceu:lv_neutronium_wrench")
+call Favorites.set("gtceu:neutronium_buzzsaw","favorite_item:gtceu:neutronium_buzzsaw")
+cmd clear @s
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+finditem basic cutter
+wait 3
+key r
+wait 10
+movepath NEIClientEvents.overlay.heartHits.get(0).x NEIClientEvents.overlay.heartHits.get(0).y 4 4
+wait 3
+press shift
+key a
+release shift
+wait 10
+expect chaintool:gtceu:neutronium_hammer == true
+expect chaintool:gtceu:neutronium_file == true
+expect chaintool:gtceu:iv_neutronium_wire_cutter == true
+expect chaintool:gtceu:lv_neutronium_wrench == true
+expect chainin:gtceu:neutronium_hammer == 1
+expect chainin:gtceu:neutronium_file == 1
+expect chainin:gtceu:iv_neutronium_wire_cutter == 1
+probe chain
+key esc
+wait 5
+movepath NEIClientEvents.BOOKMARKS.x NEIClientEvents.BOOKMARKS.gridY 2 4
+wait 5
+shot s31-cutter-tooltip-unbreakable
+givechain gtceu:neutronium_hammer
+wait 10
+expect chainmissing:gtceu:neutronium_hammer == 0
+expect chainhave:gtceu:neutronium_hammer == 1
 
-section 33 GregTech: autocraft the LV cutter (the tools stay in the grid)
+section 33 GregTech: autocraft the LV cutter with section 32's unbreakable tools (one of each stays in the grid)
 requires gtceu:lv_cutter
 close
 wait 10
@@ -1044,6 +1143,7 @@ wait 3
 key g
 wait 40
 expect chain contains missing={}
+expect inv:gtceu:neutronium_hammer == 1
 finditem BOOKMARKS basic cutter
 wait 3
 press shift
@@ -1054,10 +1154,17 @@ expect inv:gtceu:lv_cutter == 1
 shot s32-cutter-crafted
 close
 wait 10
+# the one hammer did all 18 crafts and came back
+expect inv:gtceu:neutronium_hammer == 1
 cmd setblock ~ ~1 ~2 minecraft:air
 cmd gamemode creative
 call Bookmarks.grid().items.clear()
 call Bookmarks.grid().changed()
+call Favorites.set("gtceu:neutronium_hammer",null)
+call Favorites.set("gtceu:neutronium_file",null)
+call Favorites.set("gtceu:iv_neutronium_wire_cutter",null)
+call Favorites.set("gtceu:lv_neutronium_wrench",null)
+call Favorites.set("gtceu:neutronium_buzzsaw",null)
 
 
 section 34 a held stack over a bookmark shows only the delete hint (NEIF issue #17)
@@ -1348,6 +1455,1031 @@ cmd setblock ~ ~1 ~2 minecraft:air
 cmd gamemode creative
 call Bookmarks.grid().items.clear()
 call Bookmarks.grid().changed()
+
+section 41 middle-click drag: an item from the panel goes into the search field, a slot (cheat) and the bookmarks; Esc drops it
+close
+wait 10
+cmd gamemode survival
+cmd clear @s
+inv
+wait 20
+cheatmode 2
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+call NEIConfig.QUANTITY.set(0)
+search cobblestone
+wait 30
+finditem ITEMS Cobblestone
+wait 3
+clickhere middle
+wait 5
+expect dragcount > 0
+expect dragcount == 64
+shot s41-drag-held
+# the search field takes its name and the drag goes on
+clicksearch
+wait 5
+expect NEIClientEvents.searchText() contains Cobblestone
+expect dragcount > 0
+# a right click on an inventory slot puts one in (Cheat Mode), the drag goes on with one less
+clickinv 10 right
+wait 10
+expect inv:minecraft:cobblestone == 1
+expect dragcount == 63
+# a left click puts the rest on top, up to a full stack: the drag ends
+clickinv 10
+wait 10
+expect inv:minecraft:cobblestone == 64
+expect dragcount == 0
+# a drop on a slot holding a different item replaces it (NEI's CheatItemHandler)
+search dirt
+wait 30
+finditem ITEMS Dirt
+wait 3
+clickhere middle
+wait 5
+clickinv 10 right
+wait 10
+expect inv:minecraft:dirt == 1
+expect inv:minecraft:cobblestone == 0
+expect dragcount == 63
+clickinv 10
+wait 10
+expect inv:minecraft:dirt == 64
+expect dragcount == 0
+# and back: a full cobblestone stack replaces the dirt
+search cobblestone
+wait 30
+finditem ITEMS Cobblestone
+wait 3
+clickhere middle
+wait 5
+clickinv 10
+wait 10
+expect inv:minecraft:cobblestone == 64
+expect inv:minecraft:dirt == 0
+expect dragcount == 0
+# a new drag dropped on the bookmarks becomes a bookmark
+finditem ITEMS Cobblestone
+wait 3
+clickhere middle
+wait 5
+clickpath NEIClientEvents.BOOKMARKS.x NEIClientEvents.BOOKMARKS.gridY 4 4
+wait 5
+expect Bookmarks.grid().items.size() == 1
+expect dragcount == 0
+# Esc ends a drag (and closes the screen as usual)
+inv
+wait 10
+finditem ITEMS Cobblestone
+wait 3
+clickhere middle
+wait 5
+expect dragcount > 0
+key esc
+wait 10
+expect dragcount == 0
+expect inv:minecraft:cobblestone == 64
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+cmd clear @s
+cmd gamemode creative
+
+section 42 data dumps: every recipe as JSON lines (combined and one file per tab) and the item panel's icons as PNG files
+close
+wait 10
+cmd gamemode creative
+inv
+wait 20
+chatmark
+call RecipeJsonWriter.dumpAll(false)
+waituntil chat dumped 600
+expect chat contains recipes were dumped to
+expect chat !contains threw an error
+expect file:dumps/recipes.jsonl == true
+chatmark
+call RecipeJsonWriter.dumpAll(true)
+waituntil chat dumped 600
+expect files:dumps/recipes > 3
+search cobblestone
+wait 30
+call NEIConfig.DUMP_ITEMPANEL_MODE.set(3)
+call NEIConfig.DUMP_ICON_RES.set(0)
+chatmark
+call ItemIconDumper.start()
+waituntil chat dumped 600
+expect chat contains Item Panel icons were dumped
+expect files:dumps/itempanel_icons >= 3
+call NEIConfig.DUMP_ITEMPANEL_MODE.set(0)
+close
+wait 10
+
+section 43 AE2: a dragged item goes into an ME interface's config slot (another mod's ghost slot, through its JEI handler), and the drag goes on
+requires ae2:interface
+requiresclass appeng.client.integrations.jei.GhostIngredientHandler|appeng.integration.modules.jei.GhostIngredientHandler
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+cmd tp @s ~ ~ ~ 0 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+# a mob that walked in (a wandering trader) would take the use click below: none within 6 blocks
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd setblock ~ ~1 ~2 ae2:interface
+wait 10
+use
+wait 20
+expect screenkind == container
+expect menuslots !contains minecraft:cobblestone
+search cobblestone
+wait 30
+finditem ITEMS Cobblestone
+wait 3
+clickhere middle
+wait 5
+expect dragcount > 0
+# the first config slot (8, 53 in AE2's interface window)
+clickwindow 16 61
+wait 10
+expect menuslots contains minecraft:cobblestone
+expect dragcount > 0
+key esc
+wait 10
+expect dragcount == 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+
+section 44 AE2: + puts a crafting recipe into the pattern encoding terminal (its JEI transfer handler)
+requires ae2:pattern_encoding_terminal
+requiresclass appeng.client.integrations.jei.transfer.EncodePatternTransferHandler|appeng.integration.modules.jei.transfer.EncodePatternTransferHandler
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+cmd tp @s ~ ~ ~ 0 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd setblock ~ ~1 ~2 minecraft:stone
+# the terminal goes on the stone (no cable needed), then opens: without power it still encodes
+cmd item replace entity @s weapon.mainhand with ae2:pattern_encoding_terminal
+wait 10
+use
+wait 20
+cmd item replace entity @s weapon.mainhand with minecraft:air
+wait 5
+use
+wait 20
+expect screenkind == container
+expect menuslots !contains minecraft:chest
+# the areas NEI's panels keep clear of (AE2 tells JEI about its toolbars): logged, to compare with and without JEI
+areas
+cheatmode 0
+search chest
+wait 30
+finditem ITEMS Chest
+wait 3
+key r
+wait 20
+expect NEIClientEvents.overlay.plusHits.size() > 0
+clickpath NEIClientEvents.overlay.plusHits.get(0).x NEIClientEvents.overlay.plusHits.get(0).y 4 4
+wait 20
+expect menuslots contains minecraft:chest
+shot s44-pattern-encoded
+close
+wait 10
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+
+section 45 + in a brewing stand: JEI's own transfer moves three water bottles and a nether wart in, through JEI's packet (server)
+requiresclass mezz.jei.api.IModPlugin
+close
+wait 10
+cmd gamemode survival
+cmd clear @s
+# the middle of the block: a brewing stand is a thin rod, and the player looks straight at it
+cmd execute align xyz run tp @s ~0.5 ~ ~0.5 0 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd give @s minecraft:nether_wart 4
+inv
+wait 20
+cheatmode 2
+call NEIConfig.QUANTITY.set(0)
+search water bottle
+wait 30
+finditem ITEMS Water Bottle
+wait 3
+# JEI's brewing recipe fills all three bottle slots
+clickhere
+wait 10
+clickhere
+wait 10
+clickhere
+wait 10
+expect inv:minecraft:potion == 3
+close
+wait 10
+cmd setblock ~ ~1 ~2 minecraft:brewing_stand
+wait 10
+use
+wait 20
+expect screenkind == container
+expect menuslots !contains minecraft:nether_wart
+cheatmode 0
+search awkward potion
+wait 30
+finditem ITEMS Awkward Potion
+wait 3
+key r
+wait 20
+tab Brewing
+wait 10
+expect NEIClientEvents.overlay.plusHits.size() > 0
+clickpath NEIClientEvents.overlay.plusHits.get(0).x NEIClientEvents.overlay.plusHits.get(0).y 4 4
+wait 20
+expect menuslots contains minecraft:nether_wart
+expect menuslots contains minecraft:potion
+expect inv:minecraft:nether_wart == 3
+expect inv:minecraft:potion == 0
+shot s45-brewing-filled
+close
+wait 10
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd clear @s
+cmd gamemode creative
+
+section 46 calls into JEI: a mod's show recipes / uses / recipe types open NEI's recipe window, JEI's search and item list answer from NEI's panels, an item a mod takes out of JEI's list leaves the item panel, and a furnace's arrow says Recipes and opens them (NEI's transfer rect)
+requiresclass codechicken.nei.jei.JeiViewer
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+inv
+wait 20
+# the driver's own JEI plugin asks JEI's runtime: NEI's stand-ins answer, with JEI installed and without it
+expect jei:runtime == yes
+expect jei:adapters == JeiViewer$RecipesGui,JeiViewer$Filter,JeiViewer$ListOverlay,JeiViewer$BookmarkOverlay
+# IRecipesGui.show: a result focus shows the item's recipes, an ingredient focus its uses (a fluid's too)
+jei show minecraft:furnace recipes
+wait 20
+expect NEIClientEvents.overlay.item contains furnace
+expect NEIClientEvents.overlay.uses == false
+expect jei:parent != none
+jei show minecraft:cobblestone uses
+wait 20
+expect NEIClientEvents.overlay.item contains cobblestone
+expect NEIClientEvents.overlay.uses == true
+# IRecipesGui.showTypes: every recipe of the type in one tab, as NEI's openRecipeGui(handlerId); Backspace goes back
+jei types minecraft:smelting
+wait 20
+expect NEIClientEvents.overlay.fixed.size() > 20
+expect NEIClientEvents.overlay.groups.size() == 1
+expect NEIClientEvents.overlay.groups.get(0).title() containsany Furnace|Smelting
+key BACKSPACE
+wait 10
+expect NEIClientEvents.overlay.item contains cobblestone
+expect NEIClientEvents.overlay.uses == true
+# IRecipesGui.showRecipes: only the recipes asked for (NEI draws furnace recipes itself and finds them by recipe id)
+jei recipes minecraft:smelting 2
+wait 20
+expect NEIClientEvents.overlay.fixed.size() == 2
+movepath NEIClientEvents.overlay.slotHits.get(0).x NEIClientEvents.overlay.slotHits.get(0).y 4 4
+wait 3
+expect jei:recipeunder != none
+close
+wait 10
+# IIngredientFilter is NEI's search; the ingredient list overlay is the item panel
+inv
+wait 20
+jei filter iron ingot
+wait 20
+expect NEIClientEvents.searchBox.getValue() == iron ingot
+expect jei:filtered >= 1
+expect jei:visible >= 1
+expect jei:listed == true
+expect jei:focused == false
+search diamond
+wait 20
+expect jei:filter == diamond
+finditem ITEMS Diamond
+wait 3
+expect jei:under == minecraft:diamond
+# removeIngredientsAtRuntime takes an item out of the item panel, addIngredientsAtRuntime brings it back
+jei filter dead bush
+wait 20
+expect jei:filtered >= 1
+jei hide minecraft:dead_bush
+wait 20
+expect jei:filtered == 0
+jei unhide minecraft:dead_bush
+wait 20
+expect jei:filtered >= 1
+search
+wait 10
+close
+wait 10
+# the recipe area JEI's vanilla plugin gives the furnace's arrow: "Recipes" over it, a click or R opens smelting and fuel
+cmd execute align xyz run tp @s ~0.5 ~ ~0.5 0 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd setblock ~ ~1 ~2 minecraft:furnace
+wait 10
+use
+wait 20
+expect screenkind == container
+movearea
+wait 5
+expect tooltip == Recipes
+shot s46-furnace-area
+clickhere
+wait 20
+expect NEIClientEvents.overlay.groups.get(0).title() containsany Furnace|Smelting
+expect NEIClientEvents.overlay.fixed.size() > 20
+key ESCAPE
+wait 10
+expect NEIClientEvents.overlay == null
+expect screenkind == container
+movearea
+wait 5
+key r
+wait 20
+expect NEIClientEvents.overlay.groups.get(0).title() containsany Furnace|Smelting
+close
+wait 10
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+
+section 56 calls into JEI: a mod's show uses on a fluid opens NEI's uses of the fluid (where the pack has a recipe with water)
+requiresclass codechicken.nei.jei.JeiViewer
+requiresuses notenoughitems:fluid/minecraft/water
+close
+wait 10
+cmd gamemode creative
+inv
+wait 20
+jei show fluid:minecraft:water uses
+wait 20
+expect NEIClientEvents.overlay.item contains water
+expect NEIClientEvents.overlay.uses == true
+close
+wait 10
+
+section 47 NTM: a machine's recipe area (registered with JEI) says Recipes and opens that machine's recipes (NEI's transfer rect)
+requires hbm:machine_shredder
+requiresclass com.hbm.integration.jei.NTMJeiPlugin
+requiresclass codechicken.nei.jei.JeiViewer
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+cmd execute align xyz run tp @s ~0.5 ~ ~0.5 0 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd setblock ~ ~1 ~2 hbm:machine_shredder
+wait 10
+use
+wait 20
+expect screenkind == container
+movearea
+wait 5
+expect tooltip == Recipes
+clickhere
+wait 20
+expect NEIClientEvents.overlay.groups.get(0).title() == Shredder
+expect NEIClientEvents.overlay.fixed.size() > 100
+shot s47-shredder-recipes
+close
+wait 10
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+
+section 55 NTM (its 26.1.2, 1.21.1 and 1.20.1 port, which registers no area on the shredder): the blast furnace's recipe area (registered with JEI) says Recipes and opens its recipes (NEI's transfer rect)
+requires hbm:machine_difurnace_off
+requiresclass com.hbm.inventory.gui.GUIDiFurnace
+requiresclass codechicken.nei.jei.JeiViewer
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+cmd execute align xyz run tp @s ~0.5 ~ ~0.5 0 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd setblock ~ ~1 ~2 hbm:machine_difurnace_off
+wait 10
+use
+wait 20
+expect screenkind == container
+movearea
+wait 5
+expect tooltip == Recipes
+clickhere
+wait 20
+expect NEIClientEvents.overlay.groups.get(0).title() contains Blast Furnace
+expect NEIClientEvents.overlay.fixed.size() > 5
+shot s55-blast-furnace-recipes
+close
+wait 10
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+
+section 48 AE2: an ME terminal's search and NEI's search stay the same with AE2's own sync (it sets JEI's search, which is NEI's) and NEI's sync both on
+requires ae2:terminal
+requiresclass codechicken.nei.jei.JeiViewer
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+cmd tp @s ~ ~ ~ 0 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd setblock ~ ~1 ~2 minecraft:stone
+# the terminal goes on the stone (no cable needed) and opens without power
+cmd item replace entity @s weapon.mainhand with ae2:terminal
+wait 10
+use
+wait 20
+cmd item replace entity @s weapon.mainhand with minecraft:air
+wait 5
+use
+wait 20
+expect screen contains appeng.client.gui.me
+search copper
+wait 20
+expect TerminalSearchSync.terminal.getValue() == copper
+expect jei:filter == copper
+# typed in the terminal
+call TerminalSearchSync.terminal.setValue(gold)
+wait 20
+expect NEIClientEvents.searchBox.getValue() == gold
+expect TerminalSearchSync.terminal.getValue() == gold
+search @minecraft
+wait 20
+expect TerminalSearchSync.terminal.getValue() == @minecraft
+expect NEIClientEvents.searchBox.getValue() == @minecraft
+search
+wait 20
+expect TerminalSearchSync.terminal.getValue() ==
+close
+wait 10
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+
+section 49 AE2: autocraft through a crafting terminal (AE2 fills its grid, NEI takes the result and fills it again)
+requires ae2:crafting_terminal
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+cmd tp @s ~ ~ ~ 0 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd setblock ~ ~1 ~2 minecraft:stone
+# without power the terminal still opens, and AE2 fills its grid from the player's inventory
+cmd item replace entity @s weapon.mainhand with ae2:crafting_terminal
+wait 10
+use
+wait 20
+cmd item replace entity @s weapon.mainhand with minecraft:air
+cmd gamemode survival
+cmd give @s minecraft:oak_log 2
+cmd give @s gtceu:iron_saw
+wait 5
+use
+wait 20
+expect screenkind == container
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+search oak planks
+wait 30
+finditem ITEMS oak planks
+wait 3
+key r
+wait 10
+movepath NEIClientEvents.overlay.heartHits.get(0).x NEIClientEvents.overlay.heartHits.get(0).y 4 4
+wait 3
+press shift
+key a
+release shift
+wait 5
+key esc
+wait 5
+expect screenkind == container
+finditem BOOKMARKS oak planks
+wait 3
+press ctrl
+scroll here 1
+release ctrl
+wait 5
+# Ctrl + scroll adds one craft (GregTech makes 2 planks from a log by hand, elsewhere 4)
+call NEIConfig.AUTOCRAFT.set(true)
+finditem BOOKMARKS oak planks
+wait 3
+press shift
+key c
+release shift
+wait 100
+expect inv:minecraft:oak_log == 0
+expect inv:minecraft:oak_planks >= 4
+shot s49-ae2-autocraft
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+
+section 50 AE2 + GregTech: autocraft copper plates (a hammer recipe) through a crafting terminal, several crafts at once
+requires ae2:crafting_terminal
+requires gtceu:iron_hammer
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+cmd tp @s ~ ~ ~ 0 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd setblock ~ ~1 ~2 minecraft:stone
+cmd item replace entity @s weapon.mainhand with ae2:crafting_terminal
+wait 10
+use
+wait 20
+cmd item replace entity @s weapon.mainhand with minecraft:air
+cmd gamemode survival
+cmd give @s minecraft:copper_ingot 12
+cmd give @s gtceu:iron_hammer
+wait 5
+use
+wait 20
+expect screenkind == container
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+search copper plate
+wait 30
+finditem ITEMS copper plate
+wait 3
+key r
+wait 10
+movepath NEIClientEvents.overlay.heartHits.get(0).x NEIClientEvents.overlay.heartHits.get(0).y 4 4
+wait 3
+press shift
+key a
+release shift
+wait 5
+key esc
+wait 5
+finditem BOOKMARKS copper plate
+wait 3
+press ctrl
+scroll here 1
+scroll here 1
+scroll here 1
+release ctrl
+wait 5
+call NEIConfig.AUTOCRAFT.set(true)
+finditem BOOKMARKS copper plate
+wait 3
+press shift
+key c
+release shift
+wait 100
+expect inv:gtceu:copper_plate >= 3
+shot s50-ae2-copper-plates
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+
+section 51 chance outputs: a drop below 100% is a flag, the chain never counts it (GregTech's ore grinding), the flag is saved in the bookmarks file
+requires gtceu:lv_cutter
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+# GregTech says which outputs are chanced (Content.isChanced): iron dust is a certain result of some recipes and a chanced byproduct of others
+expect chanced:gtceu:iron_dust !contains chanced=0
+expect chanced:gtceu:iron_dust !contains certain=0
+expect chanced:all !contains chanced=0
+bookmarkchance gtceu:iron_dust
+wait 5
+expect bookmarkchanced > 0
+expect bookmarkchancedamount == 0
+# saved as a trailing "~c" token, and read back
+expect bookmarkfilechanced > 0
+expect bookmarkreloadchanced > 0
+expect bookmarkchancedamount == 0
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+call Bookmarks.save()
+
+section 52 JEI ingredients that are no item (Mekanism chemicals): a carrier the id functions round-trip, counted in mB, kept in the bookmarks file
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+expect carrier:ingredient:mekanism:chemical|mekanism:hydrogen contains id=true
+expect carrier:ingredient:mekanism:chemical|mekanism:hydrogen contains round=true
+expect carrier:ingredient:mekanism:chemical|mekanism:hydrogen contains fluid=true
+expect carrier:ingredient:mekanism:chemical|mekanism:hydrogen contains count=250
+expect carrier:ingredient:mekanism:chemical|mekanism:hydrogen contains reloaded=250
+expect carrier:ingredient:mekanism:chemical|mekanism:hydrogen contains listed=true
+expect carrier:ingredient:mekanism:chemical|mekanism:hydrogen contains ns=mekanism
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+call Bookmarks.save()
+
+section 53 server-side autocraft: a vanilla crafting table and the inventory grid make the crafts on the server, in one request
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+cmd tp @s ~ ~ ~ 0 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd setblock ~ ~1 ~2 minecraft:crafting_table
+cmd gamemode survival
+cmd give @s minecraft:oak_log 4
+cmd give @s gtceu:iron_saw
+wait 5
+use
+wait 20
+expect screenkind == crafting
+search oak planks
+wait 30
+finditem ITEMS oak planks
+wait 3
+key r
+wait 10
+movepath NEIClientEvents.overlay.heartHits.get(0).x NEIClientEvents.overlay.heartHits.get(0).y 4 4
+wait 3
+press shift
+key a
+release shift
+wait 5
+key esc
+wait 5
+expect screenkind == crafting
+finditem BOOKMARKS oak planks
+wait 3
+press ctrl
+scroll here 1
+scroll here 1
+scroll here 1
+release ctrl
+wait 5
+call NEIConfig.AUTOCRAFT.set(true)
+call ServerCraft.reset()
+expect servercraft:sent == 0
+finditem BOOKMARKS oak planks
+wait 3
+press shift
+key c
+release shift
+wait 60
+expect inv:minecraft:oak_log == 0
+expect inv:minecraft:oak_planks >= 8
+expect servercraft:sent >= 1
+expect servercraft:last == DONE
+expect servercraft:made >= 4
+shot s53-server-table
+# the 2x2 grid of the inventory
+close
+wait 10
+cmd clear @s
+cmd give @s minecraft:oak_log 4
+cmd give @s gtceu:iron_saw
+wait 10
+inv
+wait 20
+finditem BOOKMARKS oak planks
+wait 3
+press shift
+key c
+release shift
+wait 60
+expect inv:minecraft:oak_log == 0
+expect inv:minecraft:oak_planks >= 8
+expect servercraft:last == DONE
+expect servercraft:made >= 8
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+call Bookmarks.save()
+
+section 54 AE2: the server crafts at the crafting terminal (AE2's fill and craft, the result into the inventory), several crafts in one request
+requires ae2:crafting_terminal
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+cmd tp @s ~ ~ ~ 0 0
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+cmd setblock ~ ~1 ~2 minecraft:stone
+cmd item replace entity @s weapon.mainhand with ae2:crafting_terminal
+wait 10
+use
+wait 20
+cmd item replace entity @s weapon.mainhand with minecraft:air
+cmd gamemode survival
+cmd give @s minecraft:oak_log 4
+cmd give @s gtceu:iron_saw
+wait 5
+use
+wait 20
+expect screenkind == container
+search oak planks
+wait 30
+finditem ITEMS oak planks
+wait 3
+key r
+wait 10
+movepath NEIClientEvents.overlay.heartHits.get(0).x NEIClientEvents.overlay.heartHits.get(0).y 4 4
+wait 3
+press shift
+key a
+release shift
+wait 5
+key esc
+wait 5
+expect screenkind == container
+finditem BOOKMARKS oak planks
+wait 3
+press ctrl
+scroll here 1
+scroll here 1
+scroll here 1
+release ctrl
+wait 5
+call NEIConfig.AUTOCRAFT.set(true)
+call ServerCraft.reset()
+finditem BOOKMARKS oak planks
+wait 3
+press shift
+key c
+release shift
+wait 100
+expect inv:minecraft:oak_log == 0
+expect inv:minecraft:oak_planks >= 8
+expect servercraft:last == DONE
+expect servercraft:made >= 4
+shot s54-ae2-server
+close
+wait 10
+cmd gamemode creative
+cmd clear @s
+cmd fill ~-1 ~ ~1 ~1 ~2 ~3 minecraft:air
+cmd kill @e[type=!minecraft:player,distance=..6]
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+call Bookmarks.save()
+
+section 57 performance: frame time over a full item panel, five searches, the iron ingot's uses opening, the recipe index rebuilt, heap (PERF lines in perf.txt; tools/prism-tests/perf-compare.py checks them against the instance's baseline)
+inv
+wait 40
+search
+wait 60
+expect ItemList.getFiltered().size() > 500
+perf frames 300
+perf search
+search
+wait 20
+expect ItemList.getFiltered().size() > 500
+perf open
+expect NEIClientEvents.overlay != null
+key esc
+wait 5
+perf index 5
+expect RecipeIndex.totalViews() > 1000
+perf heap
+close
+wait 10
+
+section 58 JEI coverage: every JEI recipe category has as many recipes in NEI as in JEI, apart from the known gaps (jei-gap.txt; tools/prism-tests/gap-list.py lists them)
+jeigap
+
+section 59 AE2: a facade's recipe opens; AE2's JEI plugin makes it only when asked about that facade, as JEI's window asks
+requires ae2:interface
+requiresclass appeng.client.integrations.jei.FacadeRegistryPlugin|appeng.integration.modules.jei.FacadeRegistryPlugin
+close
+wait 10
+cmd gamemode survival
+cmd clear @s
+# a stone facade: a component on 1.21 and later, NBT on 1.20.1 (the other form fails)
+cmd give @s ae2:facade[ae2:facade_item="minecraft:stone"]
+cmd give @s ae2:facade{item:"minecraft:stone"}
+wait 10
+inv
+wait 20
+moveinv 0
+wait 3
+key r
+wait 60
+expect NEIClientEvents.overlay != null
+expect NEIClientEvents.overlay.uses == false
+expect NEIClientEvents.overlay.item contains facade
+expect NEIClientEvents.overlay.groups.get(0).title() contains Crafting
+shot s59-facade
+key esc
+wait 5
+close
+wait 10
+cmd clear @s
+cmd gamemode creative
+
+section 60 JEI's tag pages: the oak log's uses list the tags it is in, in tabs after every other tab (none when JEI's Show Tag Recipes is off)
+inv
+wait 20
+search oak log
+wait 30
+finditem oak log
+wait 3
+key u
+wait 60
+expect NEIClientEvents.overlay != null
+expect tagtabs != mixed
+probe tagtabs
+key esc
+wait 5
+close
+wait 10
+
+section 61 variants: a potion of swiftness and a swiftness tipped arrow find their own recipes, the same ones JEI's lookup of that stack finds
+close
+wait 10
+cmd gamemode survival
+cmd clear @s
+# a component on 1.21 and later, NBT on 1.20.1 (the other form fails)
+cmd give @s potion[potion_contents={potion:"minecraft:swiftness"}]
+cmd give @s potion{Potion:"minecraft:swiftness"}
+wait 10
+cmd give @s tipped_arrow[potion_contents={potion:"minecraft:swiftness"}]
+cmd give @s tipped_arrow{Potion:"minecraft:swiftness"}
+wait 10
+# no recipe makes a potion of luck: its lookup opens nothing, though other potions have recipes
+cmd give @s potion[potion_contents={potion:"minecraft:luck"}]
+cmd give @s potion{Potion:"minecraft:luck"}
+wait 10
+inv
+wait 20
+moveinv 0
+wait 3
+key r
+wait 60
+expect NEIClientEvents.overlay != null
+expect focusgap contains OK
+probe focusgap
+key esc
+wait 5
+moveinv 0
+wait 3
+key u
+wait 60
+# NEI may show more than JEI here (1.20.1: a brewing recipe with plain potions): a plain slot matches every variant, as
+# in GTNH NEI, where JEI 15 lists it only for the plain potion. focusgap is OK when no JEI recipe is missing
+expect focusgap contains OK
+probe focusgap
+key esc
+wait 5
+moveinv 1
+wait 3
+key r
+wait 60
+expect NEIClientEvents.overlay != null
+# 1.20.1 also shows NEI's own view of the special tipped arrow recipe (a plain arrow as the result): extra, so still OK
+expect focusgap contains OK
+probe focusgap
+shot s61-arrow
+key esc
+wait 5
+moveinv 2
+wait 3
+key r
+wait 60
+expect NEIClientEvents.overlay == null
+close
+wait 10
+cmd clear @s
+cmd gamemode creative
+
+section 63 JEI's ingredient types: each one, its count and how NEI shows it, to jei-types.txt
+# the slot counts come from NEI's read of JEI's recipes: wait for it
+waituntil RecipeIndex.ready() true 600
+jeitypes
+
+section 64 Productive Bees' bees are in the item list: found by name, @mod and &id, R and U open, A bookmarks one, and the option hides them
+requiresclass cy.jdkdigital.productivebees.compat.jei.ingredients.BeeIngredient
+close
+wait 5
+inv
+wait 40
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+search diamond bee
+wait 30
+finditem Diamond Bee
+wait 3
+expect tooltip contains Diamond Bee
+shot s64-bee-panel
+search @productivebees diamond bee
+wait 30
+finditem Diamond Bee
+expect ItemList.getFiltered().get(0).modId == productivebees
+search &beeingredient:productivebees:diamond
+wait 30
+expect ItemList.getFiltered().size() >= 1
+finditem Diamond Bee
+wait 3
+key a
+wait 3
+expect Bookmarks.grid().size() == 1
+key r
+wait 40
+expect NEIClientEvents.overlay != null
+probe NEIClientEvents.overlay.groups.get(0).title()
+shot s64-bee-recipes
+key esc
+wait 5
+finditem Diamond Bee
+wait 3
+key u
+wait 40
+expect NEIClientEvents.overlay != null
+probe NEIClientEvents.overlay.groups.size()
+key esc
+wait 5
+call NEIConfig.SHOW_NON_ITEM_INGREDIENTS.set(false)
+call ItemList.carriersChanged()
+search &beeingredient:productivebees:diamond
+wait 30
+expect ItemList.getFiltered().size() == 0
+call NEIConfig.SHOW_NON_ITEM_INGREDIENTS.set(true)
+call ItemList.carriersChanged()
+search &beeingredient:productivebees:diamond
+wait 30
+expect ItemList.getFiltered().size() >= 1
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+call Bookmarks.save()
+search
+wait 10
+
+section 65 Mekanism's chemicals are in the item list: a slurry found by name, @mod and &id, R and U open, A bookmarks one
+requiresclass mekanism.api.chemical.slurry.Slurry|mekanism.api.chemical.Chemical
+close
+wait 5
+inv
+wait 40
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+search dirty iron slurry
+wait 30
+finditem Dirty Iron Slurry
+wait 3
+expect tooltip contains Dirty Iron Slurry
+shot s65-slurry-panel
+search @mekanism dirty iron slurry
+wait 30
+finditem Dirty Iron Slurry
+expect ItemList.getFiltered().get(0).modId == mekanism
+search &mekanism:dirty_iron
+wait 30
+finditem Dirty Iron Slurry
+wait 3
+key a
+wait 3
+expect Bookmarks.grid().size() == 1
+key r
+wait 40
+expect NEIClientEvents.overlay != null
+probe NEIClientEvents.overlay.groups.get(0).title()
+key esc
+wait 5
+finditem Dirty Iron Slurry
+wait 3
+key u
+wait 40
+expect NEIClientEvents.overlay != null
+probe NEIClientEvents.overlay.groups.get(0).title()
+shot s65-slurry-uses
+key esc
+wait 5
+call Bookmarks.grid().items.clear()
+call Bookmarks.grid().changed()
+call Bookmarks.save()
+search
+wait 10
 
 section 15 history and settings survive
 expect NEIClientEvents.HISTORY_LIST.size() >= 3

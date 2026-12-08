@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "jei",
+  "version": "${jei_version}",
+  "name": "JEI library (run by NEI Rewrite)",
+  "description": "Just Enough Items' plugin library, run by NEI Rewrite so that mods' JEI plugins work without JEI installed. NEI is the interface. Install JEI itself and it replaces this.",
+  "authors": ["mezz (Just Enough Items)", "NEI Rewrite"],
+  "contact": {
+    "homepage": "https://github.com/IambdaA/NEI-Rewrite",
+    "sources": "https://github.com/mezz/JustEnoughItems"
+  },
+  "license": "MIT (JEI, by mezz)",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["codechicken.nei.jeihost.fabric.HostMod"],
+    "client": ["codechicken.nei.jeihost.fabric.HostClient"],
+    "jei_mod_plugin": [
+      "mezz.jei.library.plugins.vanilla.VanillaPlugin",
+      "mezz.jei.library.plugins.jei.JeiInternalPlugin"
+    ]
+  },
+  "mixins": ["nei_jeihost.mixins.json"],
+  "accessWidener": "jei.accesswidener",
+  "depends": {
+    "fabric-api": "*"
+  }
+}

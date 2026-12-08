@@ -3,7 +3,7 @@
   "id": "${mod_id}",
   "version": "${mod_version}",
   "name": "${mod_name}",
-  "description": "An unofficial rewrite of the GTNH fork of NotEnoughItems (NEI): item panel with NEI search syntax, recipe and usage lookup, bookmarks, crafting trees, autocrafting, cheat tools. Recipes of modded machines need JEI.",
+  "description": "An unofficial rewrite of the GTNH fork of NotEnoughItems (NEI): item panel with NEI search syntax, recipe and usage lookup, bookmarks, crafting trees, autocrafting, cheat tools. Modded machine recipes come from JEI plugins, with or without JEI installed.",
   "authors": ["${mod_authors}"],
   "contact": {
     "homepage": "https://github.com/IambdaA/NEI-Rewrite",
@@ -28,7 +28,7 @@
     "client": ["codechicken.nei.fabric.FabricClient"],
     "jei_mod_plugin": ["codechicken.nei.jei.NEIJeiPlugin"]
   },
-  "mixins": ["notenoughitems.mixins.json"],
+  "mixins": ["notenoughitems.mixins.json", "notenoughitems-jei.mixins.json"],
   "accessWidener": "notenoughitems.accesswidener",
   "depends": {
     "fabricloader": ">=${fabric_loader_min}",

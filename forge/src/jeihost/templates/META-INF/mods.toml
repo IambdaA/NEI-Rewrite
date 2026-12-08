@@ -1,0 +1,28 @@
+# NEI Rewrite's JEI host: JEI's own library (MIT License, by mezz), nested in NEI's jar. The loader uses it only when
+# JEI itself is not installed; a real JEI in the mods folder always replaces it.
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT (JEI, by mezz)"
+
+[[mods]]
+modId="jei"
+version="${jei_version}"
+displayName="JEI library (run by NEI Rewrite)"
+authors="mezz (Just Enough Items); NEI Rewrite"
+description='''
+Just Enough Items' plugin library, run by NEI Rewrite so that mods' JEI plugins work without JEI installed. NEI is the
+interface. Install JEI itself and it replaces this.
+'''
+
+[[dependencies.jei]]
+    modId="forge"
+    mandatory=true
+    versionRange="[47.0,)"
+    ordering="NONE"
+    side="BOTH"
+[[dependencies.jei]]
+    modId="minecraft"
+    mandatory=true
+    versionRange="[1.20.1,1.20.2)"
+    ordering="NONE"
+    side="BOTH"

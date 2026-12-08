@@ -1,5 +1,6 @@
 package codechicken.nei.client;
 
+import codechicken.nei.Lang;
 import codechicken.nei.item.ColorMath;
 import java.util.function.Consumer;
 import net.minecraft.client.Minecraft;
@@ -155,14 +156,14 @@ final class ColorPickerPopup {
         Gfx.fill(g, ax, y + 162, ax + 1, y + 178, 0xFFFFFFFF);
 
         // old / new swatches
-        Gfx.text(g, font, Component.literal("Old"), x + 180, y + 28, 0xFF404040, false);
+        Gfx.text(g, font, Lang.of("nei.color.old"), x + 180, y + 28, 0xFF404040, false);
         checker(g, x + 180, y + 38, 40, 24);
         Gfx.fill(g, x + 180, y + 38, x + 220, y + 62, pickOld);
-        Gfx.text(g, font, Component.literal("New"), x + 230, y + 28, 0xFF404040, false);
+        Gfx.text(g, font, Lang.of("nei.color.new"), x + 230, y + 28, 0xFF404040, false);
         checker(g, x + 230, y + 38, 40, 24);
         Gfx.fill(g, x + 230, y + 38, x + 270, y + 62, current());
 
-        Gfx.text(g, font, Component.literal("Hex #AARRGGBB"), x + 180, y + 74, 0xFF404040, false);
+        Gfx.text(g, font, Lang.of("nei.color.hex"), x + 180, y + 74, 0xFF404040, false);
         hexBox.setX(x + 180);
         hexBox.setY(y + 86);
         hexBox.setWidth(90);
@@ -172,8 +173,8 @@ final class ColorPickerPopup {
         hexBox.render(g, mx, my, 0f);
 
         final int by = y + PICK_H - 34;
-        textButton(g, font, x + 180, by, 44, "OK", Draw.in(mx, my, x + 180, by, 44, 20));
-        textButton(g, font, x + 228, by, 44, "Cancel", Draw.in(mx, my, x + 228, by, 44, 20));
+        textButton(g, font, x + 180, by, 44, Lang.get("nei.color.ok"), Draw.in(mx, my, x + 180, by, 44, 20));
+        textButton(g, font, x + 228, by, 44, Lang.get("nei.color.cancel"), Draw.in(mx, my, x + 228, by, 44, 20));
     }
 
     /** A mouse press while the popup is open. */

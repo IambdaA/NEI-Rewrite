@@ -97,7 +97,7 @@ public final class SearchParser {
     private static final List<Provider> PREFIXED = List.of(
             new Provider('@', LIGHT_PURPLE, 0, m -> e -> m.test(e.modName) || m.test(e.modId)),
             new Provider('#', YELLOW, 1, m -> e -> m.test(e.tooltip())),
-            new Provider('&', GOLD, 2, m -> e -> m.test(e.registryId)),
+            new Provider('&', GOLD, 2, m -> e -> m.test(e.registryId) || e.ingredientUid != null && m.test(e.ingredientUid)),
             new Provider('$', AQUA, 3, m -> e -> e.tags().stream().anyMatch(m)),
             // NEI's subset search: the items of the subsets whose path matches (the set is made when the search is parsed)
             new Provider('%', DARK_PURPLE, 4, m -> {

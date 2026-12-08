@@ -51,7 +51,7 @@ final class SpawnerLook {
         if (!stack.is(Items.SPAWNER)) return null;
         return MOBS.computeIfAbsent(stack, s -> {
             try {
-                for (Component line : s.getTooltipLines(Minecraft.getInstance().player, TooltipFlag.NORMAL)) {
+                for (Component line : Tooltips.plainLines(s)) {
                     final EntityType<?> type = names().get(line.getString());
                     if (type != null) return Optional.of(type);
                 }

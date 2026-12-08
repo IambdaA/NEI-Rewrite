@@ -11,6 +11,7 @@ import javax.imageio.ImageIO;
 
 import com.mojang.blaze3d.pipeline.RenderTarget;
 
+import codechicken.nei.Lang;
 import codechicken.nei.NotEnoughItems;
 import codechicken.nei.bookmark.TreeCamera;
 import codechicken.nei.bookmark.TreeLayout;
@@ -113,7 +114,7 @@ final class TreeShot {
         final int totalW = statsArea == null ? treeW : Math.max(treeW, (int) Math.round(statsArea[2] * scale));
         final int totalH = treeHeight + (statsArea == null ? 0 : (int) Math.round(statsArea[3] * scale));
         if (totalW > MAX_SIDE || totalH > MAX_SIDE || (long) totalW * totalH > MAX_PIXELS) {
-            say("The tree is too large for an image at this GUI scale (try a smaller one)");
+            say(Lang.get("nei.tree.too_large"));
             return null;
         }
         final int tileW = (int) Math.round(camera.widgetW * scale);
@@ -143,7 +144,7 @@ final class TreeShot {
         camera.zoomLevel = savedZoom;
         active = null;
         if (!saved) {
-            say("Tree screenshot cancelled");
+            say(Lang.get("nei.tree.shot_cancelled"));
             return;
         }
 
@@ -159,23 +160,23 @@ final class TreeShot {
                     final var player = mc.player;
                     if (player == null) return;
                     final File f = file.toFile();
-                    player.sendSystemMessage(Component.literal("Saved tree image as ").append(Component.literal(f.getName())
+                    player.sendSystemMessage(Lang.of("nei.tree.saved_as").append(Component.literal(f.getName())
                             .withStyle(style -> style.withUnderlined(true).withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_FILE, f.getAbsolutePath())))));
                 });
             } catch (Exception e) {
                 NotEnoughItems.LOGGER.warn("Could not save the tree image: {}", e.toString());
-                mc.execute(() -> say("Could not save the tree image: " + e.getMessage()));
+                mc.execute(() -> say(Lang.get("nei.tree.save_failed", e.getMessage())));
             }
         }, "NEI-tree-image").start();
     }
 
     /** The window's framebuffer. */
-    private static RenderTarget mainTarget() {
+    static RenderTarget mainTarget() {
         return Minecraft.getInstance().getMainRenderTarget();
     }
 
     /** A pixel of a screenshot as ARGB ({@code NativeImage} keeps ABGR in 1.21). */
-    private static int argb(NativeImage image, int x, int y) {
+    static int argb(NativeImage image, int x, int y) {
         final int abgr = image.getPixelRGBA(x, y);
         return 0xFF000000 | (abgr & 0xFF) << 16 | (abgr & 0xFF00) | (abgr >> 16 & 0xFF);
     }
@@ -197,7 +198,7 @@ final class TreeShot {
         final RenderTarget main = mainTarget();
         if (main == null) { // never hand null to Screenshot: that crashes the game
             shot.finish(false);
-            say("Tree screenshot is not supported here (see latest.log, lines starting with TreeShot)");
+            say(Lang.get("nei.tree.shot_unsupported"));
             return;
         }
         shot.pending = true;

@@ -1,5 +1,6 @@
 package codechicken.nei.client;
 
+import codechicken.nei.Lang;
 import codechicken.nei.NEIConfig;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -25,7 +26,7 @@ final class HighlightTipsScreen extends Screen {
     private int downY;
 
     HighlightTipsScreen(Screen parent) {
-        super(Component.literal("Highlight Tooltips"));
+        super(Lang.of("nei.highlight.title"));
         this.parent = parent;
     }
 
@@ -51,7 +52,7 @@ final class HighlightTipsScreen extends Screen {
     }
 
     private int sampleW() {
-        return HighlightTips.boxWidth(Minecraft.getInstance().font, sampleName(), "Sample");
+        return HighlightTips.boxWidth(Minecraft.getInstance().font, sampleName(), Lang.get("nei.highlight.sample"));
     }
 
     /** NEI's {@code getDrag}: the mouse movement since the press as a change of the 0 - 10000 position. */
@@ -92,13 +93,13 @@ final class HighlightTipsScreen extends Screen {
         final Font font = Minecraft.getInstance().font;
         final boolean hot = Draw.in(mx, my, buttonX(), buttonY(), 80, 20);
         Draw.neiButton(g, buttonX(), buttonY(), 80, 20, hot ? 2 : 1);
-        final String text = shown() ? "Shown" : "Hidden";
+        final String text = Lang.get(shown() ? "nei.highlight.shown" : "nei.highlight.hidden");
         Gfx.text(g, font, Component.literal(text), buttonX() + (80 - font.width(text)) / 2, buttonY() + 6,
                 hot ? 0xFFFFFFA0 : 0xFFE0E0E0, true);
         if (shown()) {
             final int[] b = box(mx, my);
             final ItemStack stack = Items.REDSTONE_BLOCK.getDefaultInstance();
-            HighlightTips.drawBox(g, font, stack, sampleName(), "Sample", b[0], b[1]);
+            HighlightTips.drawBox(g, font, stack, sampleName(), Lang.get("nei.highlight.sample"), b[0], b[1]);
         }
     }
 
