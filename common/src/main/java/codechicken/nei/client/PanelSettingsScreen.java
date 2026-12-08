@@ -2,13 +2,13 @@ package codechicken.nei.client;
 
 import java.util.List;
 
+import codechicken.nei.Lang;
 import codechicken.nei.ItemList;
 import codechicken.nei.NEIConfig;
 import codechicken.nei.item.ItemEntry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 
 /**
@@ -30,7 +30,7 @@ final class PanelSettingsScreen extends Screen {
     private final Placeholder items = new Placeholder(NEIConfig.PANEL_ITEMS);
 
     PanelSettingsScreen(Screen parent) {
-        super(Component.literal("Panels Settings"));
+        super(Lang.of("nei.panels.title"));
         this.parent = parent;
     }
 

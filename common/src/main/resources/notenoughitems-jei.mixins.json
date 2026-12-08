@@ -1,0 +1,14 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "codechicken.nei.jei.mixin",
+  "plugin": "codechicken.nei.jei.JeiFixPlugin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "IngredientSupplierBuilderMixin",
+    "GrindstoneRecipeMakerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}

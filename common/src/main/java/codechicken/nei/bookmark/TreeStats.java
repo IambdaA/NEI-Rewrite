@@ -35,7 +35,7 @@ public final class TreeStats {
     public record Handler(String name, long iterations, long recipes) {}
 
     /** One labelled group of slots: entries for item blocks, handlers for the last one. */
-    public record Block(String label, List<Entry> entries, List<Handler> handlers) {
+    public record Block(String labelKey, List<Entry> entries, List<Handler> handlers) {
 
         public int size() {
             return entries.size() + handlers.size();
@@ -54,23 +54,23 @@ public final class TreeStats {
         final List<Entry> ingredients = new ArrayList<>();
         if (sections.contains(Section.INGREDIENTS_NEEDED)) ingredients.addAll(inputs(math, useInventorySnapshot));
         if (sections.contains(Section.INGREDIENTS_AVAILABLE)) ingredients.addAll(available(math));
-        if (!ingredients.isEmpty()) blocks.add(new Block("Ingredients", ingredients, List.of()));
+        if (!ingredients.isEmpty()) blocks.add(new Block("nei.stats.ingredients", ingredients, List.of()));
 
         final boolean needed = sections.contains(Section.CRAFTING_NEEDED);
         final boolean ready = sections.contains(Section.CRAFTING_AVAILABLE);
         if (needed || ready) {
             final List<Entry> crafting = crafting(math, graph, needed, ready);
-            if (!crafting.isEmpty()) blocks.add(new Block("Crafting", crafting, List.of()));
+            if (!crafting.isEmpty()) blocks.add(new Block("nei.stats.crafting", crafting, List.of()));
         }
 
         final List<Entry> results = new ArrayList<>();
         if (sections.contains(Section.RESULTS)) results.addAll(outputs(math, true));
         if (sections.contains(Section.REMAINDERS)) results.addAll(outputs(math, false));
-        if (!results.isEmpty()) blocks.add(new Block("Results", results, List.of()));
+        if (!results.isEmpty()) blocks.add(new Block("nei.stats.results", results, List.of()));
 
         if (sections.contains(Section.HANDLERS)) {
             final List<Handler> handlers = handlers(math, handlerOf);
-            if (!handlers.isEmpty()) blocks.add(new Block("Handlers", List.of(), handlers));
+            if (!handlers.isEmpty()) blocks.add(new Block("nei.stats.handlers", List.of(), handlers));
         }
 
         return blocks;

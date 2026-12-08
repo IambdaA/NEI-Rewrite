@@ -8,9 +8,9 @@ public final class QuantityMath {
 
     private QuantityMath() {}
 
-    /** NEI's step for the + / - buttons and the wheel: Ctrl = 64, Shift = 10, else 1. */
+    /** NEI's step for the + / - buttons and the wheel: Shift = 10 (it wins over Ctrl, as in ItemQuantityField), Ctrl = 64, else 1. */
     public static int stepSize(boolean ctrl, boolean shift) {
-        return ctrl ? 64 : shift ? 10 : 1;
+        return shift ? 10 : ctrl ? 64 : 1;
     }
 
     /** {@code current + delta}, never below 0 and never above what {@link #MAX_DIGITS} digits can hold. */

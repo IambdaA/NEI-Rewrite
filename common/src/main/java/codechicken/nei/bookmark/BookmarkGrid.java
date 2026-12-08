@@ -38,6 +38,10 @@ public final class BookmarkGrid {
         public int factor = 1;
         /** Every item this slot of the recipe accepts (an ingredient that is a tag), or null for just {@link #id}. */
         public List<String> options;
+        /** The stack's own data beyond its id (encoded component patch, opaque here), or null. */
+        public String data;
+        /** A result that drops only with a chance below 100%: listed, but never planned, never a producer or leftover. */
+        public boolean chanced;
 
         public java.util.Set<String> optionSet() {
             final java.util.Set<String> set = new HashSet<>();
@@ -58,10 +62,14 @@ public final class BookmarkGrid {
     }
 
     /** One item of a recipe handed to {@link #addRecipe}. */
-    public record RecipeItem(String id, int count, List<String> options) {
+    public record RecipeItem(String id, int count, List<String> options, boolean chanced) {
+
+        public RecipeItem(String id, int count, List<String> options) {
+            this(id, count, options, false);
+        }
 
         public RecipeItem(String id, int count) {
-            this(id, count, null);
+            this(id, count, null, false);
         }
     }
 
@@ -181,12 +189,12 @@ public final class BookmarkGrid {
         final int min = isMiddleRecipe(groupId, recipeId) ? 1 : 0;
         long multiplier = Integer.MAX_VALUE;
         for (Item i : items) {
-            if (i.inRecipe(recipeId, groupId) && i.factor > 0) {
+            if (i.inRecipe(recipeId, groupId) && i.factor > 0 && !i.chanced) {
                 multiplier = Math.min(shiftMultiplier(Math.max(min, multiplierOf(i)), shift, min), multiplier);
             }
         }
         for (Item i : items) {
-            if (i.inRecipe(recipeId, groupId) && i.factor > 0) i.amount = clampAmount(i.factor * multiplier);
+            if (i.inRecipe(recipeId, groupId) && i.factor > 0 && !i.chanced) i.amount = clampAmount(i.factor * multiplier);
         }
         changed();
     }
@@ -236,7 +244,8 @@ public final class BookmarkGrid {
             final Set<String> seen = new HashSet<>();
             for (RecipeItem r : list) {
                 if (!seen.add(r.id())) continue;
-                final Item item = new Item(r.id(), r.count() * multiplier, groupId);
+                final Item item = new Item(r.id(), r.chanced() && pass == 0 ? 0 : r.count() * multiplier, groupId);
+                item.chanced = pass == 0 && r.chanced();
                 item.type = pass == 0 ? 1 : 2;
                 item.recipeId = recipeId;
                 item.factor = r.count();
@@ -327,6 +336,32 @@ public final class BookmarkGrid {
     public void changed() {
         normalize();
         layout = null;
+    }
+
+    /**
+     * Every slot of the group that is the same tag as {@code slot} (the same accepted items) uses {@code id} from now on,
+     * so the whole tree switches to that item. Returns the replaced slots and their copies (empty when {@code id} is not
+     * one of the tag's items), so state kept by item identity can follow them.
+     */
+    public Map<Item, Item> pickOption(int groupId, Item slot, String id) {
+        final Map<Item, Item> replaced = new java.util.IdentityHashMap<>();
+        if (slot.options == null || !slot.options.contains(id)) return replaced;
+        final Set<String> tag = slot.optionSet();
+        for (int i = 0; i < items.size(); i++) {
+            final Item it = items.get(i);
+            if (it.groupId != groupId || it.options == null || it.id.equals(id) || !it.optionSet().equals(tag)) continue;
+            final Item copy = new Item(id, it.amount, it.groupId);
+            copy.type = it.type;
+            copy.recipeId = it.recipeId;
+            copy.factor = it.factor;
+            copy.options = it.options;
+            copy.data = it.data;
+            copy.chanced = it.chanced;
+            items.set(i, copy);
+            replaced.put(it, copy);
+        }
+        changed();
+        return replaced;
     }
 
     /** What the chain math says about each item of a crafting group (identity keys). */
@@ -477,7 +512,7 @@ public final class BookmarkGrid {
 
         if (isMiddleRecipe(groupId, owner)) {
             for (Item i : items) {
-                if (i.groupId != groupId || !owner.equals(i.recipeId) || i.factor <= 0) continue;
+                if (i.groupId != groupId || !owner.equals(i.recipeId) || i.factor <= 0 || i.chanced) continue;
                 final long multiplier = i.amount / i.factor;
                 if (nowCollapsed && multiplier == 1) i.amount = 0;
                 else if (!nowCollapsed && multiplier == 0) i.amount = i.factor;

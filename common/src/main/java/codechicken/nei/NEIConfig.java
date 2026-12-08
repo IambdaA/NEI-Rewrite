@@ -34,7 +34,7 @@ public final class NEIConfig {
         STUB_FIELD
     }
 
-    /** What the greyed out button or field of a {@link Kind#STUB} / {@link Kind#STUB_FIELD} option says (NEI's default). */
+    /** The language key of what the greyed out button or field of a {@link Kind#STUB} / {@link Kind#STUB_FIELD} option says (NEI's default). */
     public static final Map<Option, String> STUB_TEXT = new java.util.HashMap<>();
 
     /** What the button of a {@link Kind#ACTION} row does. */
@@ -43,8 +43,13 @@ public final class NEIConfig {
     /** An {@link Kind#ACTION} row's mode button (NEI's DataDumper mode: CSV / NBT / Json ...): its value and the names. */
     public static final Map<Option, Cfg.IntValue> ACTION_MODES = new java.util.HashMap<>();
     public static final Map<Option, String[]> ACTION_MODE_NAMES = new java.util.HashMap<>();
+    /** An {@link Kind#ACTION} row's second button, left of the Dump button (NEI's Combined next to Separate), and its text. */
+    public static final Map<Option, Runnable> ACTIONS_LEFT = new java.util.HashMap<>();
+    public static final Map<Option, String> ACTION_LEFT_TEXT = new java.util.HashMap<>();
+    /** An {@link Kind#ACTION} row with the icon size button (the Item Panel's PNG mode), left of its mode button. */
+    public static final Map<Option, Cfg.IntValue> ACTION_RES = new java.util.HashMap<>();
 
-    /** The names of the choices of a {@link Kind#CHOICE} option, by its value. */
+    /** The language keys of the names of the choices of a {@link Kind#CHOICE} option, by its value. */
     public static final Map<Cfg.ConfigValue<?>, String[]> CHOICES = new java.util.HashMap<>();
 
     /** What happens after the settings screen changed an option (NEI's {@code OptionToggleButton#onClick} overrides). */
@@ -53,26 +58,43 @@ public final class NEIConfig {
     /** Options the settings screen greys out while the condition holds (NEI's {@code Option#isEnabled}). */
     public static final Map<Cfg.ConfigValue<?>, java.util.function.BooleanSupplier> DISABLED_WHEN = new java.util.HashMap<>();
 
-    /** The entries of a {@link Kind#SET} option as {@code {key, tooltip name}}, in button order. */
+    /** The entries of a {@link Kind#SET} option as {@code {key, language key of the tooltip name}}, in button order. */
     public static final Map<Cfg.ConfigValue<?>, String[][]> SET_ITEMS = new java.util.HashMap<>();
 
-    /** NEI's three modes (inventory.cheatmode 0, 1, 2). */
-    public static final String[] MODE_NAMES = { "Recipe Mode", "Utility Mode", "Cheat Mode" };
+    /** The language keys of NEI's three modes (inventory.cheatmode 0, 1, 2). */
+    public static final String[] MODE_NAMES = { "nei.options.mode_recipe", "nei.options.mode_utility", "nei.options.mode_cheat" };
 
-    /** The button texts of a {@link Kind#BOOL} option as {@code {on, off}}; without an entry the button says Yes / No. */
+    /** The language keys of the button texts of a {@link Kind#BOOL} option as {@code {on, off}}; without an entry the button says Yes / No. */
     public static final Map<Cfg.ConfigValue<?>, String[]> BOOL_TEXT = new java.util.HashMap<>();
 
     /**
      * One option as the settings screen shows it. {@code section} is the page it is on, as a dotted path in NEI's own tree
      * ({@code inventory.bookmarks}); a record without a value only makes the page appear in its parent's list. An empty
-     * {@code label} gives a button over the whole row (NEI's options without a prefix).
+     * {@code labelKey} gives a button over the whole row (NEI's options without a prefix).
      */
-    public record Option(String section, String label, String tip, Cfg.ConfigValue<?> value, Kind kind, int min,
-            int max) {}
+    public record Option(String section, String labelKey, String tipKey, Cfg.ConfigValue<?> value, Kind kind, int min,
+            int max) {
 
-    /** Section key to its name, in screen order. */
+        /** The label, translated when it is drawn; empty for an option without a label. */
+        public String labelText() {
+            return labelKey.isEmpty() ? "" : Lang.get(labelKey);
+        }
+
+        /** The tooltip text, translated when it is drawn. */
+        public String tipText() {
+            return tipKey.isEmpty() ? "" : Lang.get(tipKey);
+        }
+    }
+
+    /** Section id to the language key of its name, in screen order ({@link #sectionName}). */
     public static final Map<String, String> SECTIONS = new LinkedHashMap<>();
     public static final List<Option> OPTIONS = new ArrayList<>();
+
+    /** The translated name of a section, or {@code fallback} when it has none. */
+    public static String sectionName(String id, String fallback) {
+        final String key = SECTIONS.get(id);
+        return key == null ? fallback : Lang.get(key);
+    }
 
     public static final Cfg.BooleanValue PANEL_ENABLED = BUILDER
             .comment("Show the item panel, bookmarks and the other NEI panels next to container screens.")
@@ -107,6 +129,10 @@ public final class NEIConfig {
     public static final Cfg.StringValue ITEM_SORT = BUILDER
             .comment("The order the item list is sorted in: comma separated keys (minecraft, mod, id, default, name), each deciding when the ones before it tie. Changed in the Item Panel Sorting settings.")
             .define("itemSort", codechicken.nei.item.SortOrder.DEFAULT);
+
+    public static final Cfg.BooleanValue SHOW_NON_ITEM_INGREDIENTS = BUILDER
+            .comment("Lists JEI's ingredients that are neither items nor fluids (Productive Bees' bees, Mekanism's chemicals ...) in the item list, after the items of their mod.")
+            .define("showNonItemIngredients", true);
 
     public static final Cfg.StringValue UTILITIES = BUILDER
             .comment("NEI's inventory.utilities: the toolbar features Utility Mode shows (time, rain, heal, delete, magnet, gamemode, enchant, potion, item), comma separated. Changed in Inventory > Utilities.")
@@ -447,6 +473,18 @@ public final class NEIConfig {
             .comment("After joining a world, a chat message asks to report issues of this release on GitHub (its link turns it off).")
             .define("releaseNotice", true);
 
+    public static final Cfg.BooleanValue JEI_NOTICE = BUILDER
+            .comment("After joining a world with JEI installed, a chat message says that NEI can load JEI plugins without JEI (its link turns it off).")
+            .define("jeiNotice", true);
+
+    public static final Cfg.BooleanValue JEI_BACKGROUND_START = BUILDER
+            .comment("Without JEI installed, NEI runs JEI's code itself. On: JEI's recipes load on a separate thread after you join a world, so the game keeps running while they load. Off: JEI's own way, the game waits for them. Turn it off if a mod's recipes go missing. Counts from the next world you join.")
+            .define("jeiBackgroundStart", true);
+
+    public static final Cfg.IntValue RECIPE_READ_THREADS = BUILDER
+            .comment("How many threads NEI uses to read JEI's recipes after you join a world. 0: automatic, half of your processor's threads and at most 8, so the game keeps the rest. 1: one at a time, as NEI 1.3 did; try it if a mod's recipes go missing. Counts from the next world you join.")
+            .defineInRange("recipeReadThreads", 0, 0, 64);
+
     // ---- Commands (NEI's command.*): what the toolbar sends; a template that does not start with / turns its button off ----
     public static final Cfg.StringValue COMMAND_GAMEMODE = BUILDER
             .comment("NEI's command.creative: {0} = survival, creative or adventure, {1} = player.")
@@ -486,10 +524,15 @@ public final class NEIConfig {
         return text != null && text.trim().startsWith("/");
     }
 
-    /** NEI's tools.dump.itempanel mode: 0 CSV, 1 NBT, 2 Json. */
+    /** NEI's tools.dump.itempanel mode: 0 CSV, 1 NBT, 2 Json, 3 PNG (the icons). */
     public static final Cfg.IntValue DUMP_ITEMPANEL_MODE = BUILDER
-            .comment("NEI's Item Panel dump format (Tools > Data Dumps): 0 CSV, 1 NBT, 2 Json.")
-            .defineInRange("dumpItemPanelMode", 0, 0, 2);
+            .comment("NEI's Item Panel dump format (Tools > Data Dumps): 0 CSV, 1 NBT, 2 Json, 3 PNG icons.")
+            .defineInRange("dumpItemPanelMode", 0, 0, 3);
+
+    /** NEI's tools.dump.itempanel.res: the PNG icon size is 16 << this many pixels (see ItemIconDumper.res). */
+    public static final Cfg.IntValue DUMP_ICON_RES = BUILDER
+            .comment("NEI's Item Panel PNG icon size (Tools > Data Dumps): the icon is 16 << this many pixels.")
+            .defineInRange("dumpIconResolution", 0, 0, 12);
 
     /** NEI's tools.dump.handlers mode: 0 CSV, 1 Json. */
     public static final Cfg.IntValue DUMP_HANDLERS_MODE = BUILDER
@@ -534,6 +577,12 @@ public final class NEIConfig {
             edge("items", "right"), edge("items", "bottom"));
 
     // ---- Bookmarks Panel and Favorites (NEI's inventory.bookmarks.* / inventory.favorites.*) ----
+    public static final Cfg.BooleanValue HIGHLIGHT_CHAIN_ITEMS = BUILDER
+            .comment("In a chest or another storage NEI can pull from, colour the slots holding items that a bookmarked crafting chain needs.")
+            .define("highlightChainItems", false);
+    public static final Cfg.StringValue HIGHLIGHT_CHAIN_COLOR = BUILDER
+            .comment("Colour of Highlight Chain Items, as #AARRGGBB.")
+            .define("highlightChainColor", "#6000C0FF", o -> o instanceof String s && COLOR.matcher(s).matches());
     public static final Cfg.BooleanValue BOOKMARKS_ANIMATION = BUILDER
             .comment("NEI's inventory.bookmarks.animation: a new bookmark pops up from the middle of its slot (REI style).")
             .define("bookmarksAnimation", true);
@@ -619,82 +668,82 @@ public final class NEIConfig {
             .define("handlerInfo", false);
 
     static {
-    SECTIONS.put("sorting", "Item Panel Sorting");
-    SECTIONS.put("collapsible", "Collapsible Items");
-    SECTIONS.put("history", "History Panel");
-    SECTIONS.put("craftables", "Craftables Panel");
-    SECTIONS.put("quantity", "Item Quantity Widget");
-    SECTIONS.put("itemzoom", "Item Zoom Panel");
-    SECTIONS.put("transfer", "Mouse Wheel Transfer");
-    SECTIONS.put("highlight", "Highlight Tooltips");
-    SECTIONS.put("subsets", "Subsets Widget");
-    SECTIONS.put("search", "Search Settings");
-    SECTIONS.put("recipe", "Recipe Window");
-    OPTIONS.add(new Option(null, "Show item panel", "Show the item panel, bookmarks and the other NEI panels next to container screens.", PANEL_ENABLED, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option(null, "Cheat mode (click gives items)", "A plain click on a list item gives it and Shift + click opens recipes (as NEI in cheat mode). Needs creative mode, cheats or operator permission.", CHEAT_ENABLED, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option(null, "Cheat toolbar in survival", "Show the toolbar (time, weather, heal ...) in survival mode too. It is always shown in creative mode. Needs cheats or operator permission.", TOOLBAR_IN_SURVIVAL, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("collapsible", "Enable collapsible items", "Group similar items into one slot of the item list.", COLLAPSIBLE_ENABLED, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("collapsible", "Show group name", "Show the group's own name instead of the first item's name while a group is collapsed.", COLLAPSIBLE_CUSTOM_NAME, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("collapsible", "Expanded group colour", "Background colour of an open group, as #AARRGGBB (alpha, red, green, blue in hex).", COLLAPSIBLE_EXPANDED_COLOR, Kind.COLOR, 0, 0));
-    OPTIONS.add(new Option("collapsible", "Collapsed group colour", "Background colour of a closed group, as #AARRGGBB (alpha, red, green, blue in hex).", COLLAPSIBLE_COLLAPSED_COLOR, Kind.COLOR, 0, 0));
-    OPTIONS.add(new Option("history", "Show history panel", "Show the items whose recipes or uses you looked up, under the item list.", HISTORY_ENABLED, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("history", "Line colour", "Colour of the dashed line above the panel, as #AARRGGBB.", HISTORY_COLOR, Kind.COLOR, 0, 0));
-    OPTIONS.add(new Option("history", "Rows", "How many rows the history panel may use.", HISTORY_ROWS, Kind.INT, 1, 5));
-    OPTIONS.add(new Option(null, "World specific bookmarks", "Keep separate bookmarks for each world / server. A new world starts with the global bookmarks.", BOOKMARKS_WORLD, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option(null, "World specific favorites", "Keep separate favorite recipes for each world / server. A new world starts with the global ones.", FAVORITES_WORLD, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option(null, "Mob spawn overlay range", "How far around you the mob spawn overlay (F7) reaches, in blocks (NEI: 16). Larger values draw more lines and may cost frame rate.", MOB_RANGE, Kind.INT, 8, 32));
-    OPTIONS.add(new Option(null, "Autocrafting", "With a crafting grid open, Shift + the craft key over a bookmarked recipe, crafting chain group or a recipe of the recipe window crafts it (Shift + Ctrl: only what is missing).", AUTOCRAFT, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option(null, "Ignore overlap with potion effect HUD", "As in NEI: the item panels leave out the slots under the potion effect boxes the inventory draws beside it. On: they keep those slots (the boxes cover them).", IGNORE_POTION_OVERLAP, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("history", "Save history", "Keep the history between sessions (see the world specific option).", HISTORY_SAVE, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("history", "World specific history", "Keep a separate saved history for each world / server.", HISTORY_WORLD, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("subsets", "Show the Subsets dropdown", "Show the Subsets dropdown above the inventory.", SUBSETS_ENABLED, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("subsets", "Widget on top", "On: the Subsets bar at the top centre. Off: a button left of the search field.", SUBSETS_ON_TOP, Kind.BOOL, 0, 0));
-    CHOICES.put(PRESENCE_OVERLAY, new String[] { "None", "Icon", "Background" });
-    CHOICES.put(UI_STYLE, new String[] { "NTNH-Approximate", "GTNH-Modernity", "Vanilla" });
-    OPTIONS.add(new Option(null, "UI Style", "The look of the buttons of NEI's screens, toolbar and panels. NEI takes it from the resource pack's button texture; here it is chosen. NTNH-Approximate: slate buttons that approximate the look of the NTNH pack. GTNH-Modernity: the dark buttons of Modernity-GTNH's dark UI. Vanilla: classic grey buttons.", UI_STYLE, Kind.CHOICE, 0, 2));
-    CHOICES.put(SEARCH_PATTERN_MODE, new String[] { "Plain", "Extended", "Regex", "Extended+" });
-    CHOICES.put(SEARCH_SPACE_MODE, new String[] { "AND", "Space", "AND-X" });
-    CHOICES.put(SEARCH_MOD_MODE, new String[] { "Always", "Prefix: @", "Never" });
-    CHOICES.put(SEARCH_TOOLTIP_MODE, new String[] { "Always", "Prefix: #", "Never" });
-    CHOICES.put(SEARCH_ID_MODE, new String[] { "Always", "Prefix: &", "Never" });
-    CHOICES.put(SEARCH_TAG_MODE, new String[] { "Always", "Prefix: $", "Never" });
-    CHOICES.put(SEARCH_SUBSET_MODE, new String[] { "Always", "Prefix: %", "Never" });
-    OPTIONS.add(new Option("search", "Search mode", "Plain: the text as typed. Extended: ? is one character, * anything, r/regex/ a regular expression. Regex: the text is a regular expression (plain if it is not valid). Extended+: expressions with | (or), - (not), { } (group), \"quotes\" and /regex/.", SEARCH_PATTERN_MODE, Kind.CHOICE, 0, 3));
-    OPTIONS.add(new Option("search", "Space works like", "AND: every word must match. Space: a space is part of the text. AND-X: every word must match within the same kind of text (name, tooltip ...). Extended+ treats AND-X as AND.", SEARCH_SPACE_MODE, Kind.CHOICE, 0, 2));
-    OPTIONS.add(new Option("search", "Mod name search", "When text is matched against mod names: always, only after the prefix, or never.", SEARCH_MOD_MODE, Kind.CHOICE, 0, 2));
-    OPTIONS.add(new Option("search", "Tooltip search", "When text is matched against tooltips: always, only after the prefix, or never.", SEARCH_TOOLTIP_MODE, Kind.CHOICE, 0, 2));
-    OPTIONS.add(new Option("search", "Resource ID search", "When text is matched against registry ids: always, only after the prefix, or never.", SEARCH_ID_MODE, Kind.CHOICE, 0, 2));
-    OPTIONS.add(new Option("search", "Item tag search", "When text is matched against item tags: always, only after the prefix, or never.", SEARCH_TAG_MODE, Kind.CHOICE, 0, 2));
-    OPTIONS.add(new Option("search", "Item subsets search", "When text is matched against item subsets: always, only after the prefix, or never. Prefix also lets Shift + click in the Subsets menu search.", SEARCH_SUBSET_MODE, Kind.CHOICE, 0, 2));
-    OPTIONS.add(new Option("search", "Sync with AE2 terminals", "While an Applied Energistics terminal is open, typing in its search field also types in NEI's search and the other way round (AE2's \"sync with JEI\").", SYNC_TERMINAL_SEARCH, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("search", "Quote dropped item names", "Put quotes around an item name with spaces when it is sent to the search.", SEARCH_QUOTE_DROP, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("craftables", "Enable craftables panel", "Show what you can craft from your inventory (crafting table and inventory grid recipes).", CRAFTABLES_ENABLED, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("craftables", "Rows", "How many rows the craftables panel may use.", CRAFTABLES_ROWS, Kind.INT, 1, 5));
-    OPTIONS.add(new Option("recipe", "Item presence overlay", "Ingredients of a crafting recipe while the mouse is on its \"+\" button: Off, Icon (a cross / tick in the slot's corner) or Highlight (red = missing, green = you have it). NEI's default is Icon.", PRESENCE_OVERLAY, Kind.CHOICE, 0, 2));
-    OPTIONS.add(new Option("recipe", "Ghost items on the + button", "While the mouse is on a crafting recipe's \"+\", draw the ingredients faded over the open screen's crafting grid (NEI's overlay). Off by default: the recipe window covers that grid.", RECIPE_GHOST, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("recipe", "Fluid amounts in mB only", "Show fluid amounts in recipes, bookmarks and the crafting tree always in millibuckets (2500mB) instead of switching to buckets from 1000 on (2.5B). Off by default.", FLUID_MB_ONLY, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("recipe", "Single favorite counts for all its results", "If exactly one favorited recipe makes an ingredient, a recipe tree uses it even when it was favorited under another of its results (oil refinery recipes make several fluids). With several candidates nothing is guessed: Shift + F over the result in the recipe window picks one. NEI itself only uses the first result. Off by default.", FAVORITE_ANY_RESULT, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("recipe", "Choose favorite result with the mouse wheel", "NEI's way: while the mouse is on a recipe's heart, the wheel picks which result the heart favorites. Shift + F over a result in the recipe window does the same without scrolling.", FAVORITE_WHEEL, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("recipe", "Highlight present items", "Also mark the ingredients you have, not only the missing ones.", PRESENCE_HIGHLIGHT_PRESENT, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("craftables", "Favorite recipes only", "Only show recipes you marked as favorite (the heart).", CRAFTABLES_FAVORITES_ONLY, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("craftables", "Line colour", "Colour of the dashed line above the panel, as #AARRGGBB.", CRAFTABLES_COLOR, Kind.COLOR, 0, 0));
-    OPTIONS.add(new Option("quantity", "Show item quantity field", "Show the quantity field under the item list: how many items a click on a list item gives.", QUANTITY_SHOW, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("quantity", "Item quantity", "How many items a click on a list item gives (0 = one stack). The field under the item list changes this too.", QUANTITY, Kind.INT, 0, 999999999));
-    OPTIONS.add(new Option("itemzoom", "Enable item zoom", "Show the hovered item enlarged beside the window. Shift + the toggle key switches it.", ZOOM_ENABLED, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("itemzoom", "Only items of NEI panels", "Zoom only items of the item list, history and bookmark panels.", ZOOM_NEI_ONLY, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("itemzoom", "Only solid blocks", "Zoom only blocks that are solid.", ZOOM_ONLY_SOLID, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("itemzoom", "Preferred side (0 auto, 1 left, 2 right)", "Where to show the item when both sides are free: 0 = the side whose panel has fewer items, 1 = left, 2 = right.", ZOOM_SIDE, Kind.INT, 0, 2));
-    OPTIONS.add(new Option("itemzoom", "Show help text", "Show the toggle key below the zoomed item.", ZOOM_HELP, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("itemzoom", "Zoom amount (0 - 1000)", "How much of the free side area the item fills, in thousandths. The zoom in / out keys change this too.", ZOOM_AMOUNT, Kind.INT, 0, 1000));
-    OPTIONS.add(new Option("itemzoom", "Show item name", "Show the item's name below the zoomed item.", ZOOM_SHOW_NAME, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("itemzoom", "Name colour", "Colour of the item name, as #AARRGGBB.", ZOOM_NAME_COLOR, Kind.COLOR, 0, 0));
-    OPTIONS.add(new Option("transfer", "Enable mouse wheel transfer", "Wheel over an item slot: wheel down moves one item out (as Shift + click would), wheel up pulls one in.", WHEEL_TRANSFER, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("transfer", "Invert wheel direction", "Swap the two wheel directions.", WHEEL_TRANSFER_INVERT, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("highlight", "Show highlight tooltip", "Show the name of the block you look at, with its item, in a box on the screen. A key (numpad 0) switches it.", HUD_ENABLED, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option("highlight", "Position across (0 - 10000)", "0 = left edge, 10000 = right edge.", HUD_X, Kind.INT, 0, 10000));
-    OPTIONS.add(new Option("highlight", "Position down (0 - 10000)", "0 = top edge, 10000 = bottom edge.", HUD_Y, Kind.INT, 0, 10000));
-    OPTIONS.add(new Option(null, "Show hotkeys help text", "Item tooltips end with \"Hold ALT for hotkeys\".", HOTKEYS_HELP_TEXT, Kind.BOOL, 0, 0));
-    OPTIONS.add(new Option(null, "Show hotkeys", "Holding Alt over an item shows the list of its hotkeys.", SHOW_HOTKEYS, Kind.BOOL, 0, 0));
+    SECTIONS.put("sorting", "nei.options.section.sorting");
+    SECTIONS.put("collapsible", "nei.options.section.collapsible");
+    SECTIONS.put("history", "nei.options.section.history");
+    SECTIONS.put("craftables", "nei.options.section.craftables");
+    SECTIONS.put("quantity", "nei.options.section.quantity");
+    SECTIONS.put("itemzoom", "nei.options.section.itemzoom");
+    SECTIONS.put("transfer", "nei.options.section.transfer");
+    SECTIONS.put("highlight", "nei.options.section.highlight");
+    SECTIONS.put("subsets", "nei.options.section.subsets");
+    SECTIONS.put("search", "nei.options.section.search");
+    SECTIONS.put("recipe", "nei.options.section.recipe");
+    OPTIONS.add(new Option(null, "nei.options.panel_enabled", "nei.options.panel_enabled.tip", PANEL_ENABLED, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option(null, "nei.options.cheat_enabled", "nei.options.cheat_enabled.tip", CHEAT_ENABLED, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option(null, "nei.options.toolbar_in_survival", "nei.options.toolbar_in_survival.tip", TOOLBAR_IN_SURVIVAL, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("collapsible", "nei.options.collapsible_enabled", "nei.options.collapsible_enabled.tip", COLLAPSIBLE_ENABLED, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("collapsible", "nei.options.collapsible_custom_name", "nei.options.collapsible_custom_name.tip", COLLAPSIBLE_CUSTOM_NAME, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("collapsible", "nei.options.collapsible_expanded_color", "nei.options.collapsible_expanded_color.tip", COLLAPSIBLE_EXPANDED_COLOR, Kind.COLOR, 0, 0));
+    OPTIONS.add(new Option("collapsible", "nei.options.collapsible_collapsed_color", "nei.options.collapsible_collapsed_color.tip", COLLAPSIBLE_COLLAPSED_COLOR, Kind.COLOR, 0, 0));
+    OPTIONS.add(new Option("history", "nei.options.history_enabled", "nei.options.history_enabled.tip", HISTORY_ENABLED, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("history", "nei.options.history_color", "nei.options.history_color.tip", HISTORY_COLOR, Kind.COLOR, 0, 0));
+    OPTIONS.add(new Option("history", "nei.options.history_rows", "nei.options.history_rows.tip", HISTORY_ROWS, Kind.INT, 1, 5));
+    OPTIONS.add(new Option(null, "nei.options.bookmarks_world", "nei.options.bookmarks_world.tip", BOOKMARKS_WORLD, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option(null, "nei.options.favorites_world", "nei.options.favorites_world.tip", FAVORITES_WORLD, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option(null, "nei.options.mob_range", "nei.options.mob_range.tip", MOB_RANGE, Kind.INT, 8, 32));
+    OPTIONS.add(new Option(null, "nei.options.autocraft", "nei.options.autocraft.tip", AUTOCRAFT, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option(null, "nei.options.ignore_potion_overlap", "nei.options.ignore_potion_overlap.tip", IGNORE_POTION_OVERLAP, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("history", "nei.options.history_save", "nei.options.history_save.tip", HISTORY_SAVE, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("history", "nei.options.history_world", "nei.options.history_world.tip", HISTORY_WORLD, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("subsets", "nei.options.subsets_enabled", "nei.options.subsets_enabled.tip", SUBSETS_ENABLED, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("subsets", "nei.options.subsets_on_top", "nei.options.subsets_on_top.tip", SUBSETS_ON_TOP, Kind.BOOL, 0, 0));
+    CHOICES.put(PRESENCE_OVERLAY, new String[] { "nei.options.value.none", "nei.options.value.icon", "nei.options.value.background" });
+    CHOICES.put(UI_STYLE, new String[] { "nei.options.value.ntnh_approximate", "nei.options.value.gtnh_modernity", "nei.options.value.vanilla" });
+    OPTIONS.add(new Option(null, "nei.options.ui_style", "nei.options.ui_style.tip", UI_STYLE, Kind.CHOICE, 0, 2));
+    CHOICES.put(SEARCH_PATTERN_MODE, new String[] { "nei.options.value.plain", "nei.options.value.extended", "nei.options.value.regex", "nei.options.value.extendedplus" });
+    CHOICES.put(SEARCH_SPACE_MODE, new String[] { "nei.options.value.and", "nei.options.value.space", "nei.options.value.and_x" });
+    CHOICES.put(SEARCH_MOD_MODE, new String[] { "nei.options.value.always", "nei.options.value.prefix_at", "nei.options.value.never" });
+    CHOICES.put(SEARCH_TOOLTIP_MODE, new String[] { "nei.options.value.always", "nei.options.value.prefix_hash", "nei.options.value.never" });
+    CHOICES.put(SEARCH_ID_MODE, new String[] { "nei.options.value.always", "nei.options.value.prefix_amp", "nei.options.value.never" });
+    CHOICES.put(SEARCH_TAG_MODE, new String[] { "nei.options.value.always", "nei.options.value.prefix_dollar", "nei.options.value.never" });
+    CHOICES.put(SEARCH_SUBSET_MODE, new String[] { "nei.options.value.always", "nei.options.value.prefix_percent", "nei.options.value.never" });
+    OPTIONS.add(new Option("search", "nei.options.search_pattern_mode", "nei.options.search_pattern_mode.tip", SEARCH_PATTERN_MODE, Kind.CHOICE, 0, 3));
+    OPTIONS.add(new Option("search", "nei.options.search_space_mode", "nei.options.search_space_mode.tip", SEARCH_SPACE_MODE, Kind.CHOICE, 0, 2));
+    OPTIONS.add(new Option("search", "nei.options.search_mod_mode", "nei.options.search_mod_mode.tip", SEARCH_MOD_MODE, Kind.CHOICE, 0, 2));
+    OPTIONS.add(new Option("search", "nei.options.search_tooltip_mode", "nei.options.search_tooltip_mode.tip", SEARCH_TOOLTIP_MODE, Kind.CHOICE, 0, 2));
+    OPTIONS.add(new Option("search", "nei.options.search_id_mode", "nei.options.search_id_mode.tip", SEARCH_ID_MODE, Kind.CHOICE, 0, 2));
+    OPTIONS.add(new Option("search", "nei.options.search_tag_mode", "nei.options.search_tag_mode.tip", SEARCH_TAG_MODE, Kind.CHOICE, 0, 2));
+    OPTIONS.add(new Option("search", "nei.options.search_subset_mode", "nei.options.search_subset_mode.tip", SEARCH_SUBSET_MODE, Kind.CHOICE, 0, 2));
+    OPTIONS.add(new Option("search", "nei.options.sync_terminal_search", "nei.options.sync_terminal_search.tip", SYNC_TERMINAL_SEARCH, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("search", "nei.options.search_quote_drop", "nei.options.search_quote_drop.tip", SEARCH_QUOTE_DROP, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("craftables", "nei.options.craftables_enabled", "nei.options.craftables_enabled.tip", CRAFTABLES_ENABLED, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("craftables", "nei.options.craftables_rows", "nei.options.craftables_rows.tip", CRAFTABLES_ROWS, Kind.INT, 1, 5));
+    OPTIONS.add(new Option("recipe", "nei.options.presence_overlay", "nei.options.presence_overlay.tip", PRESENCE_OVERLAY, Kind.CHOICE, 0, 2));
+    OPTIONS.add(new Option("recipe", "nei.options.recipe_ghost", "nei.options.recipe_ghost.tip", RECIPE_GHOST, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("recipe", "nei.options.fluid_mb_only", "nei.options.fluid_mb_only.tip", FLUID_MB_ONLY, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("recipe", "nei.options.favorite_any_result", "nei.options.favorite_any_result.tip", FAVORITE_ANY_RESULT, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("recipe", "nei.options.favorite_wheel", "nei.options.favorite_wheel.tip", FAVORITE_WHEEL, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("recipe", "nei.options.presence_highlight_present", "nei.options.presence_highlight_present.tip", PRESENCE_HIGHLIGHT_PRESENT, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("craftables", "nei.options.craftables_favorites_only", "nei.options.craftables_favorites_only.tip", CRAFTABLES_FAVORITES_ONLY, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("craftables", "nei.options.craftables_color", "nei.options.craftables_color.tip", CRAFTABLES_COLOR, Kind.COLOR, 0, 0));
+    OPTIONS.add(new Option("quantity", "nei.options.quantity_show", "nei.options.quantity_show.tip", QUANTITY_SHOW, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("quantity", "nei.options.quantity", "nei.options.quantity.tip", QUANTITY, Kind.INT, 0, 999999999));
+    OPTIONS.add(new Option("itemzoom", "nei.options.zoom_enabled", "nei.options.zoom_enabled.tip", ZOOM_ENABLED, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("itemzoom", "nei.options.zoom_nei_only", "nei.options.zoom_nei_only.tip", ZOOM_NEI_ONLY, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("itemzoom", "nei.options.zoom_only_solid", "nei.options.zoom_only_solid.tip", ZOOM_ONLY_SOLID, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("itemzoom", "nei.options.zoom_side", "nei.options.zoom_side.tip", ZOOM_SIDE, Kind.INT, 0, 2));
+    OPTIONS.add(new Option("itemzoom", "nei.options.zoom_help", "nei.options.zoom_help.tip", ZOOM_HELP, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("itemzoom", "nei.options.zoom_amount", "nei.options.zoom_amount.tip", ZOOM_AMOUNT, Kind.INT, 0, 1000));
+    OPTIONS.add(new Option("itemzoom", "nei.options.zoom_show_name", "nei.options.zoom_show_name.tip", ZOOM_SHOW_NAME, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("itemzoom", "nei.options.zoom_name_color", "nei.options.zoom_name_color.tip", ZOOM_NAME_COLOR, Kind.COLOR, 0, 0));
+    OPTIONS.add(new Option("transfer", "nei.options.wheel_transfer", "nei.options.wheel_transfer.tip", WHEEL_TRANSFER, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("transfer", "nei.options.wheel_transfer_invert", "nei.options.wheel_transfer_invert.tip", WHEEL_TRANSFER_INVERT, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("highlight", "nei.options.hud_enabled", "nei.options.hud_enabled.tip", HUD_ENABLED, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("highlight", "nei.options.hud_x", "nei.options.hud_x.tip", HUD_X, Kind.INT, 0, 10000));
+    OPTIONS.add(new Option("highlight", "nei.options.hud_y", "nei.options.hud_y.tip", HUD_Y, Kind.INT, 0, 10000));
+    OPTIONS.add(new Option(null, "nei.options.hotkeys_help_text", "nei.options.hotkeys_help_text.tip", HOTKEYS_HELP_TEXT, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option(null, "nei.options.show_hotkeys", "nei.options.show_hotkeys.tip", SHOW_HOTKEYS, Kind.BOOL, 0, 0));
     layoutLikeNei();
     }
 
@@ -732,7 +781,7 @@ public final class NEIConfig {
         final Option o = original(old, value);
         if (o == null) return;
         old.remove(o);
-        OPTIONS.add(new Option(path, label, o.tip(), value, kind != null ? kind : o.kind(), o.min(), o.max()));
+        OPTIONS.add(new Option(path, label, o.tipKey(), value, kind != null ? kind : o.kind(), o.min(), o.max()));
         if (on != null) BOOL_TEXT.put(value, new String[] { on, off });
     }
 
@@ -766,19 +815,19 @@ public final class NEIConfig {
 
     /**
      * A row for an NEI option NEI Rewrite has no feature for: shown greyed out, with NEI's default as its text, so the
-     * options screen can be compared with NEI's page by page. {@code text} is what the button (or field) says.
+     * options screen can be compared with NEI's page by page. {@code label}, {@code text} and {@code tip} are language keys; {@code text} is what the button (or field) says.
      */
-    private static void stub(String path, String label, String text, String comment) {
-        stub(path, label, text, comment, Kind.STUB, 0);
+    private static void stub(String path, String label, String text, String tip) {
+        stub(path, label, text, tip, Kind.STUB, 0);
     }
 
     /** A greyed out text field; {@code max} is the biggest number it takes (0 for a text). */
-    private static void stubField(String path, String label, String text, String comment, int max) {
-        stub(path, label, text, comment, Kind.STUB_FIELD, max);
+    private static void stubField(String path, String label, String text, String tip, int max) {
+        stub(path, label, text, tip, Kind.STUB_FIELD, max);
     }
 
-    private static void stub(String path, String label, String text, String comment, Kind kind, int max) {
-        final Option o = new Option(path, label, "Not implemented in NEI Rewrite yet. " + comment, null, kind, 0, max);
+    private static void stub(String path, String label, String text, String tip, Kind kind, int max) {
+        final Option o = new Option(path, label, tip, null, kind, 0, max);
         OPTIONS.add(o);
         STUB_TEXT.put(o, text);
     }
@@ -794,198 +843,221 @@ public final class NEIConfig {
         final List<Option> old = new ArrayList<>(OPTIONS);
         OPTIONS.clear();
         SECTIONS.clear();
-        SECTIONS.put("inventory", "Inventory");
-        SECTIONS.put("inventory.itemsort", "Item Panel Sorting");
-        SECTIONS.put("inventory.search", "Search Widget");
-        SECTIONS.put("inventory.bookmarks", "Bookmarks Panel");
-        SECTIONS.put("inventory.guirecipe", "Recipes GUI");
-        SECTIONS.put("inventory.subsets", "Subsets Widget");
-        SECTIONS.put("inventory.history", "History Panel");
-        SECTIONS.put("inventory.craftables", "Craftables Panel");
-        SECTIONS.put("inventory.collapsibleItems", "Collapsible Items");
-        SECTIONS.put("inventory.itemzoom", "Item Zoom Panel");
-        SECTIONS.put("inventory.favorites", "Favorites");
-        SECTIONS.put("inventory.tooltip", "Tooltips");
-        SECTIONS.put("world", "World");
-        SECTIONS.put("world.highlight_tips", "Highlight Tooltips");
-        SECTIONS.put("world.panels", "Panels Settings");
-        SECTIONS.put("world.presets", "Presets List");
-        SECTIONS.put("world.overlays", "Overlays Settings");
-        SECTIONS.put("command", "Commands");
-        SECTIONS.put("tools", "Tools");
-        SECTIONS.put("tools.dump", "Data Dumps");
+        SECTIONS.put("inventory", "nei.options.section.inventory");
+        SECTIONS.put("inventory.itemsort", "nei.options.section.inventory_itemsort");
+        SECTIONS.put("inventory.search", "nei.options.section.inventory_search");
+        SECTIONS.put("inventory.bookmarks", "nei.options.section.inventory_bookmarks");
+        SECTIONS.put("inventory.guirecipe", "nei.options.section.inventory_guirecipe");
+        SECTIONS.put("inventory.subsets", "nei.options.section.inventory_subsets");
+        SECTIONS.put("inventory.history", "nei.options.section.inventory_history");
+        SECTIONS.put("inventory.craftables", "nei.options.section.inventory_craftables");
+        SECTIONS.put("inventory.collapsibleItems", "nei.options.section.inventory_collapsibleitems");
+        SECTIONS.put("inventory.itemzoom", "nei.options.section.inventory_itemzoom");
+        SECTIONS.put("inventory.favorites", "nei.options.section.inventory_favorites");
+        SECTIONS.put("inventory.tooltip", "nei.options.section.inventory_tooltip");
+        SECTIONS.put("world", "nei.options.section.world");
+        SECTIONS.put("world.highlight_tips", "nei.options.section.world_highlight_tips");
+        SECTIONS.put("world.panels", "nei.options.section.world_panels");
+        SECTIONS.put("world.presets", "nei.options.section.world_presets");
+        SECTIONS.put("world.overlays", "nei.options.section.world_overlays");
+        SECTIONS.put("command", "nei.options.section.command");
+        SECTIONS.put("tools", "nei.options.section.tools");
+        SECTIONS.put("tools.dump", "nei.options.section.tools_dump");
 
         final String inv = "inventory";
-        put(old, inv, PANEL_ENABLED, "", "NEI Enabled", "NEI Disabled");
+        put(old, inv, PANEL_ENABLED, "nei.options.panel_enabled", "nei.options.value.nei_enabled", "nei.options.value.nei_disabled");
         old.remove(original(old, CHEAT_ENABLED));
         old.remove(original(old, TOOLBAR_IN_SURVIVAL));
-        OPTIONS.add(new Option(inv, "", "Recipe Mode: a click on a list item opens its recipes. Utility Mode: the toolbar with Delete and Magnet shows, also in survival. Cheat Mode: a click gives the item and the whole toolbar shows (needs creative mode, cheats or operator permission). Ctrl + click on the wrench button cycles the modes.", CHEAT_ENABLED, Kind.MODE, 0, 0));
-        SET_ITEMS.put(UTILITIES, new String[][] { { "time", "Time" }, { "rain", "Rain" }, { "heal", "Heal" },
-                { "delete", "Delete" }, { "magnet", "Magnet" }, { "gamemode", "Gamemode" }, { "enchant", "Enchanting" },
-                { "potion", "Potions" }, { "item", "Items" } });
-        SET_ITEMS.put(GAMEMODES, new String[][] { { "creative", "Creative" }, { "creative+", "Creative+" },
-                { "adventure", "Adventure" } });
-        OPTIONS.add(new Option(inv, "Utilities", "Select features for utility mode", UTILITIES, Kind.SET, 0, 0));
-        OPTIONS.add(new Option(inv, "Gamemodes", "Select the gamemodes to cycle through", GAMEMODES, Kind.SET, 0, 0));
+        OPTIONS.add(new Option(inv, "", "nei.options.cheat_mode.tip", CHEAT_ENABLED, Kind.MODE, 0, 0));
+        SET_ITEMS.put(UTILITIES, new String[][] { { "time", "nei.options.value.time" }, { "rain", "nei.options.value.rain" }, { "heal", "nei.options.value.heal" },
+                { "delete", "nei.options.value.delete" }, { "magnet", "nei.options.value.magnet" }, { "gamemode", "nei.options.value.gamemode" }, { "enchant", "nei.options.value.enchanting" },
+                { "potion", "nei.options.value.potions" }, { "item", "nei.options.value.items" } });
+        SET_ITEMS.put(GAMEMODES, new String[][] { { "creative", "nei.options.value.creative" }, { "creative+", "nei.options.value.creativeplus" },
+                { "adventure", "nei.options.value.adventure" } });
+        OPTIONS.add(new Option(inv, "nei.options.utilities", "nei.options.utilities.tip", UTILITIES, Kind.SET, 0, 0));
+        OPTIONS.add(new Option(inv, "nei.options.gamemodes", "nei.options.gamemodes.tip", GAMEMODES, Kind.SET, 0, 0));
+        bool(inv, "nei.options.show_non_item_ingredients", "nei.options.show_non_item_ingredients.tip", SHOW_NON_ITEM_INGREDIENTS,
+                "nei.options.value.yes", "nei.options.value.no");
+        AFTER_CHANGE.put(SHOW_NON_ITEM_INGREDIENTS, () -> codechicken.nei.ItemList.carriersChanged());
         OPTIONS.add(new Option("inventory.itemsort", "", "", null, Kind.BOOL, 0, 0)); // the sorter page, after the modes
 
         final String search = "inventory.search";
-        bool(search, "Widget Position", "Center: the search field at the bottom centre of the screen. Right: under the item list, left of the quantity field.", SEARCH_CENTERED, "Center", "Right");
-        bool(search, "Hide Until Searching", "The item list stays empty until something is typed into the search field.", SEARCH_HIDE_UNTIL, "Yes", "No");
+        bool(search, "nei.options.search_centered", "nei.options.search_centered.tip", SEARCH_CENTERED, "nei.options.value.center", "nei.options.value.right");
+        bool(search, "nei.options.search_hide_until", "nei.options.search_hide_until.tip", SEARCH_HIDE_UNTIL, "nei.options.value.yes", "nei.options.value.no");
         AFTER_CHANGE.put(SEARCH_HIDE_UNTIL, () -> codechicken.nei.ItemList.refilter());
-        choice(search, "Autofocus", "Focus the search field when the inventory opens. It lets go when the mouse moves, unless typing started first. Extended: the inventory key does not type (it closes the screen).", SEARCH_AUTOFOCUS, "No", "Yes", "Extended");
-        put(old, search, SEARCH_PATTERN_MODE, "Search Mode", null, null);
-        put(old, search, SEARCH_QUOTE_DROP, "Quote Drop Item Name", null, null);
-        bool(search, "Search Format", "Old Format: a space is part of the text, % searches mod names, @ searches subsets and names are always matched against mod names too. Extended: the modes below. Changing it sets the modes below as NEI does.", SEARCH_OLD_FORMAT, "Old Format", "Extended");
+        choice(search, "nei.options.search_autofocus", "nei.options.search_autofocus.tip", SEARCH_AUTOFOCUS, "nei.options.value.no", "nei.options.value.yes", "nei.options.value.extended");
+        put(old, search, SEARCH_PATTERN_MODE, "nei.options.search_pattern_mode", null, null);
+        put(old, search, SEARCH_QUOTE_DROP, "nei.options.search_quote_drop", null, null);
+        bool(search, "nei.options.search_old_format", "nei.options.search_old_format.tip", SEARCH_OLD_FORMAT, "nei.options.value.old_format", "nei.options.value.extended");
         AFTER_CHANGE.put(SEARCH_OLD_FORMAT, NEIConfig::applySearchFormat);
-        put(old, search, SEARCH_SPACE_MODE, "Space Works like", null, null);
-        put(old, search, SEARCH_MOD_MODE, "Mod Name Search", null, null);
-        put(old, search, SEARCH_TOOLTIP_MODE, "Tooltip Search", null, null);
-        put(old, search, SEARCH_ID_MODE, "Resource ID Search", null, null);
-        put(old, search, SEARCH_TAG_MODE, "Item Tag Search", null, null); // NEI: OreDict Search
-        put(old, search, SEARCH_SUBSET_MODE, "Item Subsets Search", null, null);
-        put(old, search, SYNC_TERMINAL_SEARCH, "Sync with AE2 Terminals", null, null);
+        put(old, search, SEARCH_SPACE_MODE, "nei.options.search_space_mode", null, null);
+        put(old, search, SEARCH_MOD_MODE, "nei.options.search_mod_mode", null, null);
+        put(old, search, SEARCH_TOOLTIP_MODE, "nei.options.search_tooltip_mode", null, null);
+        put(old, search, SEARCH_ID_MODE, "nei.options.search_id_mode", null, null);
+        put(old, search, SEARCH_TAG_MODE, "nei.options.search_tag_mode", null, null); // NEI: OreDict Search
+        put(old, search, SEARCH_SUBSET_MODE, "nei.options.search_subset_mode", null, null);
+        put(old, search, SYNC_TERMINAL_SEARCH, "nei.options.sync_terminal_search", null, null);
         for (Cfg.ConfigValue<?> v : List.of(SEARCH_SPACE_MODE, SEARCH_MOD_MODE, SEARCH_TOOLTIP_MODE, SEARCH_ID_MODE,
                 SEARCH_TAG_MODE, SEARCH_SUBSET_MODE)) {
             DISABLED_WHEN.put(v, SEARCH_OLD_FORMAT::getAsBoolean); // NEI: only with the extended format
         }
 
         final String bookmarks = "inventory.bookmarks";
-        bool(bookmarks, "Bookmarks Panel Visibility", "Show or hide the bookmarks panel (the book button of the bottom bar switches it too).", BOOKMARKS_ENABLED, "Visible", "Hidden");
-        put(old, bookmarks, BOOKMARKS_WORLD, "World Specific", null, null);
-        bool(bookmarks, "REI Style Animation in Bookmarks", "A new bookmark pops up from the middle of its slot.", BOOKMARKS_ANIMATION, "Yes", "No");
-        choice(bookmarks, "Show Recipe Tooltips in Bookmarks", "A bookmarked recipe's result shows the recipe in its tooltip. In Horizontal View: in normal groups. In Vertical View: in todo list groups. Always: in both.", BOOKMARK_RECIPE_TOOLTIPS, "None", "In Horizontal View", "In Vertical View", "Always");
-        choice(bookmarks, "Show Recipe Marker", "How a bookmark that remembers its recipe is marked: Text puts an R in its corner, Background colours its slot.", BOOKMARK_MARKER, "None", "Text", "Background");
-        number(bookmarks, "Max Vertical Tooltip Rows (0 - disable)", "Max rows in vertical crafting chain tooltip lists (0 - disable, always use grid).", BOOKMARK_VERTICAL_ROWS, 0, 50);
-        color(bookmarks, "Recipe Marker Color", "Color of the icon marker (the R, and the xN of a bookmarked recipe).", BOOKMARK_MARKER_COLOR);
-        bool(bookmarks, "Show Handler Icon", "A bookmarked recipe's result carries the small icon of its recipe type.", BOOKMARK_HANDLER_ICON, "Yes", "No");
-        put(old, bookmarks, IGNORE_POTION_OVERLAP, "Ignore overlap with potion effect HUD", null, null);
-        bool(bookmarks, "Bookmark items with recipe", "An item bookmarked from the recipe window remembers the recipe it was in.", BOOKMARK_ITEMS_WITH_RECIPE, "Yes", "No");
-        bool(bookmarks, "Bookmark recipe with count", "Shift + the bookmark key over a recipe keeps its amounts, as Ctrl + Shift does.", BOOKMARK_RECIPE_WITH_COUNT, "Yes", "No");
-        bool(bookmarks, "Tree Zoom without Ctrl", "Zoom the crafting tree with the mouse wheel without holding Ctrl.", TREE_ZOOM_NO_CTRL, "Yes", "No");
+        bool(bookmarks, "nei.options.bookmarks_enabled", "nei.options.bookmarks_enabled.tip", BOOKMARKS_ENABLED, "nei.options.value.visible", "nei.options.value.hidden");
+        put(old, bookmarks, BOOKMARKS_WORLD, "nei.options.bookmarks_world", null, null);
+        bool(bookmarks, "nei.options.highlight_chain_items", "nei.options.highlight_chain_items.tip", HIGHLIGHT_CHAIN_ITEMS, "nei.options.value.yes", "nei.options.value.no");
+        color(bookmarks, "nei.options.highlight_chain_color", "nei.options.highlight_chain_color.tip", HIGHLIGHT_CHAIN_COLOR);
+        bool(bookmarks, "nei.options.bookmarks_animation", "nei.options.bookmarks_animation.tip", BOOKMARKS_ANIMATION, "nei.options.value.yes", "nei.options.value.no");
+        choice(bookmarks, "nei.options.bookmark_recipe_tooltips", "nei.options.bookmark_recipe_tooltips.tip", BOOKMARK_RECIPE_TOOLTIPS, "nei.options.value.none", "nei.options.value.in_horizontal_view", "nei.options.value.in_vertical_view", "nei.options.value.always");
+        choice(bookmarks, "nei.options.bookmark_marker", "nei.options.bookmark_marker.tip", BOOKMARK_MARKER, "nei.options.value.none", "nei.options.value.text", "nei.options.value.background");
+        number(bookmarks, "nei.options.bookmark_vertical_rows", "nei.options.bookmark_vertical_rows.tip", BOOKMARK_VERTICAL_ROWS, 0, 50);
+        color(bookmarks, "nei.options.bookmark_marker_color", "nei.options.bookmark_marker_color.tip", BOOKMARK_MARKER_COLOR);
+        bool(bookmarks, "nei.options.bookmark_handler_icon", "nei.options.bookmark_handler_icon.tip", BOOKMARK_HANDLER_ICON, "nei.options.value.yes", "nei.options.value.no");
+        put(old, bookmarks, IGNORE_POTION_OVERLAP, "nei.options.ignore_potion_overlap", null, null);
+        bool(bookmarks, "nei.options.bookmark_items_with_recipe", "nei.options.bookmark_items_with_recipe.tip", BOOKMARK_ITEMS_WITH_RECIPE, "nei.options.value.yes", "nei.options.value.no");
+        bool(bookmarks, "nei.options.bookmark_recipe_with_count", "nei.options.bookmark_recipe_with_count.tip", BOOKMARK_RECIPE_WITH_COUNT, "nei.options.value.yes", "nei.options.value.no");
+        bool(bookmarks, "nei.options.tree_zoom_no_ctrl", "nei.options.tree_zoom_no_ctrl.tip", TREE_ZOOM_NO_CTRL, "nei.options.value.yes", "nei.options.value.no");
 
         final String recipe = "inventory.guirecipe";
-        bool(recipe, "JEI Style Tabs", "Show the recipe type tabs above the recipe window.", RECIPE_JEI_TABS, "Yes", "No [Weirdo]");
-        choice(recipe, "JEI Style Recipe Catalysts", "The machines that make the recipe type, in a column left of the window. None: no column. Grid: more columns when they do not fit. Scroll: one column with a scroll bar. Uses of a machine list the recipes it makes in every mode; hold Ctrl while looking up to leave them out.", RECIPE_CATALYSTS, "None", "Grid", "Scroll");
-        bool(recipe, "Cycled Ingredients Tooltip", "The tooltip of an ingredient that cycles through alternatives lists them under \"Accepts following\" (favorite items first, marked F).", RECIPE_CYCLED_TOOLTIP, "Show", "Hide");
-        bool(recipe, "Creative or JEI tab style", "Creative: the recipe type tabs look like the creative inventory's tabs. JEI: JEI style tabs.", RECIPE_CREATIVE_TABS, "Creative", "JEI");
-        put(old, recipe, PRESENCE_OVERLAY, "Item Overlay on ?-Hover", null, null);
-        put(old, recipe, PRESENCE_HIGHLIGHT_PRESENT, "Highlight Present Item", null, null);
-        bool(recipe, "Use Infinite Scroll", "All recipes of a type in one list that the wheel and a scroll bar move, instead of pages.", RECIPE_INFINITE_SCROLL, "Yes", "No");
-        number(recipe, "Max Height", "How tall the recipe window may get, in GUI pixels (166 - 4000).", RECIPE_MAX_HEIGHT, 166, 4000);
-        bool(recipe, "Require holding shift to move items when overlaying recipe", "Yes: a click on a crafting recipe's + shows its items faded in the crafting grid, Shift + click moves them (Shift + Ctrl + click: one set). No: a click moves them (Ctrl + click: one set).", RECIPE_SHIFT_OVERLAY, "Yes", "No");
-        bool(recipe, "Scroll Pages", "The wheel over the recipes turns the pages. Over the page row it always does; with Shift or over the title row it changes the recipe type.", RECIPE_SCROLL_PAGES, "Enabled", "Disabled");
-        bool(recipe, "Stop cycling the recipe while hovering over an ingredient or a button", "A recipe stops cycling its ingredients while the mouse is on one of its items or buttons. Holding Shift always stops it.", RECIPE_FREEZE_CYCLE, "Yes", "No");
-        bool(recipe, "Handler Info Widget", "Use shift+d while in the Recipes GUI: a box beside the window shows what is known about the recipe type.", RECIPE_HANDLER_INFO, "Enabled", "Disabled");
-        put(old, recipe, RECIPE_GHOST, "Ghost Items on the + Button", null, null);
-        put(old, recipe, FLUID_MB_ONLY, "Fluid Amounts in mB Only", null, null);
+        bool(recipe, "nei.options.recipe_jei_tabs", "nei.options.recipe_jei_tabs.tip", RECIPE_JEI_TABS, "nei.options.value.yes", "nei.options.value.no_weirdo");
+        choice(recipe, "nei.options.recipe_catalysts", "nei.options.recipe_catalysts.tip", RECIPE_CATALYSTS, "nei.options.value.none", "nei.options.value.grid", "nei.options.value.scroll");
+        bool(recipe, "nei.options.recipe_cycled_tooltip", "nei.options.recipe_cycled_tooltip.tip", RECIPE_CYCLED_TOOLTIP, "nei.options.value.show", "nei.options.value.hide");
+        bool(recipe, "nei.options.recipe_creative_tabs", "nei.options.recipe_creative_tabs.tip", RECIPE_CREATIVE_TABS, "nei.options.value.creative", "nei.options.value.jei");
+        put(old, recipe, PRESENCE_OVERLAY, "nei.options.presence_overlay", null, null);
+        put(old, recipe, PRESENCE_HIGHLIGHT_PRESENT, "nei.options.presence_highlight_present", null, null);
+        bool(recipe, "nei.options.recipe_infinite_scroll", "nei.options.recipe_infinite_scroll.tip", RECIPE_INFINITE_SCROLL, "nei.options.value.yes", "nei.options.value.no");
+        number(recipe, "nei.options.recipe_max_height", "nei.options.recipe_max_height.tip", RECIPE_MAX_HEIGHT, 166, 4000);
+        bool(recipe, "nei.options.recipe_shift_overlay", "nei.options.recipe_shift_overlay.tip", RECIPE_SHIFT_OVERLAY, "nei.options.value.yes", "nei.options.value.no");
+        bool(recipe, "nei.options.recipe_scroll_pages", "nei.options.recipe_scroll_pages.tip", RECIPE_SCROLL_PAGES, "nei.options.value.enabled", "nei.options.value.disabled");
+        bool(recipe, "nei.options.recipe_freeze_cycle", "nei.options.recipe_freeze_cycle.tip", RECIPE_FREEZE_CYCLE, "nei.options.value.yes", "nei.options.value.no");
+        bool(recipe, "nei.options.recipe_handler_info", "nei.options.recipe_handler_info.tip", RECIPE_HANDLER_INFO, "nei.options.value.enabled", "nei.options.value.disabled");
+        put(old, recipe, RECIPE_GHOST, "nei.options.recipe_ghost", null, null);
+        put(old, recipe, FLUID_MB_ONLY, "nei.options.fluid_mb_only", null, null);
 
-        put(old, "inventory.subsets", SUBSETS_ENABLED, "Subsets Visibility", "Enabled", "Disabled");
-        put(old, "inventory.subsets", SUBSETS_ON_TOP, "Widget Position", "Top", "Bottom");
+        put(old, "inventory.subsets", SUBSETS_ENABLED, "nei.options.subsets_enabled", "nei.options.value.enabled", "nei.options.value.disabled");
+        put(old, "inventory.subsets", SUBSETS_ON_TOP, "nei.options.subsets_on_top", "nei.options.value.top", "nei.options.value.bottom");
 
         final String history = "inventory.history";
-        put(old, history, HISTORY_ENABLED, "History Panel Visibility", "Enabled", "Disabled");
-        put(old, history, HISTORY_COLOR, "Color", null, null);
-        put(old, history, HISTORY_ROWS, "Rows", null, null);
-        put(old, history, HISTORY_WORLD, "World Specific", null, null);
-        put(old, history, HISTORY_SAVE, "History Persistence", "Enabled", "Disabled");
+        put(old, history, HISTORY_ENABLED, "nei.options.history_enabled", "nei.options.value.enabled", "nei.options.value.disabled");
+        put(old, history, HISTORY_COLOR, "nei.options.history_color", null, null);
+        put(old, history, HISTORY_ROWS, "nei.options.history_rows", null, null);
+        put(old, history, HISTORY_WORLD, "nei.options.history_world", null, null);
+        put(old, history, HISTORY_SAVE, "nei.options.history_save", "nei.options.value.enabled", "nei.options.value.disabled");
 
         final String craft = "inventory.craftables";
-        put(old, craft, CRAFTABLES_ENABLED, "Craftables Panel Visibility", "Enabled", "Disabled");
-        put(old, craft, CRAFTABLES_COLOR, "Color", null, null);
-        put(old, craft, CRAFTABLES_ROWS, "Rows", null, null);
-        put(old, craft, CRAFTABLES_FAVORITES_ONLY, "Show Favorites Only", null, null);
+        put(old, craft, CRAFTABLES_ENABLED, "nei.options.craftables_enabled", "nei.options.value.enabled", "nei.options.value.disabled");
+        put(old, craft, CRAFTABLES_COLOR, "nei.options.craftables_color", null, null);
+        put(old, craft, CRAFTABLES_ROWS, "nei.options.craftables_rows", null, null);
+        put(old, craft, CRAFTABLES_FAVORITES_ONLY, "nei.options.craftables_favorites_only", null, null);
 
         final String collapse = "inventory.collapsibleItems";
-        put(old, collapse, COLLAPSIBLE_ENABLED, "Collapsible Items", "Enabled", "Disabled");
-        put(old, collapse, COLLAPSIBLE_CUSTOM_NAME, "Show Custom Group Name", null, null);
-        put(old, collapse, COLLAPSIBLE_EXPANDED_COLOR, "Expanded Color", null, null);
-        put(old, collapse, COLLAPSIBLE_COLLAPSED_COLOR, "Collapsed Color", null, null);
+        put(old, collapse, COLLAPSIBLE_ENABLED, "nei.options.collapsible_enabled", "nei.options.value.enabled", "nei.options.value.disabled");
+        put(old, collapse, COLLAPSIBLE_CUSTOM_NAME, "nei.options.collapsible_custom_name", null, null);
+        put(old, collapse, COLLAPSIBLE_EXPANDED_COLOR, "nei.options.collapsible_expanded_color", null, null);
+        put(old, collapse, COLLAPSIBLE_COLLAPSED_COLOR, "nei.options.collapsible_collapsed_color", null, null);
 
         final String zoom = "inventory.itemzoom";
-        put(old, zoom, ZOOM_ENABLED, "Item Zoom Panel Visibility", "Enabled", "Disabled");
-        put(old, zoom, ZOOM_NEI_ONLY, "NEI Overlays Only", "Enabled", "Disabled");
-        put(old, zoom, ZOOM_ONLY_SOLID, "Show Only Solid Items", "Enabled", "Disabled");
-        CHOICES.put(ZOOM_SIDE, new String[] { "Auto", "Left", "Right" });
-        put(old, zoom, ZOOM_SIDE, "Preferred Side", null, null, Kind.CHOICE);
-        put(old, zoom, ZOOM_HELP, "Display Help Text", "Enabled", "Disabled");
-        put(old, zoom, ZOOM_AMOUNT, "Zoom Amount", null, null);
-        put(old, zoom, ZOOM_SHOW_NAME, "Display Name", "Show", "Hide");
-        put(old, zoom, ZOOM_NAME_COLOR, "Display Name Color", null, null);
+        put(old, zoom, ZOOM_ENABLED, "nei.options.zoom_enabled", "nei.options.value.enabled", "nei.options.value.disabled");
+        put(old, zoom, ZOOM_NEI_ONLY, "nei.options.zoom_nei_only", "nei.options.value.enabled", "nei.options.value.disabled");
+        put(old, zoom, ZOOM_ONLY_SOLID, "nei.options.zoom_only_solid", "nei.options.value.enabled", "nei.options.value.disabled");
+        CHOICES.put(ZOOM_SIDE, new String[] { "nei.options.value.auto", "nei.options.value.left", "nei.options.value.right" });
+        put(old, zoom, ZOOM_SIDE, "nei.options.zoom_side", null, null, Kind.CHOICE);
+        put(old, zoom, ZOOM_HELP, "nei.options.zoom_help", "nei.options.value.enabled", "nei.options.value.disabled");
+        put(old, zoom, ZOOM_AMOUNT, "nei.options.zoom_amount", null, null);
+        put(old, zoom, ZOOM_SHOW_NAME, "nei.options.zoom_show_name", "nei.options.value.show", "nei.options.value.hide");
+        put(old, zoom, ZOOM_NAME_COLOR, "nei.options.zoom_name_color", null, null);
 
         // NEI adds the favorites page after the item zoom page
         final String fav = "inventory.favorites";
-        bool(fav, "Visibility", "Show or hide the favorites: the heart buttons of the recipe window, and the recipe trees leave favorites out while hidden.", FAVORITES_ENABLED, "Visible", "Hidden");
-        put(old, fav, FAVORITES_WORLD, "World Specific", null, null);
-        bool(fav, "Show Recipe Tooltips in Right Panel", "An item of the item list with a favorite recipe shows that recipe in its tooltip.", FAVORITE_TOOLTIP_PANEL, "Yes", "No");
-        bool(fav, "Show Recipe Tooltips in Recipe Gui", "In the recipe window, a machine with a favorite recipe shows that recipe in its tooltip.", FAVORITE_TOOLTIP_GUI, "Yes", "No");
-        bool(fav, "Generate Single-Recipe Favorites", "Automatically use the one recipe of an item that only one recipe makes as its favorite (recipe trees use it when you favorited none).", FAVORITE_GENERATE, "Yes", "No");
-        number(fav, "Depth", "Bookmark creation depth: how many levels of sub-recipes a recipe tree made from a favorite goes down.", FAVORITE_DEPTH, 0, 100);
-        put(old, fav, FAVORITE_ANY_RESULT, "Single Favorite Counts for All Results", null, null);
-        put(old, fav, FAVORITE_WHEEL, "Choose Result with Mouse Wheel", null, null);
+        bool(fav, "nei.options.favorites_enabled", "nei.options.favorites_enabled.tip", FAVORITES_ENABLED, "nei.options.value.visible", "nei.options.value.hidden");
+        put(old, fav, FAVORITES_WORLD, "nei.options.favorites_world", null, null);
+        bool(fav, "nei.options.favorite_tooltip_panel", "nei.options.favorite_tooltip_panel.tip", FAVORITE_TOOLTIP_PANEL, "nei.options.value.yes", "nei.options.value.no");
+        bool(fav, "nei.options.favorite_tooltip_gui", "nei.options.favorite_tooltip_gui.tip", FAVORITE_TOOLTIP_GUI, "nei.options.value.yes", "nei.options.value.no");
+        bool(fav, "nei.options.favorite_generate", "nei.options.favorite_generate.tip", FAVORITE_GENERATE, "nei.options.value.yes", "nei.options.value.no");
+        number(fav, "nei.options.favorite_depth", "nei.options.favorite_depth.tip", FAVORITE_DEPTH, 0, 100);
+        put(old, fav, FAVORITE_ANY_RESULT, "nei.options.favorite_any_result", null, null);
+        put(old, fav, FAVORITE_WHEEL, "nei.options.favorite_wheel", null, null);
 
         final String tooltip = "inventory.tooltip";
-        bool(tooltip, "Show Fluid Temperature", "A vanilla fluid's tooltip (water, lava) shows its temperature in kelvin. Modded fluids show what their mod says instead.", FLUID_TEMPERATURE, "Yes", "No");
-        bool(tooltip, "Show Fluid State", "A vanilla fluid's tooltip (water, lava) shows whether it is a liquid or a gas. Modded fluids show what their mod says instead.", FLUID_STATE, "Yes", "No");
+        bool(tooltip, "nei.options.fluid_temperature", "nei.options.fluid_temperature.tip", FLUID_TEMPERATURE, "nei.options.value.yes", "nei.options.value.no");
+        bool(tooltip, "nei.options.fluid_state", "nei.options.fluid_state.tip", FLUID_STATE, "nei.options.value.yes", "nei.options.value.no");
 
         // then the plain options, in NEI's order. NEI's wheel options read "Disable ..." (False = on); ours is the positive
         // form of the same key, so the texts are swapped and the screen reads like NEI's
-        number(inv, "Item Panel Scale (in percent)", "How big the slots of the item, bookmark, history and craftables panels are (100 = NEI's 18 px).", ITEM_PANEL_SCALE, 1, 1000);
-        put(old, inv, WHEEL_TRANSFER, "Disable Mouse Wheel Transfer", "False", "True");
-        put(old, inv, WHEEL_TRANSFER_INVERT, "Invert Mouse Wheel Transfer Direction", "True", "False");
-        put(old, inv, HOTKEYS_HELP_TEXT, "Show Hotkeys Help Text", null, null);
-        put(old, inv, SHOW_HOTKEYS, "Show Hotkeys", null, null);
-        put(old, inv, QUANTITY_SHOW, "Show Item Quantity Widget", null, null);
+        number(inv, "nei.options.item_panel_scale", "nei.options.item_panel_scale.tip", ITEM_PANEL_SCALE, 1, 1000);
+        put(old, inv, WHEEL_TRANSFER, "nei.options.wheel_transfer", "nei.options.value.false", "nei.options.value.true");
+        put(old, inv, WHEEL_TRANSFER_INVERT, "nei.options.wheel_transfer_invert", "nei.options.value.true", "nei.options.value.false");
+        put(old, inv, HOTKEYS_HELP_TEXT, "nei.options.hotkeys_help_text", null, null);
+        put(old, inv, SHOW_HOTKEYS, "nei.options.show_hotkeys", null, null);
+        put(old, inv, QUANTITY_SHOW, "nei.options.quantity_show", null, null);
         old.remove(original(old, QUANTITY)); // NEI has no such row: the field under the item list sets it
-        put(old, inv, AUTOCRAFT, "Autocrafting", "Enabled", "Disabled");
-        put(old, inv, UI_STYLE, "UI Style", null, null);
-        bool(inv, "Release Notice", "After joining a world, a chat message asks to report issues of this release on GitHub.", RELEASE_NOTICE, "Shown", "Hidden");
+        put(old, inv, AUTOCRAFT, "nei.options.autocraft", "nei.options.value.enabled", "nei.options.value.disabled");
+        put(old, inv, UI_STYLE, "nei.options.ui_style", null, null);
+        bool(inv, "nei.options.release_notice", "nei.options.release_notice.tip", RELEASE_NOTICE, "nei.options.value.shown", "nei.options.value.hidden");
+        bool(inv, "nei.options.jei_notice", "nei.options.jei_notice.tip", JEI_NOTICE, "nei.options.value.shown", "nei.options.value.hidden");
 
         // the world page: Highlight Tooltips opens its own screen (drag the sample), Presets List opens the presets window
         OPTIONS.add(new Option("world.highlight_tips", "", "", null, Kind.BOOL, 0, 0));
         OPTIONS.add(new Option("world.panels", "", "", null, Kind.BOOL, 0, 0)); // opens NEI's GuiPanelSettings
         OPTIONS.add(new Option("world.presets", "", "", null, Kind.BOOL, 0, 0));
-        bool("world.overlays", "Lock overlays between dimensions", "The mob spawn overlay stays on when you change dimension or world.", OVERLAYS_LOCK, "Enabled", "Disabled");
-        put(old, "world", MOB_RANGE, "Mob Spawn Overlay Range", null, null);
+        bool("world.overlays", "nei.options.overlays_lock", "nei.options.overlays_lock.tip", OVERLAYS_LOCK, "nei.options.value.enabled", "nei.options.value.disabled");
+        put(old, "world", MOB_RANGE, "nei.options.mob_range", null, null);
         old.remove(original(old, HUD_ENABLED));
         old.remove(original(old, HUD_X));
         old.remove(original(old, HUD_Y));
 
         // NEI's Commands and Tools pages (a server's command, as NEI would send it, and 1.7.10 handler files)
         final String cmd = "command";
-        text(cmd, "Gamemode", "{0} = survival, creative or adventure, {1} = player", COMMAND_GAMEMODE);
-        text(cmd, "Item", "{0} = player, {1} = id, {2} = amount, {3} = damage, {4} = components, {5} = name", COMMAND_ITEM);
-        text(cmd, "Time", "{0} = worldtime", COMMAND_TIME);
-        text(cmd, "Rain", "{0} = 1 for on, 0 for off, {1} = rain or clear", COMMAND_RAIN);
-        text(cmd, "Heal", "{0} = player. Several commands can be separated by ;", COMMAND_HEAL);
-        stub("tools", "Load handlers from Config", "JAR", "ADVANCED: load the recipe handlers from NEI's config files.");
-        stub("tools", "Load catalysts from Config", "JAR", "ADVANCED: load the catalysts from NEI's config files.");
+        text(cmd, "nei.options.command_gamemode", "nei.options.command_gamemode.tip", COMMAND_GAMEMODE);
+        text(cmd, "nei.options.command_item", "nei.options.command_item.tip", COMMAND_ITEM);
+        text(cmd, "nei.options.command_time", "nei.options.command_time.tip", COMMAND_TIME);
+        text(cmd, "nei.options.command_rain", "nei.options.command_rain.tip", COMMAND_RAIN);
+        text(cmd, "nei.options.command_heal", "nei.options.command_heal.tip", COMMAND_HEAL);
+        stub("tools", "nei.options.load_handlers", "nei.options.value.jar", "nei.options.load_handlers.tip");
+        stub("tools", "nei.options.load_catalysts", "nei.options.value.jar", "nei.options.load_catalysts.tip");
+        bool("tools", "nei.options.jei_background_start", "nei.options.jei_background_start.tip", JEI_BACKGROUND_START, "nei.options.value.yes", "nei.options.value.no");
+        number("tools", "nei.options.recipe_read_threads", "nei.options.recipe_read_threads.tip", RECIPE_READ_THREADS, 0, 64);
         final String dump = "tools.dump";
         for (String name : new String[] { "Item", "Block", "Potion", "Enchantment", "Biome", "Item Panel", "NEI Handlers" }) {
-            final Option o = new Option(dump, name.equals("Item Panel") || name.equals("NEI Handlers") ? name : name + "s",
-                    "Writes the list to dumps/" + dumpFile(name, 0) + " in the game folder.", null, Kind.ACTION, 0, 0);
+            final String id = "nei.options.dump." + name.toLowerCase().replace(' ', '_');
+            final Option o = new Option(dump, id, id + ".tip", null, Kind.ACTION, 0, 0);
             OPTIONS.add(o);
-            STUB_TEXT.put(o, "Dump");
+            STUB_TEXT.put(o, "nei.options.value.dump");
             final Cfg.IntValue mode = name.equals("Item Panel") ? DUMP_ITEMPANEL_MODE : name.equals("NEI Handlers") ? DUMP_HANDLERS_MODE : null;
             if (mode != null) { // NEI's mode button (the ID dumps' Used / Free / All has no meaning without numeric ids)
                 ACTION_MODES.put(o, mode);
-                ACTION_MODE_NAMES.put(o, mode == DUMP_ITEMPANEL_MODE ? new String[] { "CSV", "NBT", "Json" } : new String[] { "CSV", "Json" });
+                ACTION_MODE_NAMES.put(o, mode == DUMP_ITEMPANEL_MODE ? new String[] { "CSV", "NBT", "Json", "PNG" } : new String[] { "CSV", "Json" });
             }
+            if (mode == DUMP_ITEMPANEL_MODE) ACTION_RES.put(o, DUMP_ICON_RES); // NEI's size button, shown in PNG mode
             ACTIONS.put(o, () -> {
                 final int m = mode == null ? 0 : mode.getAsInt();
+                if (mode == DUMP_ITEMPANEL_MODE && m == codechicken.nei.client.ItemIconDumper.PNG) {
+                    codechicken.nei.client.ItemIconDumper.start(); // the icons are drawn on screen, not written as a file here
+                    return;
+                }
                 codechicken.nei.client.Dumps.dump(name, dumpFile(name, m), m);
             });
         }
 
+        // NEI's All Handler Recipes: Combined (left button) and Separate (the Dump button), after NEI Handlers
+        final Option recipes = new Option(dump, "nei.options.dump.recipes",
+                "nei.options.dump.recipes.tip",
+                null, Kind.ACTION, 0, 0);
+        OPTIONS.add(recipes);
+        STUB_TEXT.put(recipes, "nei.options.value.separate");
+        ACTION_LEFT_TEXT.put(recipes, "nei.options.value.combined");
+        ACTIONS.put(recipes, () -> codechicken.nei.recipe.RecipeJsonWriter.dumpAll(true));
+        ACTIONS_LEFT.put(recipes, () -> codechicken.nei.recipe.RecipeJsonWriter.dumpAll(false));
+
         // on the first screen, after Tools: the issue tracker
-        final Option report = new Option(null, "Report Issues", "Opens NEI Rewrite's issue tracker on GitHub in your browser. Please add your latest.log.",
+        final Option report = new Option(null, "nei.options.report_issues", "nei.options.report_issues.tip",
                 null, Kind.ACTION, 0, 0);
         OPTIONS.add(report);
-        STUB_TEXT.put(report, "Open GitHub");
+        STUB_TEXT.put(report, "nei.options.value.open_github");
         ACTIONS.put(report, () -> codechicken.nei.client.ReleaseNotice.openIssues()); // a lambda: the client class loads only when clicked
 
         for (Option o : old) { // an option added later and not placed above still shows up
-            OPTIONS.add(new Option(inv, o.label(), o.tip(), o.value(), o.kind(), o.min(), o.max()));
+            OPTIONS.add(new Option(inv, o.labelKey(), o.tipKey(), o.value(), o.kind(), o.min(), o.max()));
         }
     }
 

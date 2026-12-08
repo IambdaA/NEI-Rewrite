@@ -55,6 +55,16 @@ public final class SmokeCore {
     private Path dir, commands, out;
     private long commandsRead;
     private int waitTicks;
+    private int indexWaitTicks;
+
+    /** RecipeIndex.ready(), read by reflection like the driver's other NEI calls; true where the method is missing. */
+    private static boolean recipeIndexReady() {
+        try {
+            return (Boolean) Class.forName("codechicken.nei.recipe.RecipeIndex").getMethod("ready").invoke(null);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return true;
+        }
+    }
     private boolean waitingForWorld, started;
     private int errors;
     private int passes, fails;
@@ -66,6 +76,8 @@ public final class SmokeCore {
     /** The last position the test moved the mouse to (GUI-scaled), put back before keys and screenshots: on Wayland the
      * real cursor cannot be moved, and its own events would otherwise move the game's mouse back between ticks. */
     private double lastX = -1, lastY = -1;
+    private final Perf perf;
+    private boolean missingStarted;
 
     public SmokeCore() {
         dir = Path.of("nei-smoketest").toAbsolutePath(); // the game directory is the working directory (Prism, dev runs)
@@ -82,6 +94,7 @@ public final class SmokeCore {
         } catch (IOException e) {
             throw new RuntimeException("NEI smoke test: cannot set up " + dir, e);
         }
+        perf = new Perf(dir, this::report, () -> Minecraft.getInstance().screen);
         report("driver loaded, commands file " + commands);
     }
 
@@ -95,6 +108,7 @@ public final class SmokeCore {
     /** Call at the end of every client tick. */
     public void tick() {
         Minecraft mc = Minecraft.getInstance();
+        perf.observe(mc);
         if (!started) {
             // a modpack may replace the title screen (ATM9's Pack Menu): any menu with no world, stable for 2 seconds
             if (mc.getOverlay() != null || mc.level != null || mc.screen == null) {
@@ -116,6 +130,23 @@ public final class SmokeCore {
         if (waitTicks > 0) {
             waitTicks--;
             return;
+        }
+        if (perf.busy()) {
+            try {
+                perf.tick(mc);
+            } catch (Throwable t) {
+                errors++;
+                report("ERROR in perf: " + t);
+            }
+            return;
+        }
+        // NEI builds its recipe index in the background once a world is open: no command runs until it is ready (at
+        // most 3 minutes per wait). Without a world there is no index to wait for, so "world" runs at once.
+        if (!queue.isEmpty() && mc.level != null && !recipeIndexReady()) {
+            if (++indexWaitTicks == 3600) report("WARN recipe index still not ready after 3 minutes, going on");
+            if (indexWaitTicks < 3600) return;
+        } else {
+            indexWaitTicks = 0;
         }
         // one command per tick so screens can open and lay out between steps
         while (!queue.isEmpty()) {
@@ -419,8 +450,16 @@ public final class SmokeCore {
                     report("FOUND '" + (exact != null ? exactName : partialName) + "' at " + (int) lastX + "," + (int) lastY);
                 }
             }
-            case "clickhere" -> { // clickhere [right]: click where the mouse is (after finditem)
+            case "clickhere" -> { // clickhere [right|middle]: click where the mouse is (after finditem); middle starts an item drag
                 queue.addFirst("click " + lastX + " " + lastY + (a.length > 1 ? " " + a[1] : ""));
+            }
+            case "clicksearch" -> { // clicksearch [right|middle]: click the middle of NEI's search field (e.g. to drop a dragged item on it)
+                final java.lang.reflect.Field box = Class.forName("codechicken.nei.client.NEIClientEvents").getDeclaredField("searchBox");
+                box.setAccessible(true);
+                final net.minecraft.client.gui.components.EditBox field = (net.minecraft.client.gui.components.EditBox) box.get(null);
+                if (field == null) throw new IllegalStateException("no search field");
+                queue.addFirst("click " + (field.getX() + field.getWidth() / 2) + " " + (field.getY() + field.getHeight() / 2)
+                        + (a.length > 1 ? " " + a[1] : ""));
             }
             case "clickinv", "moveinv" -> { // clickinv <player inventory slot> [right]: 0-8 hotbar, 9-35 main inventory, on any container screen
                 int want = Integer.parseInt(a[1]);
@@ -439,8 +478,9 @@ public final class SmokeCore {
             case "probe" -> report("PROBE " + a[1] + " = " + expect.value(a[1])); // logs a probe's value
             case "recipes", "favor" -> {
                 // recipes <itemId>: logs the item's recipes (index, tab, ingredient ids)
-                // favor <itemId> <tab text> [ingredient text]: makes the first recipe of that tab (using an ingredient whose id
-                // contains the text) the item's favorite, as the heart would
+                // favor <itemId> <tab text> [ingredient text[|another ...]]: makes the first recipe of that tab (using an
+                // ingredient whose id is the text, or contains it when the text has no ':'; with |, the first text that such
+                // a recipe uses wins) the item's favorite, as the heart would
                 final Object entry = Class.forName("codechicken.nei.ItemList").getMethod("find", String.class).invoke(null, a[1]);
                 if (entry == null) throw new IllegalStateException("no item " + a[1]);
                 final net.minecraft.world.item.ItemStack st = (net.minecraft.world.item.ItemStack) entry.getClass().getField("stack").get(entry);
@@ -449,13 +489,15 @@ public final class SmokeCore {
                 final Method idOf = Class.forName("codechicken.nei.item.FluidDisplay").getMethod("idOf", net.minecraft.world.item.ItemStack.class);
                 final String tabWant = a.length > 2 ? a[2].replace('_', ' ').toLowerCase(Locale.ROOT) : "";
                 final String ingWant = a.length > 3 ? a[3].toLowerCase(Locale.ROOT) : null;
+                final String[] ingWants = ingWant == null ? null : ingWant.split("\\|");
                 Object chosen = null;
+                int chosenRank = Integer.MAX_VALUE;
                 final StringBuilder b = new StringBuilder("RECIPES " + a[1] + " " + views.size() + ":");
                 for (int i = 0; i < views.size(); i++) {
                     final Object v = views.get(i);
                     final String title = String.valueOf(v.getClass().getMethod("title").invoke(v));
                     final StringBuilder ings = new StringBuilder();
-                    boolean has = ingWant == null;
+                    int rank = ingWants == null ? 0 : Integer.MAX_VALUE; // the first wanted text this recipe uses
                     for (Object slot : (List<?>) v.getClass().getMethod("slots").invoke(v)) {
                         if ((Boolean) slot.getClass().getMethod("output").invoke(slot)) continue;
                         final List<?> opts = (List<?>) slot.getClass().getMethod("options").invoke(slot);
@@ -464,11 +506,20 @@ public final class SmokeCore {
                         final String oid = String.valueOf(idOf.invoke(null, o));
                         ings.append(' ').append(o.getCount()).append('x').append(oid);
                         for (Object any : opts) {
-                            if (ingWant != null && String.valueOf(idOf.invoke(null, any)).toLowerCase(Locale.ROOT).contains(ingWant)) has = true;
+                            if (ingWants == null) continue;
+                            final String anyId = String.valueOf(idOf.invoke(null, any)).toLowerCase(Locale.ROOT);
+                            for (int k = 0; k < ingWants.length && k < rank; k++) {
+                                // a full id must match exactly: minecraft:bone must not pick bone_block's recipe
+                                final String want = ingWants[k];
+                                if (want.indexOf(':') >= 0 ? anyId.equals(want) : anyId.contains(want)) rank = k;
+                            }
                         }
                     }
                     if (a[0].equals("recipes")) b.append(" [").append(i).append(' ').append(title).append(':').append(ings).append(']');
-                    if (chosen == null && title.toLowerCase(Locale.ROOT).contains(tabWant) && has) chosen = v;
+                    if (rank < chosenRank && title.toLowerCase(Locale.ROOT).contains(tabWant)) {
+                        chosen = v;
+                        chosenRank = rank;
+                    }
                 }
                 if (a[0].equals("recipes")) {
                     report(b.toString());
@@ -503,6 +554,53 @@ public final class SmokeCore {
                 }
                 report("bookmarked " + n + " items with a recipe");
             }
+            case "bookmarkchance" -> { // bookmarkchance <item id>: bookmarks (as Ctrl + Shift + bookmark key does) the first recipe of the item with a chanced and a certain result
+                final Object entry = Class.forName("codechicken.nei.ItemList").getMethod("find", String.class).invoke(null, a[1]);
+                if (entry == null) throw new IllegalStateException("no item " + a[1]);
+                final net.minecraft.world.item.ItemStack st = (net.minecraft.world.item.ItemStack) entry.getClass().getField("stack").get(entry);
+                final Class<?> viewClass = Class.forName("codechicken.nei.recipe.RecipeView");
+                final Class<?> rb = Class.forName("codechicken.nei.client.RecipeBookmarks");
+                final Method key = rb.getDeclaredMethod("key", viewClass);
+                final Method results = rb.getDeclaredMethod("results", viewClass, net.minecraft.world.item.ItemStack.class);
+                final Method ingredients = rb.getDeclaredMethod("ingredients", viewClass, java.util.Map.class);
+                key.setAccessible(true);
+                results.setAccessible(true);
+                ingredients.setAccessible(true);
+                Object chosen = null;
+                for (Object v : (List<?>) Class.forName("codechicken.nei.recipe.RecipeIndex").getMethod("recipesFor", net.minecraft.world.item.Item.class).invoke(null, st.getItem())) {
+                    boolean chanced = false;
+                    boolean certain = false;
+                    for (Object slot : (List<?>) viewClass.getMethod("slots").invoke(v)) {
+                        if (!(Boolean) slot.getClass().getMethod("output").invoke(slot)) continue;
+                        if ((Boolean) slot.getClass().getMethod("chanced").invoke(slot)) chanced = true;
+                        else certain = true;
+                    }
+                    if (chanced && certain) {
+                        chosen = v;
+                        break;
+                    }
+                }
+                if (chosen == null) {
+                    errors++;
+                    report("ERROR bookmarkchance: no recipe of " + a[1] + " with a chanced and a certain result");
+                } else {
+                    Class.forName("codechicken.nei.Bookmarks").getMethod("toggleRecipe", String.class, List.class, List.class, boolean.class)
+                            .invoke(null, key.invoke(null, chosen), results.invoke(null, chosen, null), ingredients.invoke(null, chosen, java.util.Map.of()), true);
+                    report("bookmarked a recipe of " + a[1] + ": " + viewClass.getMethod("title").invoke(chosen));
+                }
+            }
+            case "requiresuses" -> { // requiresuses <itemId>: the rest of the section is skipped unless NEI finds uses of that item
+                final Object found = Class.forName("codechicken.nei.ItemList").getMethod("find", String.class).invoke(null, a[1]);
+                boolean ok = false;
+                if (found != null) {
+                    final Object stack = found.getClass().getField("stack").get(found);
+                    final Method any = Class.forName("codechicken.nei.client.RecipeOverlay").getDeclaredMethod("anyRecipes",
+                            net.minecraft.world.item.Item.class, boolean.class);
+                    any.setAccessible(true);
+                    ok = (Boolean) any.invoke(null, ((net.minecraft.world.item.ItemStack) stack).getItem(), true);
+                }
+                if (!ok) skipSection(line);
+            }
             case "requires", "unless" -> {
                 // requires <itemId> [modname text | !modname text]: without that item (its mod), or when its mod's name does
                 // (not) contain the text, the rest of the section is skipped. unless <itemId>: skipped when the item exists.
@@ -515,14 +613,44 @@ public final class SmokeCore {
                     final String mod = String.valueOf(found.getClass().getField("modName").get(found)).toLowerCase(Locale.ROOT);
                     ok = mod.contains(text) != not;
                 }
-                if (!ok) {
-                    int dropped = 0;
-                    while (!queue.isEmpty() && !queue.peek().strip().startsWith("section ") && !queue.peek().strip().equals("quit")) {
-                        queue.poll();
-                        dropped++;
-                    }
-                    report("SKIP the rest of the section: " + line + " (" + dropped + " lines)");
+                if (!ok) skipSection(line);
+            }
+            case "movearea" -> { // movearea: the mouse onto the middle of the open container's recipe click area (a machine's arrow)
+                Screen sc = mc.screen;
+                if (!(sc instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> c)) throw new IllegalStateException("no container screen");
+                final int left = intField(c, "leftPos", "f_97735_", "field_2776"), top = intField(c, "topPos", "f_97736_", "field_2800");
+                final int gw = intField(c, "imageWidth", "f_97726_", "field_2792"), gh = intField(c, "imageHeight", "f_97727_", "field_2779");
+                final Method at = Class.forName("codechicken.nei.client.ClickAreas").getDeclaredMethod("at",
+                        net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class, double.class, double.class);
+                at.setAccessible(true);
+                Object area = null;
+                for (int y = top; y < top + gh && area == null; y += 2) {
+                    for (int x = left; x < left + gw && area == null; x += 2) area = at.invoke(null, c, (double) x, (double) y);
                 }
+                if (area == null) throw new IllegalStateException("no recipe click area on this screen");
+                final int ax = intField(area, "x"), ay = intField(area, "y"), aw = intField(area, "w"), ah = intField(area, "h");
+                queue.addFirst("move " + (ax + aw / 2) + " " + (ay + ah / 2));
+                report("recipe click area " + ax + "," + ay + " " + aw + "x" + ah);
+            }
+            case "jei" -> { // jei <call> ...: a mod's call into JEI's runtime, made by the driver's JEI plugin (JeiProbe)
+                final Object r = Class.forName("codechicken.nei.smoketest.JeiProbe").getMethod("command", String.class)
+                        .invoke(null, line.substring(line.indexOf(' ') + 1));
+                report(String.valueOf(r));
+            }
+            case "requiresclass" -> {
+                // requiresclass <class>[|<class>...]: the rest of the section is skipped unless one of these classes exists
+                // (e.g. a mod's JEI plugin, which not every version of the mod has)
+                boolean found = false;
+                for (String name : a[1].split("\\|")) {
+                    try {
+                        Class.forName(name, false, SmokeCore.class.getClassLoader());
+                        found = true;
+                        break;
+                    } catch (ClassNotFoundException | LinkageError e) {
+                        // not this one
+                    }
+                }
+                if (!found) skipSection(line);
             }
             case "findslot" -> { // findslot [N:]<name>: move the mouse onto the recipe window's (Nth) slot showing that item (exact name, else containing)
                 String want = line.substring(line.indexOf(' ') + 1).toLowerCase(Locale.ROOT);
@@ -642,6 +770,30 @@ public final class SmokeCore {
                     report("tab " + found + " '" + want + "'");
                 }
             }
+            case "jeigap" -> jeiGap(); // per JEI category NEI's count vs JEI's: see jeiGap
+            case "jeimissing" -> { // jeimissing <uid>: JEI's recipes of that category NEI has no view of, to jei-missing.txt
+                @SuppressWarnings("unchecked")
+                final List<String> rows = (List<String>) Class.forName("codechicken.nei.jei.NEIJeiPlugin")
+                        .getMethod("missing", String.class).invoke(null, a[1]);
+                final Path f = dir.resolve("jei-missing.txt");
+                if (!missingStarted) Files.deleteIfExists(f);
+                missingStarted = true;
+                final List<String> lines = new java.util.ArrayList<>();
+                for (String r : rows) lines.add(a[1] + "\t" + r);
+                Files.write(f, lines, StandardCharsets.UTF_8, StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+                report("jeimissing " + a[1] + ": " + rows.size() + " recipes without an NEI view");
+            }
+            case "jeitypes" -> { // every JEI ingredient type and how NEI shows it, to jei-types.txt (see NEIJeiPlugin.ingredientTypes)
+                @SuppressWarnings("unchecked")
+                final List<String> rows = (List<String>) Class.forName("codechicken.nei.jei.NEIJeiPlugin")
+                        .getMethod("ingredientTypes").invoke(null);
+                final List<String> lines = new java.util.ArrayList<>();
+                lines.add("uid\tclass\tingredients\thandling\tcarried slots\tdropped slots\todd names\tin item list");
+                lines.addAll(rows);
+                Files.write(dir.resolve("jei-types.txt"), lines, StandardCharsets.UTF_8);
+                report("jeitypes: " + rows.size() + " ingredient types");
+            }
+            case "perf" -> perf.start(a, mc); // perf frames <ticks> | search | open | index <rebuilds> | heap: see Perf
             case "quit" -> {
                 report("QUIT errors=" + errors + " passes=" + passes + " fails=" + fails);
                 mc.stop();
@@ -844,6 +996,69 @@ public final class SmokeCore {
         } catch (IOException e) {
             LOG.warn("[NEI-SMOKE] cannot read {}: {}", commands, e.toString());
         }
+    }
+
+    /**
+     * Writes NEI's and JEI's recipe count per JEI category to {@code nei-smoketest/jei-gap.txt} (uid, NEI, JEI, read|nei;
+     * tools/prism-tests/gap-list.py reads it) and fails for each category where NEI has fewer recipes than JEI, unless
+     * {@code nei-smoketest/jei-gap-known.txt} lists its uid with a gap at least this big ("uid max reason"; prism-run.sh
+     * copies the instance's docs/jei-gap/known-<instance>.txt there).
+     */
+    private void jeiGap() throws Exception {
+        final List<String> rows;
+        try {
+            @SuppressWarnings("unchecked")
+            final List<String> r = (List<String>) Class.forName("codechicken.nei.jei.NEIJeiPlugin").getMethod("coverage").invoke(null);
+            rows = r;
+        } catch (ClassNotFoundException | NoSuchMethodException | LinkageError e) {
+            report("SKIP jeigap: " + e);
+            return;
+        }
+        Files.write(dir.resolve("jei-gap.txt"), rows, StandardCharsets.UTF_8);
+        if (rows.isEmpty()) {
+            errors++;
+            report("ERROR jeigap: no JEI runtime or no recipe index");
+            return;
+        }
+        final java.util.Map<String, Long> known = new java.util.HashMap<>(); // uid -> the biggest gap allowed
+        final Path knownFile = dir.resolve("jei-gap-known.txt");
+        if (Files.exists(knownFile)) {
+            for (String l : Files.readAllLines(knownFile, StandardCharsets.UTF_8)) {
+                final String t = l.strip();
+                if (t.isEmpty() || t.startsWith("#")) continue;
+                final String[] w = t.split("\\s+");
+                known.put(w[0], w.length > 1 && w[1].matches("\\d+") ? Long.parseLong(w[1]) : 0L);
+            }
+        } else {
+            report("NOTE jeigap: no jei-gap-known.txt, every gap fails");
+        }
+        int gaps = 0, fresh = 0;
+        for (String row : rows) {
+            final String[] c = row.split("\t");
+            final long nei = Long.parseLong(c[1]), jei = Long.parseLong(c[2]);
+            if (nei >= jei) continue;
+            gaps++;
+            if (known.containsKey(c[0]) && jei - nei <= known.get(c[0])) continue;
+            fresh++;
+            fails++;
+            report("FAIL " + section + ": " + c[0] + " has as many recipes in NEI as in JEI (" + c[3] + (known.containsKey(c[0]) ? ", known gap up to " + known.get(c[0]) : "")
+                    + ")  -> got: NEI " + nei + ", JEI " + jei);
+        }
+        if (fresh == 0) {
+            passes++;
+            report("PASS " + section + ": no JEI category has fewer recipes in NEI than in JEI, apart from jei-gap-known.txt ("
+                    + rows.size() + " categories, " + gaps + " known gaps)");
+        }
+    }
+
+    /** Drops the rest of the current section (up to the next {@code section} or {@code quit}), for requires / unless. */
+    private void skipSection(String line) {
+        int dropped = 0;
+        while (!queue.isEmpty() && !queue.peek().strip().startsWith("section ") && !queue.peek().strip().equals("quit")) {
+            queue.poll();
+            dropped++;
+        }
+        report("SKIP the rest of the section: " + line + " (" + dropped + " lines)");
     }
 
     private synchronized void report(String msg) {

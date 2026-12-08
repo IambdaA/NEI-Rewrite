@@ -5,6 +5,7 @@ import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
+import codechicken.nei.Lang;
 import codechicken.nei.NotEnoughItems;
 import net.minecraft.network.RegistryFriendlyByteBuf;
 import net.minecraft.network.chat.ClickEvent;
@@ -47,11 +48,15 @@ public final class NEINetwork {
             new ToServer<>(CheatPackets.DeleteAll.TYPE, CheatPackets.DeleteAll.CODEC,
                     (sender, payload) -> CheatServer.deleteAll(sender)),
             new ToServer<>(CheatPackets.Magnet.TYPE, CheatPackets.Magnet.CODEC,
-                    (sender, payload) -> CheatServer.setMagnet(sender, payload.on())));
+                    (sender, payload) -> CheatServer.setMagnet(sender, payload.on())),
+            new ToServer<>(CraftPackets.CraftRequest.TYPE, CraftPackets.CraftRequest.CODEC,
+                    (sender, payload) -> CraftServer.handle(sender, payload)));
 
     public static final List<ToClient<?>> TO_CLIENT = List.of(
             new ToClient<>(LinkToClient.TYPE, LinkToClient.CODEC,
-                    payload -> codechicken.nei.client.ChatLinks.cache(payload.id(), payload.data())));
+                    payload -> codechicken.nei.client.ChatLinks.cache(payload.id(), payload.data())),
+            new ToClient<>(CraftPackets.CraftResult.TYPE, CraftPackets.CraftResult.CODEC,
+                    payload -> codechicken.nei.client.ServerCraft.onResult(payload)));
 
     private NEINetwork() {}
 
@@ -77,8 +82,8 @@ public final class NEINetwork {
                 .withColor(0x55FFFF)
                 .withClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, "/nei_bookmark " + id))
                 .withHoverEvent(new HoverEvent(HoverEvent.Action.SHOW_TEXT,
-                        Component.literal("Click to add to your bookmarks (needs NEI Rewrite)"))));
+                        Lang.server("nei.server.bookmark_link_tip", "Click to add to your bookmarks (needs NEI Rewrite)"))));
         server.getPlayerList().broadcastSystemMessage(Component.literal("<" + sender.getName().getString() + "> ")
-                .append(Component.literal("Click to add bookmark: ").withStyle(net.minecraft.ChatFormatting.GOLD)).append(link), false);
+                .append(Lang.server("nei.server.bookmark_link", "Click to add bookmark: ").withStyle(net.minecraft.ChatFormatting.GOLD)).append(link), false);
     }
 }

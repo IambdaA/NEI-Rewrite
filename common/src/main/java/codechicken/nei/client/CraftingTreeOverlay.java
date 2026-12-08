@@ -11,6 +11,7 @@ import java.util.function.Predicate;
 
 import codechicken.nei.Bookmarks;
 import codechicken.nei.ItemList;
+import codechicken.nei.Lang;
 import codechicken.nei.NEIConfig;
 import codechicken.nei.api.ItemFilter;
 import codechicken.nei.bookmark.BookmarkGrid;
@@ -233,8 +234,11 @@ public final class CraftingTreeOverlay {
     // ---- stats panel ----
 
     private RecipeView recipeFor(String itemId, String recipeId) {
-        if (!recipes.containsKey(recipeId)) recipes.put(recipeId, RecipeBookmarks.resolve(itemId, recipeId));
-        return recipes.get(recipeId);
+        if (recipes.containsKey(recipeId)) return recipes.get(recipeId);
+        final RecipeView recipe = RecipeBookmarks.resolve(itemId, recipeId);
+        // while the recipe index is still being built nothing is found yet: ask again later
+        if (recipe != null || codechicken.nei.recipe.RecipeIndex.ready()) recipes.put(recipeId, recipe);
+        return recipe;
     }
 
     /** NEI's handler name: here the recipe type's title. Remembers the station icon for the handler slots. */
@@ -371,7 +375,7 @@ public final class CraftingTreeOverlay {
         final boolean canHover = !blocked && !camera.isDragging() && camera.isInWidget(mx, my);
 
         if (empty) {
-            final String text = "No crafting chain to display";
+            final String text = Lang.get("nei.tree.empty");
             Gfx.text(g, font, Component.literal(text), sw / 2 - font.width(text) / 2,
                     MARGIN + PADDING_TOP + (sh - MARGIN * 2 - PADDING_TOP) / 2, 0xFFAAAAAA, true);
         } else {
@@ -379,7 +383,7 @@ public final class CraftingTreeOverlay {
             drawTree(g, font, mx, my, blocked, canHover);
         }
 
-        final String title = "Crafting Tree";
+        final String title = Lang.get("nei.tree.title");
         Gfx.text(g, font, Component.literal(title), sw / 2 - font.width(title) / 2, MARGIN + PADDING_TOP / 2 - 9 / 2 + 1,
                 0xFFFFFFFF, true);
 
@@ -454,7 +458,10 @@ public final class CraftingTreeOverlay {
             if (parent != null && parent.leftAmount == 0 || node.requestedAmount == 0) return SLOT_DISABLED;
             return SLOT_DEFAULT;
         }
-        if (!graph.childrenOf.containsKey(node)) return SLOT_MISSING;
+        if (!graph.childrenOf.containsKey(node)) {
+            // merged tree: the recipe's ingredients hang under another box, which says whether anything is missing
+            return node.primary != null && !graph.subtreeMissingCache.contains(node) ? SLOT_CRAFTING : SLOT_MISSING;
+        }
         if (view.isCollapsed(node)) return graph.subtreeMissingCache.contains(node) ? SLOT_MISSING : SLOT_CRAFTING;
         if (!graph.childrenNeedCraftingCache.contains(node)) return SLOT_CRAFTING;
         return SLOT_DEFAULT;
@@ -603,17 +610,17 @@ public final class CraftingTreeOverlay {
 
     private String buttonTooltip(int index) {
         return switch (index) {
-            case BTN_INV -> view.state.useInventorySnapshot ? "Using inventory snapshot - click to clear"
-                    : "Recompute tree using player inventory (snapshot)";
-            case BTN_FIT -> "Fit tree to view";
-            case BTN_STATS -> view.state.statsVisible ? "Hide stats panel" : "Show stats panel";
-            case BTN_SECTIONS -> "Choose visible stats sections";
-            case BTN_LINK -> "Send Bookmark Group to Chat";
-            case BTN_SHOT -> "Save tree as image";
+            case BTN_INV -> Lang.get(view.state.useInventorySnapshot ? "nei.tree.tip_snapshot_on"
+                    : "nei.tree.tip_snapshot_off");
+            case BTN_FIT -> Lang.get("nei.tree.tip_fit");
+            case BTN_STATS -> Lang.get(view.state.statsVisible ? "nei.tree.tip_stats_hide" : "nei.tree.tip_stats_show");
+            case BTN_SECTIONS -> Lang.get("nei.tree.tip_sections");
+            case BTN_LINK -> Lang.get("nei.tree.tip_link");
+            case BTN_SHOT -> Lang.get("nei.tree.tip_shot");
             default -> switch (view.state.collapseMode) {
-                case EXPANDED -> "Collapse items with nothing left to craft";
-                case SMART -> "Collapse all nested items";
-                case ALL -> "Expand all nested items";
+                case EXPANDED -> Lang.get("nei.tree.tip_collapse_done");
+                case SMART -> Lang.get("nei.tree.tip_collapse_all");
+                case ALL -> Lang.get("nei.tree.tip_expand_all");
             };
         };
     }
@@ -662,7 +669,7 @@ public final class CraftingTreeOverlay {
         } else if (hoveredBadge != null) {
             // NEI shows a small picture of the recipe here; for now just its type
             final RecipeView recipe = recipeOf(hoveredBadge);
-            ItemTooltip.requestPlain(List.of(Component.literal(recipe == null ? "Recipe" : recipe.title())));
+            ItemTooltip.requestPlain(List.of(Component.literal(RecipeView.displayTitle(recipe == null ? "Recipe" : recipe.title()))));
         } else if (hoveredNode != null) {
             final boolean root = view.graph.roots.contains(hoveredNode);
             ItemTooltip.request(stackOf(hoveredNode.itemId), root ? HotkeyHelp.Where.TREE_ROOT : HotkeyHelp.Where.TREE,
@@ -673,15 +680,15 @@ public final class CraftingTreeOverlay {
     /** NEI's stats slot tooltips: a handler's counts, a crafting entry's recipe type, or the item's own tooltip. */
     private void statsTooltip(StatsPanel.Cell cell) {
         if (cell.handler() != null) {
-            ItemTooltip.requestPlain(List.of(Component.literal(cell.handler().name()),
-                    gray("Unique Recipes: " + cell.handler().recipes()),
-                    gray("Iterations: " + cell.handler().iterations())));
+            ItemTooltip.requestPlain(List.of(Component.literal(RecipeView.displayTitle(cell.handler().name())),
+                    gray(Lang.get("nei.tree.unique_recipes", cell.handler().recipes())),
+                    gray(Lang.get("nei.tree.iterations", cell.handler().iterations()))));
             return;
         }
         final ItemStack stack = stackOf(cell.entry().itemId());
         if (stack.isEmpty()) return;
         if (cell.entry().recipeId() != null) {
-            ItemTooltip.requestPlain(List.of(stack.getHoverName(), gray(handlerName(cell.entry().itemId(), cell.entry().recipeId()))));
+            ItemTooltip.requestPlain(List.of(stack.getHoverName(), gray(RecipeView.displayTitle(handlerName(cell.entry().itemId(), cell.entry().recipeId())))));
         } else {
             ItemTooltip.request(stack, HotkeyHelp.Where.TREE, List.of());
         }
@@ -693,21 +700,23 @@ public final class CraftingTreeOverlay {
         final TreeGraph graph = view.graph;
         final boolean hasChildren = graph.childrenOf.containsKey(node);
 
+        if (node.primary != null) lines.add(gray(Lang.get("nei.tree.primary_note")));
+
         if (node.prefItem != null && hasChildren) {
             final long surplus = (long) node.prefItem.factor * node.multiplier - node.requestedAmount;
-            if (surplus > 0) lines.add(gray("Extra produced: " + amountText(surplus)));
+            if (surplus > 0) lines.add(gray(Lang.get("nei.tree.extra", amountText(surplus))));
         }
 
         if (view.state.useInventorySnapshot && node.requestedAmount > 0) {
             if (node.leftAmount > 0 && hasChildren && !graph.childrenNeedCraftingCache.contains(node)) {
-                lines.add(gray("Can be crafted"));
+                lines.add(gray(Lang.get("nei.tree.can_craft")));
             }
 
             if (node.leftAmount == 0) {
                 final ItemStack stack = stackOf(node.itemId);
-                lines.add(gray("In inventory: " + (stack.isEmpty() ? node.itemId : stack.getHoverName().getString())));
+                lines.add(gray(Lang.get("nei.tree.in_inventory", stack.isEmpty() ? node.itemId : stack.getHoverName().getString())));
             } else if (node.leftAmount != node.requestedAmount) {
-                lines.add(gray("Still needed: " + amountText(node.leftAmount)));
+                lines.add(gray(Lang.get("nei.tree.still_needed", amountText(node.leftAmount))));
             }
         }
 
@@ -750,6 +759,8 @@ public final class CraftingTreeOverlay {
         final float wy = camera.worldY(my);
         final TreeSlot badge = layout.badgeAt(wx, wy, camera);
         final TreeSlot node = badge != null ? null : layout.nodeAt(wx, wy, camera);
+
+        if (node != null && button == 2 && pickNextOption(node, shiftDown())) return;
 
         if (node != null) {
             // As in NEI, a left click on a box with a recipe below it marks the box the next picked recipe replaces.
@@ -825,13 +836,13 @@ public final class CraftingTreeOverlay {
 
     private static String sectionLabel(TreeStats.Section section) {
         return switch (section) {
-            case INGREDIENTS_NEEDED -> "Ingredients Needed";
-            case INGREDIENTS_AVAILABLE -> "Ingredients Available";
-            case CRAFTING_NEEDED -> "Crafting Needed";
-            case CRAFTING_AVAILABLE -> "Crafting Available";
-            case RESULTS -> "Results";
-            case REMAINDERS -> "Remainders";
-            case HANDLERS -> "Handlers";
+            case INGREDIENTS_NEEDED -> Lang.get("nei.tree.sec_ingredients_needed");
+            case INGREDIENTS_AVAILABLE -> Lang.get("nei.tree.sec_ingredients_available");
+            case CRAFTING_NEEDED -> Lang.get("nei.tree.sec_crafting_needed");
+            case CRAFTING_AVAILABLE -> Lang.get("nei.tree.sec_crafting_available");
+            case RESULTS -> Lang.get("nei.tree.sec_results");
+            case REMAINDERS -> Lang.get("nei.tree.sec_remainders");
+            case HANDLERS -> Lang.get("nei.tree.sec_handlers");
         };
     }
 
@@ -868,6 +879,31 @@ public final class CraftingTreeOverlay {
         }
         if (buttonAt(mx, my) != BTN_SECTIONS) menuOpen = false;
         return false;
+    }
+
+    /**
+     * Middle click on a box that is a tag (an ingredient that accepts several items): the next of its items (Shift: the
+     * one before) is used for every slot of that tag in the group, and the tree is worked out again.
+     */
+    private boolean pickNextOption(TreeSlot node, boolean back) {
+        final BookmarkGrid.Item slot = node.ingrItem;
+        if (slot == null || slot.options == null || slot.options.size() < 2) return false;
+        final int at = Math.max(0, slot.options.indexOf(slot.id));
+        final int size = slot.options.size();
+        final String next = slot.options.get(((back ? at - 1 : at + 1) % size + size) % size);
+        final java.util.Map<BookmarkGrid.Item, BookmarkGrid.Item> replaced = view.grid.pickOption(view.groupId, slot, next);
+        if (replaced.isEmpty()) return false;
+        // a box the player folded stays folded: the folded set holds the slots themselves
+        for (var e : replaced.entrySet()) {
+            if (view.state.collapsedItems.remove(e.getKey())) view.state.collapsedItems.add(e.getValue());
+        }
+        Bookmarks.save();
+        view.rebuild(null);
+        return true;
+    }
+
+    private static boolean shiftDown() {
+        return HotkeyHelp.isShiftDown();
     }
 
     /** The wheel. Outside the tree area it does nothing (the window swallows it). */

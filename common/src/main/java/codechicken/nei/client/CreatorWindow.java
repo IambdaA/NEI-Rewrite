@@ -6,6 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import codechicken.nei.Lang;
 import codechicken.nei.NEIActions;
 import codechicken.nei.item.GiveCommands;
 import net.minecraft.client.Minecraft;
@@ -45,7 +46,8 @@ final class CreatorWindow implements ModalWindow {
     private static final int MAX_LEVEL = 255;
     private static final String[] POTION_ITEMS = { "minecraft:potion", "minecraft:splash_potion", "minecraft:lingering_potion",
             "minecraft:tipped_arrow" };
-    private static final String[] POTION_NAMES = { "Potion", "Splash Potion", "Lingering Potion", "Tipped Arrow" };
+    private static final String[] POTION_KEYS = { "nei.creator.potion", "nei.creator.splash_potion", "nei.creator.lingering_potion",
+            "nei.creator.tipped_arrow" };
 
     private static final class Row {
 
@@ -194,7 +196,7 @@ final class CreatorWindow implements ModalWindow {
         Gfx.fill(g, 0, 0, sw, sh, 0x90000000);
         Draw.panel(g, wx(), WY, ww(), wh());
 
-        final String title = kind == Kind.ENCHANT ? "Enchantment Modifier" : "Potion Creator";
+        final String title = Lang.get(kind == Kind.ENCHANT ? "nei.creator.title_enchant" : "nei.creator.title_potion");
         Gfx.text(g, font, Component.literal(title), wx() + (ww() - font.width(title)) / 2, WY + 7, 0xFF404040, false);
 
         if (kind == Kind.ENCHANT) {
@@ -203,14 +205,15 @@ final class CreatorWindow implements ModalWindow {
         } else {
             final boolean over = Draw.in(mx, my, wx() + 8, WY + 22, 130, BTN);
             Draw.button(g, wx() + 8, WY + 22, 130, BTN, over);
-            Gfx.text(g, font, Component.literal(POTION_NAMES[potionType]), wx() + 8 + (130 - font.width(POTION_NAMES[potionType])) / 2,
+            final String potionName = Lang.get(POTION_KEYS[potionType]);
+            Gfx.text(g, font, Component.literal(potionName), wx() + 8 + (130 - font.width(potionName)) / 2,
                     WY + 28, 0xFFFFFFFF, true);
-            Gfx.text(g, font, Component.literal("Level"), counterX(0) + 18, WY + 30, 0xFF404040, false);
-            Gfx.text(g, font, Component.literal("Seconds"), counterX(1) + 12, WY + 30, 0xFF404040, false);
+            Gfx.text(g, font, Lang.of("nei.creator.level"), counterX(0) + 18, WY + 30, 0xFF404040, false);
+            Gfx.text(g, font, Lang.of("nei.creator.seconds"), counterX(1) + 12, WY + 30, 0xFF404040, false);
         }
 
         scroll = Math.max(0, Math.min(scroll, Math.max(0, rows.size() - visible())));
-        if (rows.isEmpty()) Gfx.text(g, font, Component.literal("Nothing fits this item"), wx() + 10, top() + 4, 0xFF606060, false);
+        if (rows.isEmpty()) Gfx.text(g, font, Lang.of("nei.creator.nothing_fits"), wx() + 10, top() + 4, 0xFF606060, false);
         for (int i = 0; i < visible() && scroll + i < rows.size(); i++) {
             final Row r = rows.get(scroll + i);
             final int y = top() + i * ROW;
@@ -226,13 +229,15 @@ final class CreatorWindow implements ModalWindow {
         final int by = WY + wh() - 26;
         final int bx = wx() + ww() / 2;
         final boolean give = canGive();
+        final String closeLabel = Lang.get("nei.creator.close");
+        final String giveLabel = Lang.get("nei.creator.give");
         Draw.button(g, bx - 100, by, 98, BTN, Draw.in(mx, my, bx - 100, by, 98, BTN));
-        Gfx.text(g, font, Component.literal("Close"), bx - 100 + (98 - font.width("Close")) / 2, by + 6, 0xFFFFFFFF, true);
+        Gfx.text(g, font, Component.literal(closeLabel), bx - 100 + (98 - font.width(closeLabel)) / 2, by + 6, 0xFFFFFFFF, true);
         Draw.button(g, bx + 2, by, 98, BTN, give && Draw.in(mx, my, bx + 2, by, 98, BTN));
-        Gfx.text(g, font, Component.literal("Give"), bx + 2 + (98 - font.width("Give")) / 2, by + 6, give ? 0xFFFFFFFF : 0xFF777777, true);
+        Gfx.text(g, font, Component.literal(giveLabel), bx + 2 + (98 - font.width(giveLabel)) / 2, by + 6, give ? 0xFFFFFFFF : 0xFF777777, true);
         if (Draw.in(mx, my, bx + 2, by, 98, BTN) && !give) {
-            ItemTooltip.requestPlain(List.of(Component.literal(rows.stream().anyMatch(r -> r.level > 0)
-                    ? "Needs cheats or operator permission" : "Choose at least one level first")));
+            ItemTooltip.requestPlain(List.of(Lang.of(rows.stream().anyMatch(r -> r.level > 0)
+                    ? "nei.creator.needs_cheats" : "nei.creator.choose_level")));
         }
     }
 

@@ -28,7 +28,7 @@ public final class NEIActions {
 
     /** Gives the player {@code count} of the entry's item. Returns false if nothing could be done. */
     public static boolean give(ItemEntry entry, int count, Screen screen) {
-        if (count < 1) return false;
+        if (count < 1 || codechicken.nei.item.IngredientCarrier.is(entry.stack)) return false; // a chemical is no item to give
         if (codechicken.nei.item.FluidDisplay.is(entry.stack)) { // a fluid: its bucket, as JEI's cheat mode does
             final ItemStack bucket = bucketOf(entry.stack);
             if (bucket.isEmpty()) return false;
@@ -54,7 +54,7 @@ public final class NEIActions {
         int given = 0;
         for (java.util.Map.Entry<String, long[]> e : wanted.entrySet()) {
             final ItemEntry entry = ItemList.find(e.getKey());
-            if (entry == null) continue;
+            if (entry == null || codechicken.nei.item.IngredientCarrier.is(entry.stack)) continue;
             ItemStack stack = entry.stack;
             String id = entry.registryId;
             long count = e.getValue()[0];

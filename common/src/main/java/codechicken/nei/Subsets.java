@@ -1,8 +1,6 @@
 package codechicken.nei;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -274,8 +272,8 @@ public final class Subsets {
         loaded = true;
         try {
             final Path f = file();
-            if (Files.exists(f)) {
-                for (String line : Files.readAllLines(f, StandardCharsets.UTF_8)) {
+            if (SafeFile.exists(f)) {
+                for (String line : SafeFile.readLines(f)) {
                     if (!line.isBlank()) HIDDEN.add(line.trim());
                 }
             }
@@ -285,10 +283,6 @@ public final class Subsets {
     }
 
     private static void save() {
-        try {
-            Files.write(file(), new ArrayList<>(HIDDEN).stream().sorted().toList(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            NotEnoughItems.LOGGER.warn("Could not save hidden items: {}", e.toString());
-        }
+        SafeFile.writeLater(file(), new ArrayList<>(HIDDEN).stream().sorted().toList());
     }
 }

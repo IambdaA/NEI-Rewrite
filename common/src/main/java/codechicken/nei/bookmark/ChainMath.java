@@ -1,7 +1,9 @@
 package codechicken.nei.bookmark;
 
+import java.util.AbstractMap;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -17,8 +19,8 @@ import java.util.Set;
  * How much of every recipe in a crafting chain group has to be made. Plain Java, no game classes.
  *
  * Ported from GTNH NEI's {@code RecipeChainMath} and {@code RecipeChainDetails} (the part used while no recipe of the
- * group is collapsed). Left out: container items (buckets, damageable tools), chances and fluid cells - none of them
- * exist for the recipes this port reads.
+ * group is collapsed), with NEI's container items for tools that stay in the grid: a tool's uses add up over the whole
+ * chain and it is made or taken once per {@link #usesPerTool} uses. Left out: buckets, chances and fluid cells.
  *
  * <pre>
  * Items of a group are
@@ -55,7 +57,7 @@ public class ChainMath {
         }
 
         public long amount() {
-            return item.factor * multiplier;
+            return item.chanced ? 0 : item.factor * multiplier;
         }
     }
 
@@ -68,6 +70,8 @@ public class ChainMath {
         final String recipe;
         final int type;
         final long factor;
+        /** A chanced result: no amount, never a producer (see {@link BookmarkGrid.Item#chanced}). */
+        final boolean chanced;
         long multiplier;
 
         Node(BookmarkGrid.Item src, long multiplier) {
@@ -77,6 +81,7 @@ public class ChainMath {
             this.recipe = src.recipeId;
             this.type = src.type;
             this.factor = src.factor;
+            this.chanced = src.chanced && src.type == 1;
             this.multiplier = multiplier;
         }
 
@@ -85,11 +90,11 @@ public class ChainMath {
         }
 
         long amount() {
-            return factor * multiplier;
+            return chanced ? 0 : factor * multiplier;
         }
 
         long amount(long mult) {
-            return factor * mult;
+            return chanced ? 0 : factor * mult;
         }
 
         long multiplierFromAmount(long amount) {
@@ -119,7 +124,16 @@ public class ChainMath {
     /** Items of the group that are not shown while their recipes are folded (identity set). */
     public final Set<BookmarkGrid.Item> hidden = Collections.newSetFromMap(new IdentityHashMap<>());
 
+    /**
+     * How many crafts one fresh tool does, by item id: 0 for an item that is used up (not a tool that stays in the grid),
+     * {@link Long#MAX_VALUE} for one that never breaks. Set by the client; plain items everywhere by default.
+     */
+    public static volatile java.util.function.ToLongFunction<String> usesPerTool = id -> 0;
+
     // ---- working state ----
+
+    /** Uses asked of each tool so far in this calculation (NEI's containerItemsCrafting, counted in uses). */
+    protected final Map<String, Long> toolUses = new HashMap<>();
 
     protected final Map<String, Long> outputMultipliers = new HashMap<>();
     protected final List<Node> initialItems = new ArrayList<>();
@@ -129,8 +143,39 @@ public class ChainMath {
     protected final Map<String, List<Node>> resultsByRecipe = new HashMap<>();
     protected final Map<Node, Node> preferred = new IdentityHashMap<>();
     protected final Map<Node, Long> required = new IdentityHashMap<>();
+    /** Item id to the positions in {@link #recipeResults} of the results that accept it, and each ingredient's matches. */
+    private final Map<String, BitSet> resultsByOption = new HashMap<>();
+    private final Map<Node, BitSet> resultMatches = new IdentityHashMap<>();
+
+    /**
+     * How many items {@link #refresh} may walk the NEI way before it switches to the merged walk. NEI walks every path
+     * from an output down to the raw items, so a group whose recipes share ingredients (a modpack's end-game chain) walks
+     * exponentially many items: millions, which froze the game. The merged walk visits each recipe once.
+     */
+    public static final int STEP_BUDGET = 20_000;
+
+    /** The limit {@link #refresh} uses; tests lower it. */
+    protected int stepBudget = STEP_BUDGET;
+    /** True when the last {@link #refresh} used the merged walk (see {@link #STEP_BUDGET}). */
+    protected boolean merged;
+    private int steps;
+
+    /** Thrown when the NEI walk passes {@link #stepBudget}. No stack trace: it is caught right away. */
+    private static final class TooLarge extends RuntimeException {
+
+        TooLarge() {
+            super(null, null, false, false);
+        }
+    }
+
+    private static final TooLarge TOO_LARGE = new TooLarge();
 
     protected ChainMath() {}
+
+    /** True when the group was too large to walk every path and each recipe was worked out once instead. */
+    public boolean isMerged() {
+        return merged;
+    }
 
     /** Calculates the chain of the given items (all the items of one group, in list order). */
     public static ChainMath of(List<BookmarkGrid.Item> items) {
@@ -155,7 +200,7 @@ public class ChainMath {
         final Map<String, Long> multipliers = new HashMap<>();
 
         for (BookmarkGrid.Item item : items) {
-            final long mult = item.factor <= 0 ? 0 : item.amount / item.factor;
+            final long mult = item.factor <= 0 || item.chanced ? 0 : item.amount / item.factor;
             if (item.recipeId == null || item.type == 0) {
                 initialItems.add(new Node(item, mult));
             } else if (item.type == 2) {
@@ -172,24 +217,26 @@ public class ChainMath {
             // a collapsed recipe is always an output recipe, so everything below it is worked out for it alone
             if (entry.getValue() > 1 || collapsed.contains(entry.getKey())) {
                 collectPreferred(entry.getKey(), preferred, new HashSet<>());
-                removeLoop(entry.getKey(), preferred, new HashSet<>());
+                removeLoop(entry.getKey(), preferred);
                 outputMultipliers.put(entry.getKey(), entry.getValue());
             }
         }
 
         while (true) {
-            Map<Node, Node> maxReference = Collections.emptyMap();
+            Overlay maxReference = null;
             String maxRecipe = null;
             long maxMultiplier = 0;
             int maxDepth = 0;
+            final Set<String> middle = recipesOf(preferred);
 
             for (Map.Entry<String, Long> entry : multipliers.entrySet()) {
                 final String recipeId = entry.getKey();
-                if (!outputMultipliers.containsKey(recipeId) && preferred.values().stream().noneMatch(n -> n.recipe.equals(recipeId))) {
-                    final Map<Node, Node> references = new IdentityHashMap<>(preferred);
+                if (!outputMultipliers.containsKey(recipeId) && !middle.contains(recipeId)) {
+                    // NEI copies the whole map for every candidate: an overlay gives the same answers without the copy
+                    final Overlay references = new Overlay(preferred);
                     collectPreferred(recipeId, references, new HashSet<>());
-                    removeLoop(recipeId, references, new HashSet<>());
-                    final int depth = maxDepth(recipeId, references);
+                    removeLoop(recipeId, references);
+                    final int depth = maxDepth(recipeId, references, new HashMap<>());
 
                     if (maxDepth < depth || maxDepth == depth && entry.getValue() > maxMultiplier) {
                         maxMultiplier = entry.getValue();
@@ -200,16 +247,18 @@ public class ChainMath {
                 }
             }
 
-            if (maxReference.isEmpty()) break;
+            if (maxReference == null || maxReference.isEmpty()) break;
 
-            preferred.putAll(maxReference);
+            // the links the candidate's walk cut are only cut in its copy, as in NEI: just its new links are taken over
+            preferred.putAll(maxReference.added);
             outputMultipliers.put(maxRecipe, multipliers.get(maxRecipe));
         }
 
+        final Set<String> middle = recipesOf(preferred);
         for (Map.Entry<String, Long> entry : multipliers.entrySet()) {
             final String recipeId = entry.getKey();
             final boolean isOutput = outputMultipliers.containsKey(recipeId);
-            final boolean inMiddle = preferred.values().stream().anyMatch(n -> n.recipe.equals(recipeId));
+            final boolean inMiddle = middle.contains(recipeId);
 
             if (!isOutput && !inMiddle) {
                 outputMultipliers.put(recipeId, entry.getValue());
@@ -219,11 +268,93 @@ public class ChainMath {
         }
     }
 
+    private static Set<String> recipesOf(Map<Node, Node> prefs) {
+        final Set<String> out = new HashSet<>();
+        for (Node n : prefs.values()) out.add(n.recipe);
+        return out;
+    }
+
+    /**
+     * A map that reads like a copy of {@code base} with some links added and some removed, without copying it. Only
+     * what {@link #collectPreferred}, {@link #removeLoop} and {@link #maxDepth} use is backed by real work.
+     */
+    private static final class Overlay extends AbstractMap<Node, Node> {
+
+        final Map<Node, Node> base;
+        final Map<Node, Node> added = new IdentityHashMap<>();
+        final Set<Node> removed = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        Overlay(Map<Node, Node> base) {
+            this.base = base;
+        }
+
+        @Override
+        public Node get(Object key) {
+            if (added.containsKey(key)) return added.get(key);
+            return removed.contains(key) ? null : base.get(key);
+        }
+
+        @Override
+        public boolean containsKey(Object key) {
+            return added.containsKey(key) || !removed.contains(key) && base.containsKey(key);
+        }
+
+        @Override
+        public Node put(Node key, Node value) {
+            final Node old = get(key);
+            added.put(key, value);
+            removed.remove(key);
+            return old;
+        }
+
+        @Override
+        public Node remove(Object key) {
+            final Node old = get(key);
+            added.remove(key);
+            if (base.containsKey(key)) removed.add((Node) key);
+            return old;
+        }
+
+        @Override
+        public boolean isEmpty() {
+            return added.isEmpty() && removed.size() == base.size();
+        }
+
+        @Override
+        public Set<Entry<Node, Node>> entrySet() {
+            final Map<Node, Node> copy = new IdentityHashMap<>(base);
+            for (Node n : removed) copy.remove(n);
+            copy.putAll(added);
+            return copy.entrySet();
+        }
+    }
+
     private void rebuildRecipeIndex() {
         ingredientsByRecipe.clear();
         resultsByRecipe.clear();
         for (Node n : recipeIngredients) ingredientsByRecipe.computeIfAbsent(n.recipe, k -> new ArrayList<>()).add(n);
         for (Node n : recipeResults) resultsByRecipe.computeIfAbsent(n.recipe, k -> new ArrayList<>()).add(n);
+
+        resultsByOption.clear();
+        resultMatches.clear();
+        for (int i = 0; i < recipeResults.size(); i++) {
+            for (String o : recipeResults.get(i).options) resultsByOption.computeIfAbsent(o, k -> new BitSet()).set(i);
+        }
+    }
+
+    /**
+     * The results that share an item with {@code ingr} ({@link Node#containsItems}), as positions in
+     * {@link #recipeResults}, in list order. Looked up instead of testing every result: a large group has thousands.
+     */
+    private BitSet matchingResults(Node ingr) {
+        return resultMatches.computeIfAbsent(ingr, k -> {
+            final BitSet set = new BitSet();
+            for (String o : k.options) {
+                final BitSet hits = resultsByOption.get(o);
+                if (hits != null) set.or(hits);
+            }
+            return set;
+        });
     }
 
     private void collectPreferred(String recipeId, Map<Node, Node> prefs, Set<String> visited) {
@@ -234,8 +365,10 @@ public class ChainMath {
                 Node active = null;
                 Node pref = null;
 
-                for (Node item : recipeResults) {
-                    if (!item.emptyFactor() && !visited.contains(item.recipe) && item.containsItems(ingr)) {
+                final BitSet matches = matchingResults(ingr);
+                for (int i = matches.nextSetBit(0); i >= 0; i = matches.nextSetBit(i + 1)) {
+                    final Node item = recipeResults.get(i);
+                    if (!item.chanced && !item.emptyFactor() && !visited.contains(item.recipe)) {
                         if ((active == null || item.amount(1) > active.amount(1)) && item.id.equals(ingr.id)) {
                             active = item;
                         } else if (pref == null || item.amount(1) > pref.amount(1)) {
@@ -256,28 +389,47 @@ public class ChainMath {
         visited.remove(recipeId);
     }
 
-    private int maxDepth(String recipeId, Map<Node, Node> prefs) {
+    /** How deep the recipes below {@code recipeId} go. Memoized: a recipe shared by many others is counted once. */
+    private int maxDepth(String recipeId, Map<Node, Node> prefs, Map<String, Integer> memo) {
+        final Integer known = memo.get(recipeId);
+        if (known != null) return known;
+        memo.put(recipeId, 0); // a loop left in prefs ends here instead of recursing forever
+
         int max = 0;
-        for (Node ingr : prefs.keySet()) {
-            if (!ingr.emptyFactor() && recipeId.equals(ingr.recipe)) {
-                max = Math.max(max, maxDepth(prefs.get(ingr).recipe, prefs) + 1);
-            }
+        // the links of this recipe are those of its ingredients (NEI scans every link for them)
+        for (Node ingr : ingredientsByRecipe.getOrDefault(recipeId, Collections.emptyList())) {
+            final Node pref = ingr.emptyFactor() ? null : prefs.get(ingr);
+            if (pref != null) max = Math.max(max, maxDepth(pref.recipe, prefs, memo) + 1);
         }
+        memo.put(recipeId, max);
         return max;
     }
 
-    private void removeLoop(String recipeId, Map<Node, Node> prefs, Set<String> visited) {
-        visited.add(recipeId);
+    /** Drops every preferred link that leads back to a recipe on the way down from {@code recipeId}. */
+    private void removeLoop(String recipeId, Map<Node, Node> prefs) {
+        removeLoop(recipeId, prefs, new HashSet<>(), new HashSet<>());
+    }
+
+    /**
+     * NEI walks every path here, which takes exponential time once recipes share ingredients. A recipe is walked once
+     * instead, and that cuts the same links: when a recipe is done, nothing it still reaches is on the path (a link into
+     * the path would have been cut), so everything it reaches is done too, and the path only ever holds recipes that are
+     * not done yet. Walking a done recipe again could therefore never find a link into the path.
+     */
+    private void removeLoop(String recipeId, Map<Node, Node> prefs, Set<String> path, Set<String> done) {
+        if (done.contains(recipeId)) return;
+        path.add(recipeId);
 
         for (Node ingr : ingredientsByRecipe.getOrDefault(recipeId, Collections.emptyList())) {
             if (!ingr.emptyFactor() && prefs.containsKey(ingr)) {
                 final Node pref = prefs.get(ingr);
-                if (visited.contains(pref.recipe)) prefs.remove(ingr);
-                else removeLoop(pref.recipe, prefs, visited);
+                if (path.contains(pref.recipe)) prefs.remove(ingr);
+                else removeLoop(pref.recipe, prefs, path, done);
             }
         }
 
-        visited.remove(recipeId);
+        path.remove(recipeId);
+        done.add(recipeId);
     }
 
     private List<String> processingOrder() {
@@ -323,8 +475,7 @@ public class ChainMath {
             if (outputMultipliers.containsKey(pref.recipe) && !pref.recipe.equals(boxId)) deps.add(pref.recipe);
             else collectBoxDependencies(boxId, pref.recipe, deps, visited);
         }
-
-        visited.remove(current);
+        // visited is kept: deps is the union of everything reached, so a recipe needs walking only once per box
     }
 
     protected boolean isForeignBoxBoundary(Node ingr) {
@@ -333,30 +484,52 @@ public class ChainMath {
     }
 
     protected void refresh() {
+        merged = false;
+        try {
+            walk();
+        } catch (TooLarge e) {
+            merged = true;
+            walk();
+        }
+    }
+
+    /** Counts one item of the NEI walk; past {@link #stepBudget} the walk is started again, merged. */
+    protected void countStep() {
+        if (!merged && ++steps > stepBudget) throw TOO_LARGE;
+    }
+
+    /** Called before each walk: subclasses clear what they recorded during the previous (abandoned) one. */
+    protected void resetWalk() {}
+
+    private void walk() {
+        steps = 0;
+        resetWalk();
         for (Node n : recipeIngredients) n.multiplier = 0;
         for (Node n : recipeResults) n.multiplier = 0;
         preferred.clear();
         required.clear();
+        toolUses.clear();
 
         for (String recipeId : outputMultipliers.keySet()) {
             collectPreferred(recipeId, preferred, new HashSet<>());
-            removeLoop(recipeId, preferred, new HashSet<>());
+            removeLoop(recipeId, preferred);
         }
 
         for (String recipeId : processingOrder()) {
             final long prefMultiplier = outputMultipliers.get(recipeId);
 
             for (Node pref : resultsByRecipe.getOrDefault(recipeId, Collections.emptyList())) {
-                if (pref.emptyFactor()) continue;
+                if (pref.emptyFactor() || pref.chanced) continue;
 
                 preferred.put(pref, pref);
-                calculateSuitableRecipe(pref, prefMultiplier, new ArrayList<>());
+                if (merged) calculateMerged(pref, prefMultiplier);
+                else calculateSuitableRecipe(pref, prefMultiplier, new ArrayList<>());
                 preferred.remove(pref);
             }
         }
 
         for (Node pref : recipeResults) {
-            if (!pref.emptyFactor() && outputMultipliers.containsKey(pref.recipe) && required.containsKey(pref)) {
+            if (!pref.chanced && !pref.emptyFactor() && outputMultipliers.containsKey(pref.recipe) && required.containsKey(pref)) {
                 final long prefAmount = pref.amount(outputMultipliers.get(pref.recipe));
                 required.put(pref, required.get(pref) - prefAmount);
             }
@@ -364,10 +537,43 @@ public class ChainMath {
     }
 
     protected void calculateSuitableRecipe(Node ingr, long ingrMultiplier, List<String> visited) {
+        countStep();
         final Node pref = preferred.get(ingr);
+        takeStep(ingr, pref, ingrMultiplier);
+
+        if (pref != null && !isForeignBoxBoundary(ingr) && !visited.contains(pref.recipe)) {
+            final long multiplier = moreRuns(pref);
+
+            if (multiplier > 0) {
+                addShift(pref.recipe, multiplier);
+                visited.add(pref.recipe);
+                prepareIngredients(pref.recipe, multiplier, visited);
+                visited.remove(pref.recipe);
+            }
+        }
+    }
+
+    /** How many more times {@code pref}'s recipe has to run for what is now required of it. */
+    private long moreRuns(Node pref) {
+        return Math.max(0, pref.multiplierFromAmount(required.get(pref)) - pref.multiplier);
+    }
+
+    /** One item of the walk: the player's stock is used first, the rest is required of the recipe that makes it. */
+    private void takeStep(Node ingr, Node pref, long ingrMultiplier) {
         long ingrAmount = ingr.amount(ingrMultiplier);
         final long requested = ingrAmount;
         long inventoryAmount = 0;
+
+        // a tool that stays in the grid and that a recipe of the chain makes: these uses join the ones already asked of
+        // it, and the recipe makes only the tools the new total needs on top of the old one. (A tool nothing in the chain
+        // makes stays in uses: the panel shows it as the durability it takes.)
+        final long perTool = ingrAmount > 0 && pref != null && ingr.type != 1 ? usesPerTool.applyAsLong(ingr.id) : 0;
+        if (perTool > 0) {
+            final long before = toolUses.getOrDefault(ingr.id, 0L);
+            final long after = before + ingrAmount;
+            toolUses.put(ingr.id, after);
+            ingrAmount = tools(after, perTool) - tools(before, perTool);
+        }
 
         // what the player already has (plain items of the group) is used up first
         if (ingrAmount > 0) {
@@ -386,17 +592,98 @@ public class ChainMath {
 
         calculationStepTrigger(ingr, pref, requested, 0, inventoryAmount, ingrAmount,
                 required.getOrDefault(producer, 0L) - beforeShift);
+    }
 
-        if (pref != null && !isForeignBoxBoundary(ingr) && !visited.contains(pref.recipe)) {
-            final long multiplier = Math.max(0, pref.multiplierFromAmount(required.get(pref)) - pref.multiplier);
+    // ---- the merged walk ----
 
-            if (multiplier > 0) {
-                addShift(pref.recipe, multiplier);
-                visited.add(pref.recipe);
-                prepareIngredients(pref.recipe, multiplier, visited);
-                visited.remove(pref.recipe);
+    /**
+     * The walk of {@link #calculateSuitableRecipe} for one output, with each recipe expanded once: the recipes below
+     * {@code root} are taken in an order where every recipe comes after all the recipes that use it, so by the time a
+     * recipe is reached everything it must make is known and its ingredients are asked for once, for all its runs. The
+     * totals are those of the NEI walk (its runs add up the same way); only the per-path split is gone. A link back up
+     * the chain (a loop) is not followed, as in NEI.
+     */
+    private void calculateMerged(Node root, long multiplier) {
+        final Set<Node> loops = Collections.newSetFromMap(new IdentityHashMap<>());
+        final List<String> order = mergedOrder(root.recipe, loops);
+        final Map<String, Long> pending = new HashMap<>();
+
+        takeStep(root, root, multiplier);
+        final long rootRuns = moreRuns(root);
+        if (rootRuns > 0) {
+            addShift(root.recipe, rootRuns);
+            pending.put(root.recipe, rootRuns);
+        }
+
+        for (String recipe : order) {
+            final long runs = pending.getOrDefault(recipe, 0L);
+            if (runs <= 0) continue;
+
+            mergedExpand(recipe, true);
+            for (Node item : ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList())) {
+                if (item.emptyFactor()) continue;
+                final Node pref = preferred.get(item);
+                takeStep(item, pref, runs);
+
+                if (pref != null && !isForeignBoxBoundary(item) && !loops.contains(item)) {
+                    final long more = moreRuns(pref);
+                    if (more > 0) {
+                        addShift(pref.recipe, more);
+                        pending.merge(pref.recipe, more, Long::sum);
+                    }
+                }
+            }
+            mergedExpand(recipe, false);
+        }
+    }
+
+    /** Called around the ingredients of a recipe in the merged walk: {@code start} true before them, false after. */
+    protected void mergedExpand(String recipe, boolean start) {}
+
+    /** The recipes below {@code rootRecipe}, users before what they use; links that close a loop go into {@code loops}. */
+    private List<String> mergedOrder(String rootRecipe, Set<Node> loops) {
+        final List<String> post = new ArrayList<>();
+        final Set<String> onPath = new HashSet<>();
+        final Set<String> finished = new HashSet<>();
+        // iterative depth-first search: deep chains must not overflow the stack
+        final ArrayDeque<Object[]> stack = new ArrayDeque<>();
+        stack.push(new Object[] { rootRecipe, 0 });
+        onPath.add(rootRecipe);
+
+        while (!stack.isEmpty()) {
+            final Object[] top = stack.peek();
+            final String recipe = (String) top[0];
+            final List<Node> ingrs = ingredientsByRecipe.getOrDefault(recipe, Collections.emptyList());
+            int i = (Integer) top[1];
+
+            String next = null;
+            while (i < ingrs.size() && next == null) {
+                final Node ingr = ingrs.get(i++);
+                final Node pref = ingr.emptyFactor() ? null : preferred.get(ingr);
+                if (pref == null || isForeignBoxBoundary(ingr)) continue;
+                if (onPath.contains(pref.recipe)) loops.add(ingr);
+                else if (!finished.contains(pref.recipe)) next = pref.recipe;
+            }
+            top[1] = i;
+
+            if (next != null) {
+                onPath.add(next);
+                stack.push(new Object[] { next, 0 });
+            } else {
+                stack.pop();
+                onPath.remove(recipe);
+                finished.add(recipe);
+                post.add(recipe);
             }
         }
+
+        Collections.reverse(post);
+        return post;
+    }
+
+    /** Tools needed for that many uses. */
+    static long tools(long uses, long perTool) {
+        return uses <= 0 ? 0 : perTool == Long.MAX_VALUE ? 1 : (uses + perTool - 1) / perTool;
     }
 
     /** NEI's {@code calculationStepTrigger}: called once for every item the calculation walks over. */
@@ -517,6 +804,7 @@ public class ChainMath {
                     stand.type = it.type;
                     stand.recipeId = recipe;
                     stand.factor = it.factor;
+                    stand.chanced = it.chanced;
                     stand.options = it.options;
                     shown1 = new Calc(stand, c.multiplier, c.shiftAmount, c.type);
                     calc.put(stand, shown1);
@@ -534,6 +822,7 @@ public class ChainMath {
                 copy.type = item.type;
                 copy.recipeId = item.recipeId;
                 copy.factor = item.factor;
+                copy.chanced = item.chanced;
                 copy.options = item.options;
                 sub.add(copy);
             }
