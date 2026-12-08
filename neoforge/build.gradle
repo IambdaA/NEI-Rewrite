@@ -42,6 +42,30 @@ tasks.register('smoketestJar', Jar) {
     archiveBaseName = "nei-smoketest-neoforge-${minecraft_version}"
 }
 
+// Unit tests (common/src/unitTest): plain Java checks of the classes that need no game (no test library, the runner is
+// codechicken.nei.unittest.UnitTests). They get the main classes and main's compile classpath (so the Minecraft jars are
+// on the classpath), but a test must only call classes that do not read the game or the config: those fail at runtime.
+// ./gradlew :neoforge:unitTest runs them; `check` runs them too.
+sourceSets {
+    unitTest {
+        java.srcDir '../common/src/unitTest/java'
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+    }
+}
+tasks.register('unitTest', JavaExec) {
+    group = 'verification'
+    description = 'Runs the plain Java unit tests in common/src/unitTest. Fails the build when one check fails.'
+    mainClass = 'codechicken.nei.unittest.UnitTests'
+    classpath = sourceSets.unitTest.runtimeClasspath
+    javaLauncher = javaToolchains.launcherFor {
+        languageVersion = JavaLanguageVersion.of(25)
+    }
+}
+tasks.named('check') {
+    dependsOn tasks.named('unitTest')
+}
+
 neoForge {
     // Specify the version of NeoForge to use.
     version = project.neo_version
@@ -123,6 +147,97 @@ dependencies {
     // For more info:
     // http://www.gradle.org/docs/current/userguide/artifact_dependencies_tutorial.html
     // http://www.gradle.org/docs/current/userguide/dependency_management.html
+}
+
+// ---- JEI host (1.4, see docs/plan-1.4.md in the project folder) ----
+// NEI's jar carries JEI's own library (MIT, by mezz) as a nested mod with id "jei". The loader uses it only when JEI
+// itself is not installed (a real JEI in the mods folder always wins over a nested jar), so mods' JEI plugins work
+// without JEI: NEI's JEI bridge reads this runtime the way it reads JEI's.
+configurations {
+    jeiHostSource { transitive = false }
+}
+dependencies {
+    jeiHostSource "mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}"
+}
+sourceSets {
+    jeihost {
+        java.srcDir 'src/jeihost/java'
+        java.srcDir '../common/src/jeihost/java'
+        compileClasspath += main.compileClasspath + configurations.jeiHostSource
+    }
+}
+// HostStarter, NEI's copy of JEI's JeiStarter, uses types from JEI's nested config library (mezz_config), so the
+// host also compiles against that jar, taken out of JEI's jar
+var jeiHostCompileLib = tasks.register('jeiHostCompileLib', Copy) {
+    from({ zipTree(configurations.jeiHostSource.singleFile) }) {
+        include 'META-INF/jarjar/mezz_config-*.jar', 'META-INF/jars/mezz_config-*.jar'
+        eachFile { path = name }
+    }
+    includeEmptyDirs = false
+    into layout.buildDirectory.dir('jeihost/compilelib')
+}
+sourceSets.jeihost.compileClasspath += fileTree(layout.buildDirectory.dir('jeihost/compilelib')) {
+    include '*.jar'
+    builtBy jeiHostCompileLib
+}
+var jeiHostMetadata = tasks.register('jeiHostMetadata', ProcessResources) {
+    inputs.property 'jei_version', jei_version
+    expand jei_version: jei_version
+    from 'src/jeihost/templates'
+    into layout.buildDirectory.dir('generated/jeiHostMetadata')
+}
+// What of JEI's jar the host takes: the API, JEI's core (common, library) and its NeoForge platform code. Not JEI's
+// screens (gui), its search engine (modshade: Lucene), its mod class, or its key mapping and chat code.
+var jeiHostJar = tasks.register('jeiHostJar', Jar) {
+    archiveFileName = "nei-jei-host-neoforge-${minecraft_version}-${jei_version}.jar"
+    destinationDirectory = layout.buildDirectory.dir('jeihost')
+    from sourceSets.jeihost.output
+    from jeiHostMetadata
+    from '../common/src/jeihost/resources' // JEI's MIT license (META-INF/LICENSE-JEI.txt)
+    from({ zipTree(configurations.jeiHostSource.singleFile) }) {
+        include 'mezz/jei/api/**', 'mezz/jei/common/**', 'mezz/jei/library/**', 'mezz/jei/package-info.class'
+        include 'mezz/jei/neoforge/platform/**', 'mezz/jei/neoforge/events/**', 'mezz/jei/neoforge/network/**'
+        include 'mezz/jei/neoforge/config/**', 'mezz/jei/neoforge/input/**'
+        include 'mezz/jei/neoforge/startup/ForgePluginFinder*', 'mezz/jei/neoforge/startup/StartEventObserver*'
+        include 'assets/jei/**', 'META-INF/accesstransformer.cfg'
+        include 'META-INF/services/mezz.jei.common.platform.IPlatformHelper'
+        // NEI's own copies in common/src/jeihost replace these: PluginCaller tells HostStarter which plugin failed,
+        // RecipeRegistration holds back recipes added from other threads during the background start
+        exclude 'mezz/jei/library/load/PluginCaller.class'
+        exclude 'mezz/jei/library/load/registration/RecipeRegistration.class'
+    }
+}
+// JEI's config library (mezz_config, MIT, by mezz) is nested in JEI's jar and JEI's core needs it: nest it here too
+var jeiHostConfigLib = tasks.register('jeiHostConfigLib', Copy) {
+    from({ zipTree(configurations.jeiHostSource.singleFile) }) {
+        include 'META-INF/jarjar/mezz_config-*.jar'
+        eachFile { path = name }
+    }
+    includeEmptyDirs = false
+    into layout.buildDirectory.dir('jeihost/lib')
+}
+// META-INF/jarjar/metadata.json: the host, plus JEI's own entry for mezz_config (so the loader picks one copy of it)
+var jeiHostJarJar = tasks.register('jeiHostJarJar') {
+    dependsOn jeiHostJar, jeiHostConfigLib
+    var out = layout.buildDirectory.file('jeihost/meta/metadata.json')
+    inputs.files configurations.jeiHostSource
+    inputs.property 'jei_version', jei_version
+    outputs.file out
+    doLast {
+        var jei = new java.util.zip.ZipFile(configurations.jeiHostSource.singleFile)
+        var theirs = new groovy.json.JsonSlurper().parse(jei.getInputStream(jei.getEntry('META-INF/jarjar/metadata.json')))
+        jei.close()
+        var jars = theirs.jars.findAll { it.identifier.artifact.startsWith('mezz_config') }
+        jars.add([identifier: [group: 'codechicken.nei', artifact: "nei-jei-host-neoforge-${minecraft_version}".toString()],
+                  version   : [range: "[${jei_version},)".toString(), artifactVersion: jei_version],
+                  path      : "META-INF/jarjar/${jeiHostJar.get().archiveFileName.get()}".toString(), isObfuscated: false])
+        out.get().asFile.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([jars: jars]))
+    }
+}
+tasks.named('jar') {
+    from(jeiHostJar) { into 'META-INF/jarjar' }
+    from(jeiHostConfigLib) { into 'META-INF/jarjar' }
+    from(jeiHostJarJar) { into 'META-INF/jarjar' }
 }
 
 // This block of code expands all declared replace properties in the specified resource targets.

@@ -1,5 +1,6 @@
 package codechicken.nei.client;
 
+import codechicken.nei.Lang;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -110,7 +111,7 @@ final class SubsetMenu {
 
         final boolean overBar = overBar(mx, my);
         Draw.button(g, barX, barY, barW, barH, overBar || open);
-        final String label = top ? "Item Subsets" : "%";
+        final String label = top ? Lang.get("nei.subsets.bar") : "%";
         g.text(font, Component.literal(label), barX + (barW - font.width(label)) / 2, barY + (barH - 8) / 2,
                 0xFFE0E0E0, true);
         if (!open) return;
@@ -252,7 +253,7 @@ final class SubsetMenu {
     /** NEI's SubsetSlot#slotClicked for an item row. */
     private static void clickItem(ItemEntry item, int button) {
         if (button != 0 && button != 1) return;
-        final var screen = Minecraft.getInstance().gui.screen();
+        final var screen = Screens.current();
         if (HotkeyHelp.isCtrlDown() && NEIConfig.CHEAT_ENABLED.getAsBoolean() && screen != null) {
             NEIActions.give(item, button == 1 ? 1 : QuantityBar.multiplier(item.stack.getMaxStackSize()), screen);
         } else if (HotkeyHelp.isShiftDown() && searchByClick()) {

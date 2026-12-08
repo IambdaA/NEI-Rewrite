@@ -91,7 +91,7 @@ public final class ContainerPull {
      * @return false when nothing could be pulled (no container, nothing wanted, no free slot)
      */
     static boolean pull(List<BookmarkGrid.Item> items, Set<String> collapsed, boolean shift) {
-        final Screen current = Minecraft.getInstance().gui.screen();
+        final Screen current = Screens.current();
         if (!available(current) || !(current instanceof AbstractContainerScreen<?> screen)) return false;
         final IBookmarkContainerHandler handler = HANDLERS.get(current.getClass());
         final AbstractContainerMenu menu = screen.getMenu();

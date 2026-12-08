@@ -1,5 +1,6 @@
 package codechicken.nei.client;
 
+import codechicken.nei.Lang;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -33,7 +34,7 @@ final class VillagerTrades {
 
     private VillagerTrades() {}
     public static void onTick() {
-        if (!(Minecraft.getInstance().gui.screen() instanceof MerchantScreen screen)) return;
+        if (!(Screens.current() instanceof MerchantScreen screen)) return;
         final String profession = screen.getTitle().getString();
 
         boolean added = false;
@@ -50,7 +51,7 @@ final class VillagerTrades {
             slots.add(new SlotView(1, 1, List.of(a.copy()), false, true));
             if (!b.isEmpty()) slots.add(new SlotView(2, 1, List.of(b.copy()), false, true));
             slots.add(new SlotView(5, 1, List.of(result.copy()), true, true));
-            final String title = profession.isEmpty() ? "Villager Trade" : "Villager Trade (" + profession + ")";
+            final String title = profession.isEmpty() ? Lang.get("nei.trades.title") : Lang.get("nei.trades.title_profession", profession);
             LEARNED.put(key, new RecipeView(title, new ItemStack(Items.EMERALD), List.copyOf(slots), "", RecipeView.Crafting.NONE));
             added = true;
         }

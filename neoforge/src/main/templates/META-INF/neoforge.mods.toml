@@ -14,12 +14,16 @@ NEI Rewrite is an unofficial rewrite of the GTNH fork of NotEnoughItems (NEI) fo
 It is new code, not the original 1.7.10 mod, and is based on NotEnoughItems by Chicken-Bones, mitchej123 and the GTNH team
 (https://github.com/GTNewHorizons/NotEnoughItems, LGPL-3.0-or-later). Not affiliated with the GTNH team.
 
-IMPORTANT: recipes of modded machines (AE2, Create, Mekanism ...) need JEI installed. NEI reads them from JEI's plugins
-(JEI's own screens are turned off). Without JEI only vanilla recipes show.
+Recipes of modded machines (AE2, Create, Mekanism ...) come from their JEI plugins. JEI is optional: without it NEI runs
+those plugins with its built-in copy of JEI's library, with it NEI uses that JEI (JEI's own screens are turned off).
 
 Item panel with NEI search syntax, recipe and usage lookup, bookmarks with groups, todo lists and crafting trees,
 recipe transfer, autocrafting, item subsets, cheat tools and more.
 '''
+
+# NEI's fix for older JEI's recipe indexing (only applied to a JEI that needs it)
+[[mixins]]
+config="notenoughitems-jei.mixins.json"
 
 [[dependencies.${mod_id}]]
     modId="neoforge"

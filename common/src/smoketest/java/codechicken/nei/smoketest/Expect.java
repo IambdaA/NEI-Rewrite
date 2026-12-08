@@ -28,6 +28,7 @@ import net.minecraft.world.item.ItemStack;
  * <li>{@code tooltip}: the text NEI drew as its tooltip in the last frame (lines joined by {@code |}, empty for none)</li>
  * <li>{@code chat}: the chat and command lines logged since the last {@code chatmark}</li>
  * <li>{@code file:<path>}: whether that file exists (relative to the game directory)</li>
+ * <li>{@code files:<folder>}: how many files (not folders) the folder holds, 0 if it is missing</li>
  * <li>{@code clipboard}, {@code raining}, {@code gamemode}, {@code health}, {@code daytime} (0 - 23999)</li>
  * <li>a path such as {@code NEIClientEvents.overlay}, {@code Bookmarks.grid().size()}, {@code NEIConfig.CHEAT_ENABLED.get()}:
  * dot-separated fields and methods (with literal arguments) starting at a class of {@code codechicken.nei} or its
@@ -107,8 +108,11 @@ final class Expect {
             final java.util.Map<String, long[]> in = part.apply("inputs");
             final String k = key(in.keySet(), id);
             final long[] v = in.get(k);
-            final int wear = (Integer) panel.getMethod("toolWear", String.class).invoke(null, k);
-            return String.valueOf(v == null || wear <= 0 ? 0 : v[0] / wear);
+            // the wear chainTotals keeps for each ingredient: the durability one craft takes from it (none: 0)
+            final java.util.Map<String, Integer> wear =
+                    (java.util.Map<String, Integer>) t.getClass().getMethod("wear").invoke(t);
+            final Integer per = wear == null ? null : wear.get(k);
+            return String.valueOf(v == null || per == null || per <= 0 ? 0 : v[0] / per);
         }
         final java.util.Map<String, long[]> map = part.apply(name);
         final long[] v = map.get(key(map.keySet(), id));
@@ -177,6 +181,49 @@ final class Expect {
                 final ItemStack c = carried(mc);
                 return c.isEmpty() ? "empty" : BuiltInRegistries.ITEM.getKey(c.getItem()).toString();
             }
+            case "tagtabs" -> { // where the recipe window's tag page tabs are: none, last (after every other tab) or mixed
+                final Field f = Class.forName("codechicken.nei.client.NEIClientEvents").getDeclaredField("overlay");
+                f.setAccessible(true);
+                final Object overlay = f.get(null);
+                if (overlay == null) return "none";
+                final Field g = overlay.getClass().getDeclaredField("groups");
+                g.setAccessible(true);
+                final Method lastTab = Class.forName("codechicken.nei.recipe.RecipeSources").getMethod("lastTab",
+                        Class.forName("codechicken.nei.recipe.RecipeView"));
+                int tags = 0;
+                boolean mixed = false;
+                for (Object group : (List<?>) g.get(overlay)) {
+                    final Method views = group.getClass().getDeclaredMethod("views");
+                    views.setAccessible(true);
+                    final boolean tag = (Boolean) lastTab.invoke(null, ((List<?>) views.invoke(group)).get(0));
+                    if (tag) tags++;
+                    else if (tags > 0) mixed = true;
+                }
+                return tags == 0 ? "none" : mixed ? "mixed" : "last";
+            }
+            case "focusgap" -> { // the open recipe window against JEI's lookup of the same stack: OK, or GAP and per category
+                final Field f = Class.forName("codechicken.nei.client.NEIClientEvents").getDeclaredField("overlay");
+                f.setAccessible(true);
+                final Object overlay = f.get(null);
+                if (overlay == null) return "no recipe window";
+                final Class<?> oc = overlay.getClass();
+                final Field focusF = oc.getDeclaredField("focus");
+                final Field itemF = oc.getDeclaredField("item");
+                final Field usesF = oc.getDeclaredField("uses");
+                final Field g = oc.getDeclaredField("groups");
+                for (Field x : List.of(focusF, itemF, usesF, g)) x.setAccessible(true);
+                ItemStack stack = (ItemStack) focusF.get(overlay);
+                if (stack.isEmpty()) stack = new ItemStack((net.minecraft.world.item.Item) itemF.get(overlay));
+                final List<Object> shown = new java.util.ArrayList<>();
+                for (Object group : (List<?>) g.get(overlay)) {
+                    final Method views = group.getClass().getDeclaredMethod("views");
+                    views.setAccessible(true);
+                    shown.addAll((List<?>) views.invoke(group));
+                }
+                return String.valueOf(Class.forName("codechicken.nei.jei.NEIJeiPlugin")
+                        .getMethod("focusCoverage", ItemStack.class, boolean.class, List.class)
+                        .invoke(null, stack, usesF.getBoolean(overlay), shown));
+            }
             case "carriedcount" -> {
                 return String.valueOf(carried(mc).getCount());
             }
@@ -195,6 +242,20 @@ final class Expect {
                 if (s.getClass().getName().startsWith("codechicken.")) return s.getClass().getSimpleName();
                 if (s instanceof AbstractContainerScreen<?>) return "container";
                 return "other";
+            }
+            case "menuslots" -> { // the items in the open container's own slots (not the player's), e.g. a mod's ghost slots
+                if (!(screen.get() instanceof AbstractContainerScreen<?> container)) return "none";
+                final StringBuilder b = new StringBuilder();
+                for (net.minecraft.world.inventory.Slot slot : container.getMenu().slots) {
+                    if (slot.container instanceof net.minecraft.world.entity.player.Inventory || slot.getItem().isEmpty()) continue;
+                    if (!b.isEmpty()) b.append(',');
+                    b.append(BuiltInRegistries.ITEM.getKey(slot.getItem().getItem()));
+                }
+                return b.toString();
+            }
+            case "dragcount" -> { // how many items NEI's middle-click drag holds: 0 when none
+                final Object held = Class.forName("codechicken.nei.client.ItemDrag").getMethod("dragged").invoke(null);
+                return String.valueOf(((net.minecraft.world.item.ItemStack) held).getCount());
             }
             case "searchfocused" -> { // whether NEI's item search field has the focus
                 final Field f = Class.forName("codechicken.nei.client.NEIClientEvents").getDeclaredField("searchBox");
@@ -233,7 +294,105 @@ final class Expect {
             }
             default -> {
                 if (what.startsWith("inv:")) return String.valueOf(count(mc, what.substring(4)));
+                if (what.startsWith("servercraft:")) { // server-side autocrafting: sent / answers / made (crafts the server did) / last (reason)
+                    final Class<?> c = Class.forName("codechicken.nei.client.ServerCraft");
+                    return String.valueOf(c.getField(what.equals("servercraft:last") ? "lastReason" : what.substring(12)).get(null));
+                }
                 if (what.startsWith("chain")) return chain(what);
+                if (what.startsWith("chanced:")) { // chanced:<item id> or chanced:all: "chanced=<n> certain=<m>", the output slots of that item (of every recipe) that drop with a chance
+                    final String want = what.substring(8);
+                    final List<?> views;
+                    if (want.equals("all")) {
+                        views = (List<?>) Class.forName("codechicken.nei.recipe.RecipeIndex").getMethod("allViews").invoke(null);
+                    } else {
+                        final Object e = Class.forName("codechicken.nei.ItemList").getMethod("find", String.class).invoke(null, want);
+                        if (e == null) return "no item";
+                        final net.minecraft.world.item.ItemStack st = (net.minecraft.world.item.ItemStack) e.getClass().getField("stack").get(e);
+                        views = (List<?>) Class.forName("codechicken.nei.recipe.RecipeIndex")
+                                .getMethod("recipesFor", net.minecraft.world.item.Item.class).invoke(null, st.getItem());
+                    }
+                    final java.lang.reflect.Method idOf = Class.forName("codechicken.nei.item.FluidDisplay").getMethod("idOf", net.minecraft.world.item.ItemStack.class);
+                    int chanced = 0;
+                    int certain = 0;
+                    for (Object v : views) {
+                        for (Object slot : (List<?>) v.getClass().getMethod("slots").invoke(v)) {
+                            if (!(Boolean) slot.getClass().getMethod("output").invoke(slot)) continue;
+                            final List<?> opts = (List<?>) slot.getClass().getMethod("options").invoke(slot);
+                            if (opts.isEmpty() || !want.equals("all") && !want.equals(String.valueOf(idOf.invoke(null, opts.get(0))))) continue;
+                            if ((Boolean) slot.getClass().getMethod("chanced").invoke(slot)) chanced++;
+                            else certain++;
+                        }
+                    }
+                    return "chanced=" + chanced + " certain=" + certain;
+                }
+                if (what.startsWith("bookmark") && what.contains("chanced")) { // bookmarkchanced: bookmark items flagged chanced; bookmarkchancedamount: the sum of their amounts; bookmarkfilechanced: lines of the saved file with "~c" (saves first); bookmarkreloadchanced: flagged items after reading the file again
+                    final Class<?> bm = Class.forName("codechicken.nei.Bookmarks");
+                    if (what.equals("bookmarkfilechanced")) {
+                        bm.getMethod("save").invoke(null);
+                        Class.forName("codechicken.nei.SafeFile").getMethod("flush").invoke(null); // save() only queues the write: put it on disk first
+                        final Method fileOf = bm.getDeclaredMethod("file");
+                        fileOf.setAccessible(true);
+                        final Object file = fileOf.invoke(null);
+                        return String.valueOf(Files.readAllLines((Path) file).stream().filter(l -> l.endsWith(" ~c") || l.contains(" ~c ")).count());
+                    }
+                    if (what.equals("bookmarkreloadchanced")) {
+                        bm.getMethod("save").invoke(null);
+                        final java.lang.reflect.Field loaded = bm.getDeclaredField("loaded");
+                        loaded.setAccessible(true);
+                        loaded.set(null, false);
+                    }
+                    final Object grid = bm.getMethod("grid").invoke(null);
+                    long n = 0;
+                    for (Object item : (List<?>) grid.getClass().getField("items").get(grid)) {
+                        if ((Boolean) item.getClass().getField("chanced").get(item)) {
+                            n += what.equals("bookmarkchancedamount") ? ((Number) item.getClass().getField("amount").get(item)).longValue() : 1;
+                        }
+                    }
+                    return String.valueOf(n);
+                }
+                if (what.startsWith("carrier:")) { // a JEI ingredient that is no item (a chemical): its carrier through the id functions, a bookmark and a reload of the file
+                    final String ing = what.substring(8);
+                    final Class<?> cc = Class.forName("codechicken.nei.item.IngredientCarrier");
+                    final Class<?> fd = Class.forName("codechicken.nei.item.FluidDisplay");
+                    final Class<?> ids = Class.forName("codechicken.nei.item.IngredientIds");
+                    final ItemStack st = (ItemStack) cc.getMethod("of", String.class, long.class).invoke(null, ing, 250L);
+                    final Method idOf = fd.getMethod("idOf", ItemStack.class);
+                    final String cid = (String) idOf.invoke(null, st);
+                    final ItemStack back = (ItemStack) fd.getMethod("stackOf", String.class).invoke(null, cid);
+                    final boolean idOk = cid.equals(ids.getMethod("carrierId", String.class).invoke(null, ing));
+                    final boolean roundOk = !back.isEmpty() && cid.equals(idOf.invoke(null, back))
+                            && ing.equals(cc.getMethod("ingredientIdOf", ItemStack.class).invoke(null, back));
+                    final boolean fluid = (Boolean) fd.getMethod("isFluid", ItemStack.class).invoke(null, st)
+                            && (Boolean) fd.getMethod("isFluidId", String.class).invoke(null, cid);
+                    final Class<?> bm = Class.forName("codechicken.nei.Bookmarks");
+                    final Object grid = bm.getMethod("grid").invoke(null);
+                    final List<Object> items = (List<Object>) grid.getClass().getField("items").get(grid);
+                    items.add(Class.forName("codechicken.nei.bookmark.BookmarkGrid$Item").getConstructor(String.class, int.class, int.class)
+                            .newInstance(cid, 250, 1));
+                    bm.getMethod("save").invoke(null);
+                    final Field loaded = bm.getDeclaredField("loaded");
+                    loaded.setAccessible(true);
+                    loaded.set(null, false);
+                    final Object grid2 = bm.getMethod("grid").invoke(null);
+                    final List<Object> items2 = (List<Object>) grid2.getClass().getField("items").get(grid2);
+                    long amount = -1;
+                    for (Object item : items2) {
+                        if (cid.equals(item.getClass().getField("id").get(item))) amount = ((Number) item.getClass().getField("amount").get(item)).longValue();
+                    }
+                    final Object entry = Class.forName("codechicken.nei.ItemList").getMethod("find", String.class).invoke(null, cid);
+                    final boolean found = entry != null
+                            && (Boolean) cc.getMethod("is", ItemStack.class).invoke(null, entry.getClass().getField("stack").get(entry));
+                    items2.removeIf(i -> {
+                        try {
+                            return cid.equals(i.getClass().getField("id").get(i));
+                        } catch (ReflectiveOperationException e) {
+                            return false;
+                        }
+                    });
+                    bm.getMethod("save").invoke(null);
+                    return "id=" + idOk + " round=" + roundOk + " fluid=" + fluid + " count=" + st.getCount() + " reloaded=" + amount
+                            + " listed=" + found + " ns=" + fd.getMethod("ownerNamespace", ItemStack.class).invoke(null, st);
+                }
                 if (what.startsWith("standin:")) { // the item a fluid entry is drawn as (NTM - Continuum's droplet), or "none"
                     final Object e = Class.forName("codechicken.nei.ItemList").getMethod("find", String.class).invoke(null, what.substring(8));
                     if (e == null) return "no item";
@@ -243,7 +402,18 @@ final class Expect {
                             .getMethod("representative", net.minecraft.world.level.material.Fluid.class).invoke(null, fluid);
                     return st.isEmpty() ? "none" : String.valueOf(fd.getMethod("idOf", net.minecraft.world.item.ItemStack.class).invoke(null, st));
                 }
+                if (what.startsWith("jei:")) { // what JEI's runtime answers a mod (the driver's JEI plugin asks; see JeiProbe)
+                    return String.valueOf(Class.forName("codechicken.nei.smoketest.JeiProbe").getMethod("probe", String.class)
+                            .invoke(null, what.substring(4)));
+                }
                 if (what.startsWith("file:")) return String.valueOf(Files.exists(Path.of(what.substring(5))));
+                if (what.startsWith("files:")) { // how many files (not folders) a folder holds: 0 if it is missing
+                    final Path dir = Path.of(what.substring(6));
+                    if (!Files.isDirectory(dir)) return "0";
+                    try (var list = Files.list(dir)) {
+                        return String.valueOf(list.filter(Files::isRegularFile).count());
+                    }
+                }
                 return String.valueOf(path(what));
             }
         }
@@ -256,6 +426,9 @@ final class Expect {
             case "!=" -> !value.equals(expected);
             case "contains" -> value.toLowerCase(Locale.ROOT).contains(expected.toLowerCase(Locale.ROOT));
             case "!contains" -> !value.toLowerCase(Locale.ROOT).contains(expected.toLowerCase(Locale.ROOT));
+            // one of several texts (a|b), e.g. a JEI category title that older JEIs word differently
+            case "containsany" -> java.util.Arrays.stream(expected.split("\\|"))
+                    .anyMatch(x -> value.toLowerCase(Locale.ROOT).contains(x.toLowerCase(Locale.ROOT)));
             case ">", "<", ">=", "<=" -> {
                 final double a = Double.parseDouble(value), b = Double.parseDouble(expected);
                 yield switch (op) {
@@ -360,7 +533,29 @@ final class Expect {
         throw new NoSuchFieldException(owner.getName() + "." + name);
     }
 
+    /**
+     * Minecraft methods the scripts call by their Mojang name, with their names in an obfuscated game (Forge 1.20.1's SRG
+     * names, Fabric's intermediary names), where the Mojang name does not exist at run time.
+     */
+    private static final java.util.Map<String, List<String>> OBFUSCATED = java.util.Map.of(
+            "getValue", List.of("m_94155_", "method_1882"), // EditBox (and AE2's AETextField)
+            "setValue", List.of("m_94144_", "method_1852"));
+
     private static Method method(Class<?> owner, String name, int args) throws NoSuchMethodException {
+        try {
+            return methodNamed(owner, name, args);
+        } catch (NoSuchMethodException e) {
+            for (String other : OBFUSCATED.getOrDefault(name, List.of())) {
+                try {
+                    return methodNamed(owner, other, args);
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+            throw e;
+        }
+    }
+
+    private static Method methodNamed(Class<?> owner, String name, int args) throws NoSuchMethodException {
         // a JDK or game object (List.size(), ...): its public interface or class methods, never the hidden implementation's
         if (!owner.getName().startsWith("codechicken.")) {
             for (Class<?> c = owner; c != null; c = c.getSuperclass()) {

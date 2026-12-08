@@ -45,22 +45,23 @@ public final class SortOrder {
         return out;
     }
 
-    public static String label(String key) {
+    /** The language key of a sort key's name (shown in the sorting settings). */
+    public static String labelKey(String key) {
         return switch (key) {
-            case "minecraft" -> "Minecraft";
-            case "mod" -> "Mod";
-            case "id" -> "Item ID";
-            case "default" -> "Default";
-            default -> "Display Name";
+            case "minecraft" -> "nei.sort.minecraft";
+            case "mod" -> "nei.sort.mod";
+            case "id" -> "nei.sort.id";
+            case "default" -> "nei.sort.default";
+            default -> "nei.sort.name";
         };
     }
 
-    /** NEI's {@code nei.itemsort.<key>.tip}; null where NEI has none. */
-    public static String tip(String key) {
+    /** The language key of NEI's {@code nei.itemsort.<key>.tip}; null where NEI has none. */
+    public static String tipKey(String key) {
         return switch (key) {
-            case "minecraft" -> "Sorts items from vanilla minecraft first";
-            case "mod" -> "Groups items in the same mod, sorted by mod name";
-            case "default" -> "Leave the natural ordering of each item unchanged";
+            case "minecraft" -> "nei.sort.minecraft.tip";
+            case "mod" -> "nei.sort.mod.tip";
+            case "default" -> "nei.sort.default.tip";
             default -> null;
         };
     }

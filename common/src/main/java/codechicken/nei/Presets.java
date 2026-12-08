@@ -1,8 +1,6 @@
 package codechicken.nei;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -67,7 +65,7 @@ public final class Presets {
         if (loaded) return;
         loaded = true;
         try {
-            if (Files.exists(file())) PRESETS.addAll(PresetFile.parse(Files.readAllLines(file(), StandardCharsets.UTF_8)));
+            if (SafeFile.exists(file())) PRESETS.addAll(PresetFile.parse(SafeFile.readLines(file())));
         } catch (IOException e) {
             NotEnoughItems.LOGGER.warn("Could not read presets: {}", e.toString());
         }
@@ -90,7 +88,7 @@ public final class Presets {
     public static synchronized void save() {
         ensureLoaded();
         try {
-            Files.write(file(), PresetFile.lines(PRESETS), StandardCharsets.UTF_8);
+            SafeFile.write(file(), PresetFile.lines(PRESETS));
         } catch (IOException e) {
             NotEnoughItems.LOGGER.warn("Could not save presets: {}", e.toString());
         }

@@ -11,6 +11,7 @@ import net.minecraft.server.permissions.Permissions;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
@@ -39,7 +40,11 @@ public final class CheatServer {
         return player.isCreative() || player.permissions().hasPermission(Permissions.COMMANDS_GAMEMASTER);
     }
 
-    /** NEI's {@code setInventorySlot}: only removing items is accepted here (giving has its own routes). */
+    /**
+     * NEI's {@code setInventorySlot}: removing items, or a dragged stack put into a real slot (NEI's cheat drop). Adding goes
+     * into an empty slot, onto the same item or in place of a different one, and the slot must accept the stack within its limits. Carried stacks are
+     * only removed, as before.
+     */
     static void setSlot(ServerPlayer player, int slot, ItemStack stack) {
         if (!allowed(player)) return;
         final AbstractContainerMenu menu = player.containerMenu;
@@ -47,11 +52,19 @@ public final class CheatServer {
                 : slot >= 0 && slot < menu.slots.size() ? menu.getSlot(slot).getItem() : null;
         if (old == null) return;
         final boolean deleting = stack.isEmpty() || ItemStack.isSameItemSameComponents(stack, old) && stack.getCount() < old.getCount();
-        if (!deleting) return;
+        // a dragged stack goes into an empty slot, onto the same item, or in place of a different one (NEI's cheat drop)
+        final boolean adding = !deleting && slot >= 0 && (!ItemStack.isSameItemSameComponents(stack, old) || stack.getCount() > old.getCount())
+                && placeable(menu.getSlot(slot), stack);
+        if (!deleting && !adding) return;
 
         if (slot == CheatPackets.CARRIED) menu.setCarried(stack.copy());
         else menu.getSlot(slot).set(stack.copy());
         menu.broadcastChanges();
+    }
+
+    /** The slot takes the stack, and its count is within the slot's limit and the item's stack size. */
+    private static boolean placeable(Slot target, ItemStack stack) {
+        return target.mayPlace(stack) && stack.getCount() <= Math.min(target.getMaxStackSize(stack), stack.getMaxStackSize());
     }
 
     /** NEI's {@code deleteAllItems}: every slot of the open container. */
@@ -68,9 +81,11 @@ public final class CheatServer {
     }
     public static void onLogout(ServerPlayer player) {
         MAGNET.remove(player.getUUID());
+        CraftServer.onLogout(player);
     }
     public static void onStopped() {
         MAGNET.clear();
+        CraftServer.onStopped();
     }
     public static void onTick(net.minecraft.server.MinecraftServer server) {
         if (MAGNET.isEmpty()) return;

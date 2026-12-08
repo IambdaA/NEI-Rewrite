@@ -7,6 +7,7 @@ import codechicken.nei.client.ClientHooks;
 import codechicken.nei.client.ClientPlatform;
 import codechicken.nei.client.FluidRegistration;
 import codechicken.nei.client.NEIKeys;
+import codechicken.nei.client.Screens;
 import codechicken.nei.recipe.ClientRecipes;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.registries.Registries;
@@ -93,7 +94,7 @@ public final class NeoForgeClient {
             if (ClientHooks.screenOpening(e.getNewScreen())) e.setCanceled(true);
         });
         bus.addListener((InputEvent.MouseScrollingEvent e) -> {
-            if (Minecraft.getInstance().gui.screen() == null && ClientHooks.worldScroll(e.getScrollDeltaY())) e.setCanceled(true);
+            if (Screens.current() == null && ClientHooks.worldScroll(e.getScrollDeltaY())) e.setCanceled(true);
         });
         bus.addListener((RenderGuiEvent.Post e) -> ClientHooks.hud(e.getGuiGraphics()));
         bus.addListener((RenderFrameEvent.Post e) -> ClientHooks.frameDone());

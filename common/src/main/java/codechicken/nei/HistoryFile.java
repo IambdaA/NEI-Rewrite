@@ -1,8 +1,6 @@
 package codechicken.nei;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -64,7 +62,7 @@ public final class HistoryFile {
     public static List<String> read() {
         NotEnoughItems.LOGGER.info("Loading item history from {}", file());
         try {
-            return Files.exists(file()) ? Files.readAllLines(file(), StandardCharsets.UTF_8) : List.of();
+            return SafeFile.readLines(file());
         } catch (IOException e) {
             NotEnoughItems.LOGGER.warn("Could not read history: {}", e.toString());
             return List.of();
@@ -72,10 +70,6 @@ public final class HistoryFile {
     }
 
     public static void write(List<String> ids) {
-        try {
-            Files.write(file(), ids, StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            NotEnoughItems.LOGGER.warn("Could not save history: {}", e.toString());
-        }
+        SafeFile.writeLater(file(), ids);
     }
 }

@@ -2,7 +2,6 @@ package codechicken.nei;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -214,10 +213,7 @@ public final class Cfg {
             final JsonObject root = new JsonObject();
             for (ConfigValue<?> v : values) root.add(v.name, v.toJson());
             try {
-                Files.createDirectories(file.getParent());
-                try (Writer out = Files.newBufferedWriter(file)) {
-                    GSON.toJson(root, out);
-                }
+                SafeFile.write(file, List.of(GSON.toJson(root)));
             } catch (IOException e) {
                 NotEnoughItems.LOGGER.warn("Could not save the config {}: {}", file, e.toString());
             }

@@ -7,6 +7,7 @@ import java.util.Set;
 
 import codechicken.nei.Collapsible;
 import codechicken.nei.ItemList;
+import codechicken.nei.Lang;
 import codechicken.nei.NEIConfig;
 import codechicken.nei.Presets;
 import codechicken.nei.api.ItemFilter;
@@ -56,8 +57,8 @@ final class PresetsWindow implements ModalWindow {
     private boolean shownHideUsed;
     private int shownGeneration = -1;
     private int generation;
-    private final ItemPanel mine = new ItemPanel(this::editItems, false, "No items yet");
-    private final ItemPanel all = new ItemPanel(this::shownItems, false, "No items").withSelected(
+    private final ItemPanel mine = new ItemPanel(this::editItems, false, Lang.get("nei.presets.no_items_yet"));
+    private final ItemPanel all = new ItemPanel(this::shownItems, false, Lang.get("nei.presets.no_items")).withSelected(
             e -> edit != null && edit.items.contains(e.registryId));
     private List<ItemEntry> editEntries = List.of();
     private int editEntriesGeneration = -1;
@@ -247,19 +248,19 @@ final class PresetsWindow implements ModalWindow {
 
     private static String modeKey(Preset.Mode m) {
         return switch (m) {
-            case HIDE -> "Hide";
-            case SUBSET -> "Subset";
-            case REMOVE -> "Remove";
-            case GROUP -> "Group";
+            case HIDE -> Lang.get("nei.presets.mode_hide");
+            case SUBSET -> Lang.get("nei.presets.mode_subset");
+            case REMOVE -> Lang.get("nei.presets.mode_remove");
+            case GROUP -> Lang.get("nei.presets.mode_group");
         };
     }
 
     private static String modeTip(Preset.Mode m) {
         return switch (m) {
-            case HIDE -> "Hide items in panel";
-            case SUBSET -> "Create custom subsets";
-            case REMOVE -> "Hide items in panel and their recipes";
-            case GROUP -> "Create custom collapsible items group";
+            case HIDE -> Lang.get("nei.presets.tip_hide");
+            case SUBSET -> Lang.get("nei.presets.tip_subset");
+            case REMOVE -> Lang.get("nei.presets.tip_remove");
+            case GROUP -> Lang.get("nei.presets.tip_group");
         };
     }
 
@@ -292,7 +293,7 @@ final class PresetsWindow implements ModalWindow {
         g.fill(0, 0, sw, sh, 0x90000000);
         Draw.panel(g, wx, wy, ww, wh);
 
-        final String title = list ? "Presets List" : editIndex < 0 ? "Create Preset" : "Update Preset";
+        final String title = Lang.get(list ? "nei.presets.title_list" : editIndex < 0 ? "nei.presets.title_create" : "nei.presets.title_update");
         g.text(font, Component.literal(title), wx + (ww - font.width(title)) / 2, wy + 7, 0xFF404040, false);
 
         if (list) renderList(g, font, mx, my);
@@ -302,12 +303,12 @@ final class PresetsWindow implements ModalWindow {
     private void renderList(GuiGraphicsExtractor g, Font font, int mx, int my) {
         final List<Preset> presets = Presets.list();
         final int by = wy + 20;
-        button(g, font, wx + 6, by, 100, "New Preset", Draw.in(mx, my, wx + 6, by, 100, BTN), true);
-        button(g, font, wx + 110, by, 100, "Toggle Presets", Draw.in(mx, my, wx + 110, by, 100, BTN), true);
+        button(g, font, wx + 6, by, 100, Lang.get("nei.presets.btn_new"), Draw.in(mx, my, wx + 6, by, 100, BTN), true);
+        button(g, font, wx + 110, by, 100, Lang.get("nei.presets.btn_toggle"), Draw.in(mx, my, wx + 110, by, 100, BTN), true);
 
         final int rows = visibleRows();
         scroll = Math.max(0, Math.min(scroll, Math.max(0, presets.size() - rows)));
-        if (presets.isEmpty()) g.text(font, Component.literal("No presets yet"), wx + 8, listTop() + 4, 0xFF606060, false);
+        if (presets.isEmpty()) g.text(font, Lang.of("nei.presets.none"), wx + 8, listTop() + 4, 0xFF606060, false);
 
         for (int i = 0; i < rows && scroll + i < presets.size(); i++) {
             final Preset p = presets.get(scroll + i);
@@ -324,20 +325,20 @@ final class PresetsWindow implements ModalWindow {
             Draw.button(g, wx + ww - 6 - BTN, y, BTN, BTN, overDel);
             g.text(font, Component.literal("✕"), wx + ww - 6 - BTN + 7, y + 6, overDel ? 0xFFFFFFA0 : 0xFFE0E0E0, false);
 
-            if (overOn) ItemTooltip.requestPlain(List.of(Component.literal("Enabled")));
-            if (overName) ItemTooltip.requestPlain(List.of(Component.literal(modeKey(p.mode) + ": " + p.items.size() + " items"),
-                    Component.literal("Shift + click: move up")));
+            if (overOn) ItemTooltip.requestPlain(List.of(Lang.of("nei.presets.enabled")));
+            if (overName) ItemTooltip.requestPlain(List.of(Lang.of("nei.presets.mode_count", modeKey(p.mode), p.items.size()),
+                    Lang.of("nei.presets.move_up")));
         }
 
         final int cy = wy + wh - 26;
-        button(g, font, wx + (ww - 100) / 2, cy, 100, "Close", Draw.in(mx, my, wx + (ww - 100) / 2, cy, 100, BTN), true);
+        button(g, font, wx + (ww - 100) / 2, cy, 100, Lang.get("nei.presets.btn_close"), Draw.in(mx, my, wx + (ww - 100) / 2, cy, 100, BTN), true);
     }
 
     private void renderEditor(GuiGraphicsExtractor g, Font font, int mx, int my) {
-        g.text(font, Component.literal("Preset Name"), colLeftX, contentTop, 0xFF404040, false);
+        g.text(font, Lang.of("nei.presets.name"), colLeftX, contentTop, 0xFF404040, false);
         name.extractRenderState(g, mx, my, 0f);
 
-        g.text(font, Component.literal("Mode"), colLeftX, contentTop + 34, 0xFF404040, false);
+        g.text(font, Lang.of("nei.presets.mode"), colLeftX, contentTop + 34, 0xFF404040, false);
         final Preset.Mode[] modes = { Preset.Mode.HIDE, Preset.Mode.SUBSET, Preset.Mode.REMOVE, Preset.Mode.GROUP };
         for (int i = 0; i < 4; i++) {
             final int x = colLeftX + (i % 2) * (colW / 2);
@@ -346,21 +347,21 @@ final class PresetsWindow implements ModalWindow {
             checkbox(g, font, x, y, edit.mode == modes[i], modeKey(modes[i]), over);
             if (over) ItemTooltip.requestPlain(List.of(Component.literal(modeTip(modes[i]))));
         }
-        checkbox(g, font, colLeftX, contentTop + 76, edit.enabled, "Enabled", Draw.in(mx, my, colLeftX, contentTop + 76, colW, 12));
-        g.text(font, Component.literal("Items (" + edit.items.size() + ")"), colLeftX, contentTop + 92, 0xFF404040, false);
+        checkbox(g, font, colLeftX, contentTop + 76, edit.enabled, Lang.get("nei.presets.enabled"), Draw.in(mx, my, colLeftX, contentTop + 76, colW, 12));
+        g.text(font, Lang.of("nei.presets.items", edit.items.size()), colLeftX, contentTop + 92, 0xFF404040, false);
 
         mine.render(g, mx, my, sw, sh);
 
         search.extractRenderState(g, mx, my, 0f);
         final boolean overF = Draw.in(mx, my, colRightX, contentTop + 22, 40, 12);
         checkbox(g, font, colRightX, contentTop + 22, hideUsed, "F", overF);
-        if (overF) ItemTooltip.requestPlain(List.of(Component.literal("Hide items from another active presets")));
+        if (overF) ItemTooltip.requestPlain(List.of(Lang.of("nei.presets.hide_used")));
         all.render(g, mx, my, sw, sh);
 
         final int by = wy + wh - 26;
         final int bx = wx + ww / 2;
-        button(g, font, bx - 100, by, 98, "Back", Draw.in(mx, my, bx - 100, by, 98, BTN), true);
-        button(g, font, bx + 2, by, 98, "Save", Draw.in(mx, my, bx + 2, by, 98, BTN), canSave());
+        button(g, font, bx - 100, by, 98, Lang.get("nei.presets.btn_back"), Draw.in(mx, my, bx - 100, by, 98, BTN), true);
+        button(g, font, bx + 2, by, 98, Lang.get("nei.presets.btn_save"), Draw.in(mx, my, bx + 2, by, 98, BTN), canSave());
     }
 
     // ---- input ----

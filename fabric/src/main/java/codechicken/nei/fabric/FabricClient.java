@@ -7,6 +7,7 @@ import codechicken.nei.client.ClientHooks;
 import codechicken.nei.client.ClientPlatform;
 import codechicken.nei.client.FluidRegistration;
 import codechicken.nei.client.NEIKeys;
+import codechicken.nei.client.Screens;
 import codechicken.nei.net.NEINetwork;
 import codechicken.nei.recipe.ClientRecipes;
 import net.fabricmc.api.ClientModInitializer;
@@ -132,6 +133,6 @@ public final class FabricClient implements ClientModInitializer {
 
     private static boolean live(int mine, Screen s) {
         final Integer latest = GENERATION.get(s);
-        return latest != null && latest == mine && s == net.minecraft.client.Minecraft.getInstance().gui.screen();
+        return latest != null && latest == mine && s == Screens.current();
     }
 }

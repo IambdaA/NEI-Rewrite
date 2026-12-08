@@ -28,6 +28,7 @@ public final class ClientHooks {
 
     /** End of a client tick. */
     public static void tick() {
+        codechicken.nei.recipe.RecipeIndex.prewarm();
         Toolbar.onTick();
         ReleaseNotice.onTick();
         TerminalSearchSync.onTick();
@@ -37,7 +38,19 @@ public final class ClientHooks {
         MobOverlay.onTick();
         CreativePlus.onTick();
         HighlightTips.onTick();
+        codechicken.nei.ItemList.prepareTooltips();
+        // a language change or resource reload makes a new Language: names and tooltip text are made again
+        final Object language = net.minecraft.locale.Language.getInstance();
+        if (lastLanguage != null && language != lastLanguage) codechicken.nei.ItemList.refresh();
+        lastLanguage = language;
+        // leaving a world: write the queued saves (bookmarks, favorites ...) before the next world loads its own files
+        final boolean inWorld = net.minecraft.client.Minecraft.getInstance().level != null;
+        if (wasInWorld && !inWorld) codechicken.nei.SafeFile.flush();
+        wasInWorld = inWorld;
     }
+
+    private static boolean wasInWorld;
+    private static Object lastLanguage;
 
     public static void screenInit(Screen screen) {
         NEIClientEvents.onInit(ScreenEv.init(screen));
@@ -143,8 +156,9 @@ public final class ClientHooks {
         HighlightTips.onHud(g);
     }
 
-    /** A whole frame was drawn and is complete (the tree screenshot reads it back). */
+    /** A whole frame was drawn and is complete (the tree screenshot and the item icon dump read it back). */
     public static void frameDone() {
         TreeShot.onFrame();
+        ItemIconDumper.onFrame(); // the Item Panel's PNG icons (NEI's GuiItemIconDumper)
     }
 }

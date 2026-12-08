@@ -9,6 +9,7 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 
 import codechicken.nei.Bookmarks;
+import codechicken.nei.Lang;
 import codechicken.nei.ItemList;
 import codechicken.nei.NotEnoughItems;
 import codechicken.nei.bookmark.BookmarkGrid;
@@ -61,11 +62,11 @@ public final class ChatLinks {
                         data = CACHE.get(StringArgumentType.getString(ctx, "id"));
                     }
                     if (data == null) {
-                        say("This bookmark link is unknown or has expired");
+                        say(Lang.get("nei.chat.link_unknown"));
                         return 0;
                     }
                     Bookmarks.importPayload(data);
-                    say("Bookmark added!");
+                    say(Lang.get("nei.chat.bookmark_added"));
                     return 1;
                 }));
     }
@@ -74,9 +75,9 @@ public final class ChatLinks {
         final var connection = Minecraft.getInstance().getConnection();
         if (connection == null) return;
         if (payload.length() > NEINetwork.MAX_DATA) {
-            say("Too many items to share");
+            say(Lang.get("nei.chat.too_many"));
         } else if (!NotEnoughItems.platform().serverHas(LinkToServer.TYPE)) {
-            say("This server does not have NEI Rewrite, so bookmarks cannot be shared");
+            say(Lang.get("nei.chat.no_server"));
         } else {
             NotEnoughItems.platform().sendToServer(new LinkToServer(payload));
         }
@@ -84,12 +85,12 @@ public final class ChatLinks {
 
     /** The tree window's link button and Ctrl + link key over a group's strip. */
     static void sendGroup(int groupId) {
-        send(BookmarkPayload.ofGroup(Bookmarks.grid(), groupId, "Bookmark Group"));
+        send(BookmarkPayload.ofGroup(Bookmarks.grid(), groupId, Lang.get("nei.chat.group_name")));
     }
 
     /** Ctrl + Shift + link key over a recipe of the recipe window or an item with a favorite recipe: the whole recipe. */
     static void sendRecipe(RecipeView view) {
-        send(BookmarkPayload.ofItems(AutoCraft.itemsOf(view), "Bookmark Recipe"));
+        send(BookmarkPayload.ofItems(AutoCraft.itemsOf(view), Lang.get("nei.chat.recipe_name")));
     }
 
     /** Ctrl + link key over a bookmark: its whole recipe, or just the item when it has no recipe. */
@@ -99,7 +100,7 @@ public final class ChatLinks {
             send(BookmarkPayload.ofItems(List.of(slot), nameOf(slot.id)));
         } else {
             send(BookmarkPayload.ofItems(grid.items.stream().filter(i -> i.inRecipe(slot.recipeId, slot.groupId)).toList(),
-                    "Bookmark Recipe"));
+                    Lang.get("nei.chat.recipe_name")));
         }
     }
 
