@@ -38,6 +38,9 @@ public final class ItemEntry {
     /** Extra lower-case names from {@code API.setAliases}; searching by name also matches these. */
     public final List<String> aliases;
 
+    /** API.hides' answer for its runtime-hidden items: version << 1 | hidden (one field, so threads read it whole). */
+    public volatile int runtimeHidden = -1;
+
     private volatile String tooltip;
     private volatile List<String> tags;
 

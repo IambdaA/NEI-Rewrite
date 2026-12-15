@@ -1,6 +1,5 @@
 package codechicken.nei.client;
 
-import org.lwjgl.glfw.GLFW;
 
 import com.mojang.blaze3d.platform.InputConstants;
 

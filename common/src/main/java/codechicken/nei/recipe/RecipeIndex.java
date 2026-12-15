@@ -156,6 +156,15 @@ public final class RecipeIndex {
                 || withCatalysts && !i.catalysts().getOrDefault(stack.getItem(), List.of()).isEmpty();
     }
 
+    /** {@link #variantOf(ItemStack)}, read once per stack object during one index build. */
+    private static String variantOf(ItemStack stack, Map<ItemStack, String> known) {
+        final String v = known.get(stack);
+        if (v != null) return v;
+        final String made = variantOf(stack);
+        known.put(stack, made);
+        return made;
+    }
+
     /**
      * What tells this stack apart from other stacks of its item in the index: JEI's subtype ("" without one). A stack with
      * no components (NBT on 1.20.1) is the plain item. Only an item with a JEI subtype interpreter has variants, so damage, a
@@ -349,6 +358,9 @@ public final class RecipeIndex {
         int total = 0;
 
         final Set<String> removedIds = Presets.removedIds();
+        RecipeConverter.newBuild();
+        // the read shares one stack object between the recipes that list it: its variant is read through JEI once
+        final Map<ItemStack, String> variants = new java.util.IdentityHashMap<>();
 
         for (RecipeHolder<?> holder : recipes) {
             final List<RecipeDisplay> displays;
@@ -374,7 +386,7 @@ public final class RecipeIndex {
                         if (wildcardFluids(slot)) continue; // "any fluid" slot (a machine that takes or makes every fluid): not a recipe of each one
 
                         for (ItemStack option : slot.options()) {
-                            target.add(option.getItem(), variantOf(option), view);
+                            target.add(option.getItem(), variantOf(option, variants), view);
                         }
                     }
                 } catch (RuntimeException e) {
@@ -409,7 +421,7 @@ public final class RecipeIndex {
                 for (SlotView slot : view.slots()) {
                     if (!slot.output() && !slot.indexed()) continue;
                     final VariantIndex<Item, RecipeView> target = slot.output() ? outputs : inputs;
-                    for (ItemStack option : slot.options()) target.add(option.getItem(), variantOf(option), view);
+                    for (ItemStack option : slot.options()) target.add(option.getItem(), variantOf(option, variants), view);
                 }
                 // As in NEI, the "uses" of a machine are the recipes it can make. Not for the types NEI draws itself:
                 // its own crafting and furnace recipes aren't listed there either

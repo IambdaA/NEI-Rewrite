@@ -40,6 +40,9 @@ public final class NEIConfig {
     /** What the button of a {@link Kind#ACTION} row does. */
     public static final Map<Option, Runnable> ACTIONS = new java.util.HashMap<>();
 
+    /** Rows that only show when this mod is installed. */
+    public static final Map<Option, String> NEEDS_MOD = new java.util.HashMap<>();
+
     /** An {@link Kind#ACTION} row's mode button (NEI's DataDumper mode: CSV / NBT / Json ...): its value and the names. */
     public static final Map<Option, Cfg.IntValue> ACTION_MODES = new java.util.HashMap<>();
     public static final Map<Option, String[]> ACTION_MODE_NAMES = new java.util.HashMap<>();
@@ -116,6 +119,10 @@ public final class NEIConfig {
             .comment("Ignore overlap with the potion effect boxes next to the inventory: the item panels no longer leave out the slots under them (NEI: inventory.bookmarks.ignorePotionOverlap).")
             .define("ignorePotionOverlap", false);
 
+    public static final Cfg.BooleanValue MOVE_SIDEBAR_BUTTONS = BUILDER
+            .comment("Move the sidebar buttons of FTB Library (quests, teams, chunk map) from the top left corner to the strip left of the inventory, as GTNH's ServerUtilities does. They stay in the corner when something else is there.")
+            .define("moveSidebarButtons", true);
+
     /** NEI's "creative+" mode: the creative inventory key opens the extended inventory. Set by the gamemode button. */
     /** NEI's magnet mode (toolbar button): dropped items drift to you. Needs NEI Rewrite on the server. */
     public static final Cfg.BooleanValue MAGNET = BUILDER
@@ -153,7 +160,7 @@ public final class NEIConfig {
     /** 0 NTNH-Approximate, 1 GTNH-Modernity, 2 Vanilla ({@link #CHOICES}). NEI takes the look from the resource pack's button texture. */
     public static final Cfg.IntValue UI_STYLE = BUILDER
             .comment("Look of the buttons: 0 NTNH-Approximate (slate buttons that approximate the look of the NTNH pack), 1 GTNH-Modernity (the dark buttons of Modernity-GTNH), 2 Vanilla (classic grey).")
-            .defineInRange("uiStyle", 0, 0, 2);
+            .defineInRange("uiStyle", 2, 0, 2);
 
     // ---- Collapsible Items ----
     public static final Cfg.BooleanValue BOOKMARKS_WORLD = BUILDER
@@ -202,6 +209,11 @@ public final class NEIConfig {
             .comment("Ingredients on the \"+\" button's recipe while the mouse is on it: 0 Off, 1 Icon (a cross / tick in the corner of the slot), 2 Highlight (red / green slot). NEI's own default is Icon.")
             .defineInRange("itemPresenceOverlay", 2, 0, 2);
 
+    /** 0 top left, 1 top right, 2 bottom left, 3 bottom right, 4 centre. GTNH's {@code inventory.guirecipe.itemPresenceIconPosition}. */
+    public static final Cfg.IntValue PRESENCE_ICON_POSITION = BUILDER
+            .comment("Where the Icon form of the item overlay puts its tick or cross in the slot: 0 top left, 1 top right, 2 bottom left, 3 bottom right, 4 centre.")
+            .defineInRange("itemPresenceIconPosition", 3, 0, 4);
+
     public static final Cfg.BooleanValue RECIPE_GHOST = BUILDER
             .comment("While the mouse is on a crafting recipe's \"+\", draw the ingredients faded over the open screen's crafting grid. The recipe window covers that grid, so this is off by default.")
             .define("recipeGhostItems", false);
@@ -223,8 +235,17 @@ public final class NEIConfig {
             .define("slotHighlightPresent", true);
 
     public static final Cfg.IntValue MOB_RANGE = BUILDER
-            .comment("How far around you the mob spawn overlay (F7) reaches, in blocks. NEI uses 16.")
-            .defineInRange("mobOverlayRange", 16, 8, 32);
+            .comment("How far around you the mob spawn overlay (F7) reaches sideways, in blocks. GTNH's NEI uses 32 (8 to 64).")
+            .defineInRange("mobOverlayRange", 32, 8, 64);
+
+    public static final Cfg.IntValue MOB_RANGE_VERTICAL = BUILDER
+            .comment("How far above and below you the mob spawn overlay (F7) reaches, in blocks. GTNH's NEI uses 16 (4 to 64).")
+            .defineInRange("mobOverlayVerticalRange", 16, 4, 64);
+
+    /** 0 X, 1 Connected, 2 Square. GTNH's {@code world.overlays.mobOverlayStyle} (its Pufferfish sticker is not here). */
+    public static final Cfg.IntValue MOB_STYLE = BUILDER
+            .comment("The mark on each block of the mob spawn overlay: 0 X, 1 Connected (a light tint with an outline around each area), 2 Square.")
+            .defineInRange("mobOverlayStyle", 1, 0, 2);
 
     public static final Cfg.IntValue CRAFTABLES_ROWS = BUILDER
             .comment("How many rows the craftables panel may use.")
@@ -635,6 +656,14 @@ public final class NEIConfig {
             .comment("NEI's inventory.guirecipe.jeiStyleRecipeCatalyst: the machines column left of the recipe window. 0 None, 1 Grid (more columns when needed), 2 Scroll (one column with a scroll bar).")
             .defineInRange("jeiStyleRecipeCatalyst", 1, 0, 2);
 
+    public static final Cfg.BooleanValue RECIPE_FAVORITES_FIRST = BUILDER
+            .comment("GTNH NEI's recipe options button (heart): in the recipe window, favorite recipes come first.")
+            .define("recipesFavoritesFirst", false);
+
+    public static final Cfg.BooleanValue RECIPE_CRAFTABLE_FIRST = BUILDER
+            .comment("GTNH NEI's recipe options button (plus): in the recipe window, recipes you can craft from your inventory come first.")
+            .define("recipesCraftableFirst", false);
+
     public static final Cfg.BooleanValue RECIPE_CYCLED_TOOLTIP = BUILDER
             .comment("NEI's inventory.guirecipe.cycledIngredientsTooltip: the tooltip of an ingredient with alternatives lists them (\"Accepts following\").")
             .define("cycledIngredientsTooltip", true);
@@ -694,6 +723,7 @@ public final class NEIConfig {
     OPTIONS.add(new Option(null, "nei.options.mob_range", "nei.options.mob_range.tip", MOB_RANGE, Kind.INT, 8, 32));
     OPTIONS.add(new Option(null, "nei.options.autocraft", "nei.options.autocraft.tip", AUTOCRAFT, Kind.BOOL, 0, 0));
     OPTIONS.add(new Option(null, "nei.options.ignore_potion_overlap", "nei.options.ignore_potion_overlap.tip", IGNORE_POTION_OVERLAP, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option(null, "nei.options.move_sidebar", "nei.options.move_sidebar.tip", MOVE_SIDEBAR_BUTTONS, Kind.BOOL, 0, 0));
     OPTIONS.add(new Option("history", "nei.options.history_save", "nei.options.history_save.tip", HISTORY_SAVE, Kind.BOOL, 0, 0));
     OPTIONS.add(new Option("history", "nei.options.history_world", "nei.options.history_world.tip", HISTORY_WORLD, Kind.BOOL, 0, 0));
     OPTIONS.add(new Option("subsets", "nei.options.subsets_enabled", "nei.options.subsets_enabled.tip", SUBSETS_ENABLED, Kind.BOOL, 0, 0));
@@ -914,6 +944,7 @@ public final class NEIConfig {
         color(bookmarks, "nei.options.bookmark_marker_color", "nei.options.bookmark_marker_color.tip", BOOKMARK_MARKER_COLOR);
         bool(bookmarks, "nei.options.bookmark_handler_icon", "nei.options.bookmark_handler_icon.tip", BOOKMARK_HANDLER_ICON, "nei.options.value.yes", "nei.options.value.no");
         put(old, bookmarks, IGNORE_POTION_OVERLAP, "nei.options.ignore_potion_overlap", null, null);
+        put(old, bookmarks, MOVE_SIDEBAR_BUTTONS, "nei.options.move_sidebar", null, null);
         bool(bookmarks, "nei.options.bookmark_items_with_recipe", "nei.options.bookmark_items_with_recipe.tip", BOOKMARK_ITEMS_WITH_RECIPE, "nei.options.value.yes", "nei.options.value.no");
         bool(bookmarks, "nei.options.bookmark_recipe_with_count", "nei.options.bookmark_recipe_with_count.tip", BOOKMARK_RECIPE_WITH_COUNT, "nei.options.value.yes", "nei.options.value.no");
         bool(bookmarks, "nei.options.tree_zoom_no_ctrl", "nei.options.tree_zoom_no_ctrl.tip", TREE_ZOOM_NO_CTRL, "nei.options.value.yes", "nei.options.value.no");
@@ -925,6 +956,7 @@ public final class NEIConfig {
         bool(recipe, "nei.options.recipe_creative_tabs", "nei.options.recipe_creative_tabs.tip", RECIPE_CREATIVE_TABS, "nei.options.value.creative", "nei.options.value.jei");
         put(old, recipe, PRESENCE_OVERLAY, "nei.options.presence_overlay", null, null);
         put(old, recipe, PRESENCE_HIGHLIGHT_PRESENT, "nei.options.presence_highlight_present", null, null);
+        choice(recipe, "nei.options.presence_icon_position", "nei.options.presence_icon_position.tip", PRESENCE_ICON_POSITION, "nei.options.value.top_left", "nei.options.value.top_right", "nei.options.value.bottom_left", "nei.options.value.bottom_right", "nei.options.value.center_pos");
         bool(recipe, "nei.options.recipe_infinite_scroll", "nei.options.recipe_infinite_scroll.tip", RECIPE_INFINITE_SCROLL, "nei.options.value.yes", "nei.options.value.no");
         number(recipe, "nei.options.recipe_max_height", "nei.options.recipe_max_height.tip", RECIPE_MAX_HEIGHT, 166, 4000);
         bool(recipe, "nei.options.recipe_shift_overlay", "nei.options.recipe_shift_overlay.tip", RECIPE_SHIFT_OVERLAY, "nei.options.value.yes", "nei.options.value.no");
@@ -955,6 +987,14 @@ public final class NEIConfig {
         put(old, collapse, COLLAPSIBLE_CUSTOM_NAME, "nei.options.collapsible_custom_name", null, null);
         put(old, collapse, COLLAPSIBLE_EXPANDED_COLOR, "nei.options.collapsible_expanded_color", null, null);
         put(old, collapse, COLLAPSIBLE_COLLAPSED_COLOR, "nei.options.collapsible_collapsed_color", null, null);
+
+        // the Collapsible Groups mod's own editor, from the same page
+        final Option groupsEditor = new Option(collapse, "nei.options.collapsible_groups_editor",
+                "nei.options.collapsible_groups_editor.tip", null, Kind.ACTION, 0, 0);
+        OPTIONS.add(groupsEditor);
+        STUB_TEXT.put(groupsEditor, "nei.options.value.open");
+        NEEDS_MOD.put(groupsEditor, "collapsible_groups");
+        ACTIONS.put(groupsEditor, () -> codechicken.nei.client.CgEditor.open());
 
         final String zoom = "inventory.itemzoom";
         put(old, zoom, ZOOM_ENABLED, "nei.options.zoom_enabled", "nei.options.value.enabled", "nei.options.value.disabled");
@@ -1002,6 +1042,8 @@ public final class NEIConfig {
         OPTIONS.add(new Option("world.presets", "", "", null, Kind.BOOL, 0, 0));
         bool("world.overlays", "nei.options.overlays_lock", "nei.options.overlays_lock.tip", OVERLAYS_LOCK, "nei.options.value.enabled", "nei.options.value.disabled");
         put(old, "world", MOB_RANGE, "nei.options.mob_range", null, null);
+        number("world.overlays", "nei.options.mob_range_vertical", "nei.options.mob_range_vertical.tip", MOB_RANGE_VERTICAL, 4, 64);
+        choice("world.overlays", "nei.options.mob_style", "nei.options.mob_style.tip", MOB_STYLE, "nei.options.value.x", "nei.options.value.connected", "nei.options.value.square");
         old.remove(original(old, HUD_ENABLED));
         old.remove(original(old, HUD_X));
         old.remove(original(old, HUD_Y));
@@ -1055,6 +1097,23 @@ public final class NEIConfig {
         OPTIONS.add(report);
         STUB_TEXT.put(report, "nei.options.value.open_github");
         ACTIONS.put(report, () -> codechicken.nei.client.ReleaseNotice.openIssues()); // a lambda: the client class loads only when clicked
+
+        // the in-game guide, when GuideME is installed
+        final Option guide = new Option(null, "nei.options.open_guide", "nei.options.open_guide.tip", null, Kind.ACTION, 0, 0);
+        OPTIONS.add(guide);
+        STUB_TEXT.put(guide, "nei.options.value.open");
+        NEEDS_MOD.put(guide, "guideme");
+        ACTIONS.put(guide, () -> codechicken.nei.client.GuideOpen.open());
+
+        // the settings code: copy every setting as one line of text, apply one someone sent
+        final Option copyCode = new Option(null, "nei.options.code_copy", "nei.options.code_copy.tip", null, Kind.ACTION, 0, 0);
+        OPTIONS.add(copyCode);
+        STUB_TEXT.put(copyCode, "nei.options.value.copy");
+        ACTIONS.put(copyCode, () -> codechicken.nei.client.SettingsShare.copy());
+        final Option pasteCode = new Option(null, "nei.options.code_paste", "nei.options.code_paste.tip", null, Kind.ACTION, 0, 0);
+        OPTIONS.add(pasteCode);
+        STUB_TEXT.put(pasteCode, "nei.options.value.apply");
+        ACTIONS.put(pasteCode, () -> codechicken.nei.client.SettingsShare.paste());
 
         for (Option o : old) { // an option added later and not placed above still shows up
             OPTIONS.add(new Option(inv, o.labelKey(), o.tipKey(), o.value(), o.kind(), o.min(), o.max()));

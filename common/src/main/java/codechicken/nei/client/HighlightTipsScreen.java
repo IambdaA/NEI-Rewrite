@@ -109,12 +109,12 @@ final class HighlightTipsScreen extends Screen {
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
         final int mx = (int) event.x();
         final int my = (int) event.y();
-        if (event.button() == 0 && Draw.in(mx, my, buttonX(), buttonY(), 80, 20)) { // GuiCCButton acts when pressed
+        if (GLFW.button(event.button()) == 0 && Draw.in(mx, my, buttonX(), buttonY(), 80, 20)) { // GuiCCButton acts when pressed
             NEIConfig.HUD_ENABLED.set(!shown());
             NEIConfig.changed();
             return true;
         }
-        if (event.button() == 0 && shown()) {
+        if (GLFW.button(event.button()) == 0 && shown()) {
             final int[] b = box(mx, my);
             if (Draw.in(mx, my, b[0], b[1], b[2], b[3])) {
                 dragging = true;
@@ -127,7 +127,7 @@ final class HighlightTipsScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (event.button() == 0 && dragging) {
+        if (GLFW.button(event.button()) == 0 && dragging) {
             final int[] pos = renderPos((int) event.x(), (int) event.y());
             NEIConfig.HUD_X.set(pos[0]);
             NEIConfig.HUD_Y.set(pos[1]);

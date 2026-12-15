@@ -82,8 +82,24 @@ final class AutoCraft {
     private static int serverId, serverDelay, serverBusy;
     private static boolean serverOff;
     private static int serverTimes;
+    /** GTNH's speed ramp, or null when this player is let through (single player, operators). */
+    private static CraftRamp ramp;
 
     private AutoCraft() {}
+
+    /** The ramp is skipped in single player and for operators (GTNH: the {@code autocraft-instant} permission). */
+    private static boolean instant() {
+        return Minecraft.getInstance().getSingleplayerServer() != null || Perms.canUseCommands();
+    }
+
+    /** How many crafts the next batch may hold: {@code cap} without a ramp, 0 while the ramp has earned none yet. */
+    private static int allowed(int cap) {
+        return ramp == null ? cap : Math.min(cap, ramp.available(System.nanoTime()));
+    }
+
+    private static void spend(int crafts) {
+        if (ramp != null) ramp.spend(crafts);
+    }
 
     static boolean enabled() {
         return NEIConfig.AUTOCRAFT.getAsBoolean();
@@ -156,11 +172,13 @@ final class AutoCraft {
         serverOff = false;
         serverDelay = 0;
         serverBusy = 0;
+        ramp = instant() ? null : new CraftRamp();
         return true;
     }
 
     private static void stop() {
         screen = null;
+        ramp = null;
         step = null;
         view = null;
         ServerCraft.clear();
@@ -263,12 +281,17 @@ final class AutoCraft {
         final int per = Math.max(1, made.getCount());
         final int room = (carried.isEmpty() ? made.getMaxStackSize() : carried.getMaxStackSize() - carried.getCount()) / per;
         ae2Batch = (int) Math.max(1, Math.min(left, room));
+        if (ramp != null) {
+            ae2Batch = Math.min(ae2Batch, allowed(ae2Batch));
+            if (ae2Batch == 0) return; // the ramp has not earned a craft yet: look again next tick
+            spend(ae2Batch);
+        }
         ae2Expected = carriedBefore + ae2Batch * per;
         ae2Seen = carriedBefore;
         ae2Still = 0;
         // a left click on the output, given to the screen itself (AE2's screen turns it into its own craft action)
         final var click = new net.minecraft.client.input.MouseButtonEvent(screen.leftPos + out.x + 8, screen.topPos + out.y + 8,
-                new net.minecraft.client.input.MouseButtonInfo(org.lwjgl.glfw.GLFW.GLFW_MOUSE_BUTTON_LEFT, 0));
+                new net.minecraft.client.input.MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0));
         for (int i = 0; i < ae2Batch; i++) {
             screen.mouseClicked(click, false);
             screen.mouseReleased(click);
@@ -329,7 +352,9 @@ final class AutoCraft {
         final var recipe = codechicken.nei.recipe.RecipeIndex.craftingRecipeId(view);
         if (recipe == null) return false;
         serverId++;
-        serverTimes = (int) Math.min(left, CraftPackets.MAX_TIMES);
+        serverTimes = allowed((int) Math.min(left, CraftPackets.MAX_TIMES));
+        if (serverTimes == 0) return true; // the ramp has not earned a craft yet: wait in FILL
+        spend(serverTimes);
         ServerCraft.clear();
         ServerCraft.sent++;
         NotEnoughItems.platform().sendToServer(new CraftRequest(serverId, menu.containerId, recipe, serverTimes, List.of()));
@@ -396,6 +421,7 @@ final class AutoCraft {
             return false;
         }
         resultName = result.options().get(0).getHoverName().getString();
+        if (ramp != null) ramp.recipe(step.recipeId());
         if (ae2 ? codechicken.nei.recipe.CraftingBridge.state(screen.getMenu(), view) == RecipeView.Drawn.Transfer.NONE && !serverCan()
                 : !RecipeTransfer.canTransfer(screen, view)) {
             fail(Lang.get("nei.autocraft.no_fit", resultName));
@@ -440,7 +466,9 @@ final class AutoCraft {
                     stable = 0;
                     return;
                 }
-                final RecipeTransfer.Result r = RecipeTransfer.transfer(screen, view, (int) Math.min(left, 64));
+                final int batch = allowed((int) Math.min(left, 64));
+                if (batch == 0) return; // the ramp has not earned a craft yet
+                final RecipeTransfer.Result r = RecipeTransfer.transfer(screen, view, batch);
                 if (r.error() != null) {
                     fail(r.error());
                 } else if (!r.missing().isEmpty() || r.sets() == 0) {
@@ -448,6 +476,7 @@ final class AutoCraft {
                     fail(Lang.get("nei.autocraft.missing_for", missingText(r.missing()), resultName));
                 } else {
                     sets = r.sets();
+                    spend(sets);
                     phase = Phase.WAIT_RESULT;
                     ticks = 0;
                     stable = 0;

@@ -32,10 +32,14 @@ public final class UnitTests {
                 IconMatteTest::run,
                 IngredientIdsTest::run,
                 CraftServerTest::run,
+                CraftRampTest::run,
                 SafeFileTest::run,
                 VariantIndexTest::run,
                 InternerTest::run,
-                I18nTest::run);
+                I18nTest::run,
+                CgGroupsTest::run,
+                BookmarkInvalidSlotsTest::run,
+                SettingsCodeTest::run);
         final List<String> names = List.of(
                 "ChainMathTest",
                 "SearchParserTest",
@@ -51,10 +55,14 @@ public final class UnitTests {
                 "IconMatteTest",
                 "IngredientIdsTest",
                 "CraftServerTest",
+                "CraftRampTest",
                 "SafeFileTest",
                 "VariantIndexTest",
                 "InternerTest",
-                "I18nTest");
+                "I18nTest",
+                "CgGroupsTest",
+                "BookmarkInvalidSlotsTest",
+                "SettingsCodeTest");
 
         int passes = 0;
         int fails = 0;

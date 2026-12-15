@@ -211,7 +211,7 @@ final class PanelSettingsScreen extends Screen {
 
     @Override
     public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
-        if (event.button() == 0) {
+        if (GLFW.button(event.button()) == 0) {
             final int mx = (int) event.x();
             final int my = (int) event.y();
             if (!bookmarks.press(mx, my)) items.press(mx, my);
@@ -221,7 +221,7 @@ final class PanelSettingsScreen extends Screen {
 
     @Override
     public boolean mouseReleased(MouseButtonEvent event) {
-        if (event.button() == 0) {
+        if (GLFW.button(event.button()) == 0) {
             bookmarks.release((int) event.x(), (int) event.y());
             items.release((int) event.x(), (int) event.y());
         }

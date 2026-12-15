@@ -1,5 +1,6 @@
 package codechicken.nei.client;
 
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.network.chat.Component;
@@ -99,8 +100,9 @@ final class Draw {
 
     /** The classic grey button. */
     private static void vanillaButton(GuiGraphicsExtractor g, int x, int y, int w, int h, int state) {
-        if (state == 0) bevel(g, x, y, w, h, 0xFF000000, 0xFF4A4A4A, 0xFF5A5A5A, 0xFF5A5A5A, 0xFF2E2E2E);
-        else bevel(g, x, y, w, h, 0xFF000000, state == 2 ? 0xFF7D87B5 : 0xFF6F6F6F, 0xFFA8A8A8, 0xFFA8A8A8, 0xFF3E3E3E);
+        // GTNH's widgets/button.png: frames normal, hover, active, disabled (12 x 12, borders 2 2 2 3)
+        final int frame = state == 1 ? 0 : state == 2 ? 1 : state == 3 ? 2 : 3;
+        Tex.nine(g, Tex.BUTTON, 12, 48, x, y, w, h, 0, frame * 12, 12, 12, 2, 2, 2, 3);
     }
 
     /**
@@ -129,7 +131,7 @@ final class Draw {
             final int th = Math.min(32, h - dy);
             for (int dx = 0; dx < w; dx += 32) {
                 final int tw = Math.min(32, w - dx);
-                g.blit(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, DIRT, x + dx, y + dy, 0f, 0f, tw, th, 32,
+                g.blit(RenderPipelines.GUI_TEXTURED, DIRT, x + dx, y + dy, 0f, 0f, tw, th, 32,
                         32);
             }
         }
@@ -170,7 +172,7 @@ final class Draw {
      * cycle; what has burnt away stays as a faint trace. {@code x, y} is its top left corner; {@code fraction} is 0-1.
      */
     static void flame(GuiGraphicsExtractor g, int x, int y, float fraction) {
-        g.blitSprite(net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED, FLAME, x, y, 14, 14);
+        g.blitSprite(RenderPipelines.GUI_TEXTURED, FLAME, x, y, 14, 14);
         final int burnt = (int) (fraction * 14);
         if (burnt > 0) g.fill(x, y, x + 14, y + burnt, 0xC0C6C6C6); // the window's grey, nearly opaque
     }

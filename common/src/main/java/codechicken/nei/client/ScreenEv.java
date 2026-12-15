@@ -91,7 +91,7 @@ public final class ScreenEv {
     }
 
     public int getButton() {
-        return mouse.button();
+        return GLFW.button(mouse.button());
     }
 
     public MouseButtonEvent getMouseButtonEvent() {

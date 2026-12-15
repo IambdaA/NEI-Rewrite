@@ -22,6 +22,14 @@ final class Tex {
     static final Identifier ICONS = sheet("nei_sprites");
     /** The station column background (36 x 36). */
     static final Identifier CATALYST = sheet("catalyst_tab");
+    static final Identifier CATALYST_SLOT = sheet("catalyst_slot");
+    static final Identifier OPTIONS_TAB = sheet("options_tab");
+    static final Identifier WINDOW = sheet("window");
+    static final Identifier RECIPE_ICONS = sheet("recipe_icons");
+    static final Identifier ICON_NAV = sheet("icon_nav");
+    static final Identifier BUTTON = sheet("button");
+    static final Identifier ICON_SEARCH = sheet("icon_search");
+    static final Identifier TAB = sheet("tab");
 
     private Tex() {}
 
@@ -33,6 +41,12 @@ final class Tex {
     static void blit(GuiGraphicsExtractor g, Identifier tex, int texW, int texH, int x, int y, int u, int v, int w,
             int h) {
         g.blit(RenderPipelines.GUI_TEXTURED, tex, x, y, (float) u, (float) v, w, h, texW, texH);
+    }
+
+    /** Draws the {@code uw x vh} part of a sheet at {@code (u, v)} scaled to {@code w x h} (GTNH's sprites are 2x). */
+    static void blitScaled(GuiGraphicsExtractor g, Identifier tex, int texW, int texH, int x, int y, int w, int h, int u,
+            int v, int uw, int vh) {
+        g.blit(RenderPipelines.GUI_TEXTURED, tex, x, y, (float) u, (float) v, w, h, uw, vh, texW, texH);
     }
 
     /**

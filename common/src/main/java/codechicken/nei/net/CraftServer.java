@@ -401,7 +401,7 @@ public final class CraftServer {
                 if (!left.isEmpty()) {
                     // nothing moved: nothing was taken. Part moved: the craft happened, the rest is dropped at the player's feet
                     if (left.getCount() == shown.getCount()) return finish(Reason.INVENTORY_FULL);
-                    player.drop(left.copy(), false);
+                    dropAtFeet(player, left.copy());
                     setResult(ItemStack.EMPTY);
                 }
                 crafted++;
@@ -525,7 +525,7 @@ public final class CraftServer {
                 } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
                     if (!moving.isEmpty()) {
                         if (cell.getItem().isEmpty()) cell.set(moving);
-                        else player.drop(moving, false);
+                        else dropAtFeet(player, moving);
                     }
                     throw e;
                 }
@@ -562,7 +562,7 @@ public final class CraftServer {
             if (carried.isEmpty()) return;
             intoNetwork(carried);
             if (!carried.isEmpty()) insert(carried);
-            if (!carried.isEmpty()) player.drop(carried.copy(), false);
+            if (!carried.isEmpty()) dropAtFeet(player, carried.copy());
             menu.setCarried(ItemStack.EMPTY);
         }
 
@@ -766,7 +766,7 @@ public final class CraftServer {
             resultSlot.onQuickCraft(stack, before);
             setResult(ItemStack.EMPTY); // a leftover that did not fit is dropped below and must not stay takeable
             resultSlot.onTake(player, stack);
-            if (!stack.isEmpty()) player.drop(stack, false);
+            if (!stack.isEmpty()) dropAtFeet(player, stack);
             return true;
         }
 
@@ -944,5 +944,10 @@ public final class CraftServer {
                 slot.set(stack.split(Math.min(stack.getCount(), slot.getMaxStackSize(stack))));
             }
         }
+    }
+
+    /** Drops a stack at the player's feet; from 26.3 the server says so with a {@code Prediction}. */
+    private static void dropAtFeet(net.minecraft.world.entity.player.Player player, ItemStack stack) {
+        player.drop(stack, false);
     }
 }

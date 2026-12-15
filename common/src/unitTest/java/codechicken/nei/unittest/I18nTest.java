@@ -48,6 +48,16 @@ final class I18nTest {
                 .getAsJsonObject().entrySet()) {
             keys.put(e.getKey(), e.getValue().getAsString());
         }
+        try (Stream<Path> locales = Files.list(lang.getParent())) {
+            for (Path other : locales.filter(f -> f.toString().endsWith(".json")).sorted().toList()) {
+                if (other.equals(lang)) continue;
+                for (var e : com.google.gson.JsonParser.parseString(Files.readString(other, StandardCharsets.UTF_8))
+                        .getAsJsonObject().entrySet()) {
+                    c.isTrue(other.getFileName() + " has no key that en_us.json lacks: " + e.getKey(),
+                            keys.containsKey(e.getKey()));
+                }
+            }
+        }
         final List<String[]> allow = new ArrayList<>();
         final Path allowFile = tree.resolve("common/src/unitTest/i18n-allow.txt");
         if (Files.exists(allowFile)) {

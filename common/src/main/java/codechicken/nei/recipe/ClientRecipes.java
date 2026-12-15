@@ -28,6 +28,11 @@ public final class ClientRecipes {
             final Collection<RecipeHolder<?>> recipes = (Collection) map.byType((RecipeType) type);
             list.addAll(recipes);
         }
+        setAll(list);
+    }
+
+
+    private static void setAll(List<RecipeHolder<?>> list) {
         all = List.copyOf(list);
         RecipeIndex.invalidate();
         NotEnoughItems.LOGGER.info("NEI received {} recipes from the server", all.size());

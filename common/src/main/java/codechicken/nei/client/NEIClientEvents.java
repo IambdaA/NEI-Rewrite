@@ -31,7 +31,7 @@ import net.minecraft.world.item.ItemStack;
  */
 public final class NEIClientEvents {
 
-    static final int GLFW_KEY_ESCAPE = 256;
+    static final int GLFW_KEY_ESCAPE = GLFW.GLFW_KEY_ESCAPE;
 
     static final ItemPanel ITEMS = new ItemPanel(ItemList::getFiltered, false).withCollapsible();
     static final BookmarkPanel BOOKMARKS = new BookmarkPanel("nei.bookmarks.hint_1", "nei.bookmarks.hint_2", "nei.bookmarks.hint_3", "nei.bookmarks.hint_4");

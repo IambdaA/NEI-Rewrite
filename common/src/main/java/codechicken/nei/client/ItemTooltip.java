@@ -110,6 +110,12 @@ final class ItemTooltip {
         pending = ItemStack.EMPTY;
     }
 
+    /** Asks for the "Bookmarks Group" tooltip of the page label, which stands for the default group. */
+    static void requestHeader(boolean crafting) {
+        pendingStrip = crafting ? 5 : 4;
+        pending = ItemStack.EMPTY;
+    }
+
     /** Asks for a tooltip for this item at the end of the frame. The last request of a frame wins. */
     static void request(ItemStack stack, HotkeyHelp.Where where) {
         request(stack, where, List.of());
@@ -147,7 +153,7 @@ final class ItemTooltip {
         }
         if (pendingStrip != 0) {
             if (HotkeyHelp.helpDown()) {
-                HotkeyHelp.drawStrip(g, mx, my, sw, sh, pendingStrip >= 2, pendingStrip == 3);
+                HotkeyHelp.drawStrip(g, mx, my, sw, sh, pendingStrip >= 2, pendingStrip == 3 || pendingStrip == 5, pendingStrip >= 4);
             } else {
                 box(g, mx, my, sw, sh, hinted(Lang.of("nei.hotkeys.title_group")), 0, 0,
                         pendingChain.isEmpty() ? null : new Stack(new ArrayList<>(pendingChain)));
