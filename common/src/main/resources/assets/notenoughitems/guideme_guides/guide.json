@@ -1,0 +1,14 @@
+{
+  "item_settings": {
+    "display_name": {
+      "type": "translatable",
+      "translate": "notenoughitems.guide.name"
+    },
+    "tooltip_lines": [
+      {
+        "text": "How to use NEI Rewrite",
+        "color": "dark_gray"
+      }
+    ]
+  }
+}

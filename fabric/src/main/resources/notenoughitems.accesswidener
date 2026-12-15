@@ -1,0 +1,7 @@
+accessWidener v2 official
+# The panels are laid out around the container screen's frame
+accessible method net/minecraft/client/gui/screens/inventory/AbstractContainerScreen getHoveredSlot ()Lnet/minecraft/client/gui/components/inventory/SlotWidget;
+accessible field net/minecraft/client/gui/screens/inventory/AbstractContainerScreen leftPos I
+accessible field net/minecraft/client/gui/screens/inventory/AbstractContainerScreen topPos I
+accessible field net/minecraft/client/gui/screens/inventory/AbstractContainerScreen imageWidth I
+accessible field net/minecraft/client/gui/screens/inventory/AbstractContainerScreen imageHeight I

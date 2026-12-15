@@ -1,0 +1,12 @@
+# Component.literal("...") lines with letters that stay literal: not English UI text (I18nTest).
+# One per line: <path ending>|<text the line contains>. Say why above each group.
+# the pull button shows the letter P (a symbol, as in NEI)
+client/BookmarkPanel.java|Component.literal("P")
+# ReleaseNotice: brand names (the mod's chat prefix and the link word) stay literal.
+client/ReleaseNotice.java|Component.literal("GitHub")
+client/ReleaseNotice.java|Component.literal("[NEI Rewrite] ")
+# PresetsWindow: one-letter mode marks drawn in the list, as in NEI (symbols, like the "F" box).
+client/PresetsWindow.java|Component.literal("H")
+client/PresetsWindow.java|Component.literal("S")
+client/PresetsWindow.java|Component.literal("R")
+client/PresetsWindow.java|Component.literal("G")

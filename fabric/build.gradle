@@ -1,0 +1,211 @@
+plugins {
+    id 'java-library'
+    id 'net.fabricmc.fabric-loom' version '1.19.7' // 1.17 cannot read 26.4's "3.4.3-mojang" LWJGL version; 1.19 needs Gradle 9.8
+}
+
+base {
+    archivesName = "${mod_id}-fabric-${minecraft_version}"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+    withSourcesJar()
+}
+
+// The shared code (plain Minecraft code) is compiled into this jar together with the Fabric glue in this module.
+sourceSets.main.java.srcDir '../common/src/main/java'
+sourceSets.main.resources.srcDir '../common/src/main/resources'
+
+repositories {
+    // JEI's API (for the JEI recipe bridge, codechicken.nei.jei)
+    maven {
+        url = 'https://maven.blamejared.com'
+        content {
+            includeGroup 'mezz.jei'
+            includeGroup 'net.mezzdev.config'
+        }
+    }
+}
+
+// Without JEI (jei_version=none) the JEI bridge package is not compiled
+if (jei_version == 'none') {
+    sourceSets.main.java.exclude('codechicken/nei/jei/**')
+}
+
+// Dev-only test driver (src/smoketest): used by the smokeTest run below, never part of the published jar.
+sourceSets {
+    smoketest {
+        java.srcDir '../common/src/smoketest/java' // the loader-neutral driver (SmokeCore)
+        compileClasspath += main.compileClasspath + main.output
+        runtimeClasspath += main.runtimeClasspath + main.output
+    }
+}
+if (jei_version == 'none') {
+    sourceSets.smoketest.java.exclude('codechicken/nei/smoketest/JeiProbe.java') // the driver's JEI plugin
+}
+
+// The same driver as a jar for test copies of Prism instances (26.x is not obfuscated: no remapping).
+// ./gradlew :fabric:smoketestJar -> fabric/build/libs/nei-smoketest-fabric-<mc>-<version>.jar
+tasks.register('smoketestJar', Jar) {
+    from sourceSets.smoketest.output
+    archiveBaseName = "nei-smoketest-fabric-${minecraft_version}"
+}
+
+loom {
+    // 26.x is not obfuscated: no mappings, no remapping (Mojang's own names)
+    accessWidenerPath = file('src/main/resources/notenoughitems.accesswidener')
+
+    mods {
+        "${mod_id}" { sourceSet sourceSets.main }
+        nei_smoketest { sourceSet sourceSets.smoketest }
+    }
+
+    // ./gradlew :fabric:runSmokeTest -Pnei.smoketest.script=<file>  (see smoketest/README.md in the tree root)
+    runs {
+        smokeTest {
+            client()
+            name = 'NEI Smoke Test'
+            source sourceSets.smoketest
+            runDir = 'run-smoketest'
+            programArgs '--width', '1280', '--height', '720'
+            if (project.hasProperty('nei.smoketest.script')) {
+                vmArg "-Dnei.smoketest.script=${file(project.property('nei.smoketest.script')).absolutePath}"
+            }
+        }
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    implementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    implementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+
+    // The JEI recipe bridge reads the recipes of every mod that has a JEI plugin. Only the API is needed to compile;
+    // the full JEI is on the dev client's runtime classpath only (it is not a dependency of the published mod).
+    if (jei_version != 'none') {
+        compileOnly "mezz.jei:jei-${minecraft_version}-common-api:${jei_version}"
+        compileOnly "mezz.jei:jei-${minecraft_version}-fabric-api:${jei_version}"
+        runtimeOnly "mezz.jei:jei-${minecraft_version}-fabric:${jei_version}"
+    }
+}
+
+// ---- JEI host (1.4, see docs/plan-1.4.md in the project folder) ----
+// NEI's jar carries JEI's own library (MIT, by mezz) as a nested mod with id "jei". Fabric uses it only when JEI itself
+// is not installed (a mod in the mods folder always wins over a nested one), so mods' JEI plugins work without JEI:
+// NEI's JEI bridge reads this runtime the way it reads JEI's.
+if (jei_version != 'none') {
+    // JEI 31 (26.3 and later) no longer nests its config library (mezz_config): it is a mod of its own, and
+    // mezz_config_version in gradle.properties names it. Without that property the library is the jar nested in JEI's own.
+    var mezzConfigVersion = findProperty('mezz_config_version')
+    configurations {
+        jeiHostSource { transitive = false }
+        jeiConfigSource { transitive = false }
+    }
+    dependencies {
+        jeiHostSource "mezz.jei:jei-${minecraft_version}-fabric:${jei_version}"
+        if (mezzConfigVersion) jeiConfigSource "net.mezzdev.config:mezz_config-${minecraft_version}-fabric:${mezzConfigVersion}"
+    }
+    sourceSets {
+        jeihost {
+            java.srcDir 'src/jeihost/java'
+            java.srcDir '../common/src/jeihost/java'
+            compileClasspath += main.compileClasspath + configurations.jeiHostSource + configurations.jeiConfigSource
+        }
+    }
+    // the name of JEI's nested mezz_config jar (JEI's config library, MIT, by mezz), which JEI's core needs
+    var mezzConfigJar = providers.provider {
+        if (mezzConfigVersion) return configurations.jeiConfigSource.singleFile.name
+        var jei = new java.util.zip.ZipFile(configurations.jeiHostSource.singleFile)
+        try {
+            jei.entries().collect { it.name }.find { it ==~ /META-INF\/jars\/mezz_config-[^\/]+\.jar/ }.substring('META-INF/jars/'.length())
+        } finally {
+            jei.close()
+        }
+    }
+    // HostStarter, NEI's copy of JEI's JeiStarter, uses types from JEI's nested config library (mezz_config), so the
+    // host also compiles against that jar, taken out of JEI's jar
+    var jeiHostCompileLib = tasks.register('jeiHostCompileLib', Copy) {
+        from({ zipTree(configurations.jeiHostSource.singleFile) }) {
+            include 'META-INF/jarjar/mezz_config-*.jar', 'META-INF/jars/mezz_config-*.jar'
+            eachFile { path = name }
+        }
+        includeEmptyDirs = false
+        into layout.buildDirectory.dir('jeihost/compilelib')
+    }
+    sourceSets.jeihost.compileClasspath += fileTree(layout.buildDirectory.dir('jeihost/compilelib')) {
+        include '*.jar'
+        builtBy jeiHostCompileLib
+    }
+    var jeiHostMetadata = tasks.register('jeiHostMetadata', ProcessResources) {
+        inputs.property 'jei_version', jei_version
+        inputs.files configurations.jeiHostSource, configurations.jeiConfigSource
+        expand jei_version: jei_version, mezz_config_jar: "${-> mezzConfigJar.get()}"
+        from 'src/jeihost/templates'
+        into layout.buildDirectory.dir('generated/jeiHostMetadata')
+    }
+    // What of JEI's jar the host takes: the API, JEI's core (common, library), its Fabric platform code, the two mixins
+    // that tell JEI when the recipes have arrived and when the world is left, and its nested mezz_config. Not JEI's
+    // screens (gui), its search engine (modshade: Lucene), its mod classes, or its key mapping and chat code.
+    var jeiHostJar = tasks.register('jeiHostJar', Jar) {
+        archiveFileName = "nei-jei-host-fabric-${minecraft_version}-${jei_version}.jar"
+        destinationDirectory = layout.buildDirectory.dir('jeihost')
+        from sourceSets.jeihost.output
+        from jeiHostMetadata
+        from '../common/src/jeihost/resources' // JEI's MIT license (META-INF/LICENSE-JEI.txt)
+        if (mezzConfigVersion) from(configurations.jeiConfigSource) { into 'META-INF/jars' } // JEI 31's config library
+        from({ zipTree(configurations.jeiHostSource.singleFile) }) {
+            include 'mezz/jei/api/**', 'mezz/jei/common/**', 'mezz/jei/library/**', 'mezz/jei/package-info.class'
+            include 'mezz/jei/fabric/package-info.class', 'mezz/jei/fabric/platform/**', 'mezz/jei/fabric/events/**'
+            include 'mezz/jei/fabric/network/**', 'mezz/jei/fabric/config/**', 'mezz/jei/fabric/input/**'
+            include 'mezz/jei/fabric/ingredients/**', 'mezz/jei/fabric/startup/FabricPluginFinder*'
+            include 'mezz/jei/fabric/mixin/package-info.class', 'mezz/jei/fabric/mixin/ClientPacketListenerRecipeUpdateMixin*'
+            include 'mezz/jei/fabric/mixin/MinecraftMixin*'
+            include 'assets/jei/**', 'jei.accesswidener', 'META-INF/jars/mezz_config-*.jar'
+            include 'META-INF/services/mezz.jei.common.platform.IPlatformHelper'
+            // NEI's own copies in common/src/jeihost replace these: PluginCaller tells HostStarter which plugin failed,
+            // RecipeRegistration holds back recipes added from other threads during the background start
+            exclude 'mezz/jei/library/load/PluginCaller.class'
+            exclude 'mezz/jei/library/load/registration/RecipeRegistration.class'
+        }
+    }
+    tasks.named('jar') {
+        from(jeiHostJar) { into 'META-INF/jars' }
+        // and list it in NEI's fabric.mod.json (only in the jar: the dev run uses the real JEI)
+        var hostFile = "META-INF/jars/nei-jei-host-fabric-${minecraft_version}-${jei_version}.jar"
+        filesMatching('fabric.mod.json') {
+            filter { String line -> line.contains('"accessWidener"') ? "${line}\n  \"jars\": [{ \"file\": \"${hostFile}\" }]," : line }
+        }
+        // the entry goes in after the "accessWidener" line: fail here, not in the game, if that line ever moves
+        doLast {
+            var built = new java.util.zip.ZipFile(archiveFile.get().asFile)
+            try {
+                if (!built.getInputStream(built.getEntry('fabric.mod.json')).text.contains(hostFile)) {
+                    throw new GradleException("NEI's fabric.mod.json does not list the JEI host (${hostFile})")
+                }
+            } finally {
+                built.close()
+            }
+        }
+    }
+}
+
+processResources {
+    var props = [
+            mod_id               : mod_id,
+            mod_name             : mod_name,
+            mod_license          : mod_license,
+            mod_version          : mod_version,
+            mod_authors          : mod_authors,
+            minecraft_version    : minecraft_version,
+            fabric_loader_version: fabric_loader_version,
+    ]
+    inputs.properties props
+    filesMatching('fabric.mod.json') {
+        expand props
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 25
+}
