@@ -210,7 +210,7 @@ public final class ItemPanel {
 
     /** Handles clicks on the page buttons. Returns true if the click was consumed. */
     public boolean mouseClicked(double mx, double my, int button) {
-        if (!nav || !isVisible()) return false;
+        if (!nav || !isVisible() || items().isEmpty()) return false; // as in NEI, no page row without items
         // NEI's "G" button: left toggles every group, right closes them all
         if (groupButtonShown() && Draw.in(mx, my, groupButtonX(), navY, BTN, BTN) && (button == 0 || button == 1)) {
             Collapsible.toggleAll(button == 1 ? Boolean.FALSE : null);
@@ -280,7 +280,7 @@ public final class ItemPanel {
         final int start = page * perPage();
         final ItemEntry hovered = entryAt(mx, my);
 
-        if (nav) {
+        if (nav && !items.isEmpty()) { // NEI adds the page row only when the list has items
             // page row: [<]   page/total   [>]
             final boolean hoverPrev = Draw.in(mx, my, x, navY, BTN, BTN);
             final boolean hoverNext = Draw.in(mx, my, x + gridW() - BTN, navY, BTN, BTN);

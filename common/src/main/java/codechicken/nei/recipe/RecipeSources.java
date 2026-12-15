@@ -25,6 +25,20 @@ public final class RecipeSources {
 
     private RecipeSources() {}
 
+    private static final String PRELIMINARY = "nei-cache";
+
+    /**
+     * The recipe cache's views stand in for the JEI source until it arrives (see {@link RecipeCache}): the index is built
+     * from them at once, and when the live source is set it replaces them and the index is rebuilt (the old index keeps
+     * answering until the new one is ready).
+     */
+    public static void setPreliminary(List<RecipeView> views) {
+        if (SOURCES.size() > 0 && SOURCES.keySet().stream().anyMatch(k -> !k.equals(PRELIMINARY))) return; // the live source came first
+        SOURCES.put(PRELIMINARY, () -> views);
+        COMPLETE.add(PRELIMINARY);
+        RecipeIndex.invalidate();
+    }
+
     /** Adds or replaces a source and makes the index rebuild. */
     public static void set(String id, Supplier<List<RecipeView>> source) {
         set(id, source, false);
@@ -36,10 +50,13 @@ public final class RecipeSources {
      */
     public static void set(String id, Supplier<List<RecipeView>> source, boolean complete) {
         EXPECTED.remove(id);
+        final boolean hadPreliminary = !id.equals(PRELIMINARY) && SOURCES.remove(PRELIMINARY) != null;
+        if (hadPreliminary) COMPLETE.remove(PRELIMINARY);
         SOURCES.put(id, source);
         if (complete) COMPLETE.add(id);
         else COMPLETE.remove(id);
-        RecipeIndex.invalidate();
+        if (hadPreliminary) RecipeIndex.invalidateKeeping();
+        else RecipeIndex.invalidate();
     }
 
     public static void remove(String id) {
@@ -59,7 +76,7 @@ public final class RecipeSources {
 
     /** True while a source that said it is coming has not arrived (for at most 5 minutes). */
     public static boolean waiting() {
-        if (EXPECTED.isEmpty()) return false;
+        if (EXPECTED.isEmpty() || SOURCES.containsKey(PRELIMINARY)) return false;
         final long now = System.currentTimeMillis();
         EXPECTED.values().removeIf(since -> now - since > EXPECT_MS);
         return !EXPECTED.isEmpty();
