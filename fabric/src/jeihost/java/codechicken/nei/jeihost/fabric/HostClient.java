@@ -10,7 +10,6 @@ import codechicken.nei.jeihost.NoKeyMappings;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.common.Internal;
 import mezz.jei.common.gui.JeiGuiColors;
-import mezz.jei.common.input.IInternalKeyMappings;
 import mezz.jei.common.network.ClientPacketRouter;
 import mezz.jei.common.network.IConnectionToServer;
 import mezz.jei.common.util.MinecraftLocaleSupplier;
@@ -21,6 +20,8 @@ import mezz.jei.fabric.events.JeiLifecycleEvents;
 import mezz.jei.fabric.network.ClientNetworkHandler;
 import mezz.jei.fabric.network.ConnectionToServer;
 import mezz.jei.fabric.startup.FabricPluginFinder;
+import mezz.jei.library.config.JeiConfigData;
+import mezz.jei.library.config.JeiConfigRegistration;
 import mezz.jei.library.startup.StartData;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
@@ -35,7 +36,7 @@ import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
  * The client half of the JEI host: finds the JEI plugins, and starts JEI's library when the recipes have arrived (JEI's
  * own mixin on the recipe packet), stopping it on leaving the world (JEI's own mixin on Minecraft).
  * <p>
- * Built from JEI 15.59.0.210. Based on {@code mezz.jei.fabric.JustEnoughItemsClient} and
+ * Built from JEI 15.75.0.244. Based on {@code mezz.jei.fabric.JustEnoughItemsClient} and
  * {@code mezz.jei.fabric.startup.ClientLifecycleHandler} (Just Enough Items, MIT License, Copyright (c) 2014-2015 mezz),
  * without the parts that belong to JEI's screens: key mappings, chat commands, JEI's GUI plugin.
  */
@@ -51,15 +52,16 @@ public final class HostClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         Translator.setLocaleSupplier(new MinecraftLocaleSupplier());
+        final JeiConfigData configData = JeiConfigRegistration.register();
         final IConnectionToServer serverConnection = new ConnectionToServer();
         Internal.setServerConnection(serverConnection);
-        final IInternalKeyMappings keyMappings = NoKeyMappings.create();
-        Internal.setKeyMappings(keyMappings);
+        Internal.setKeyMappings(NoKeyMappings.create());
         ClientNetworkHandler.registerClientPacketHandler(new ClientPacketRouter(serverConnection, ServerConfig.getInstance()));
         final List<IModPlugin> plugins = FabricPluginFinder.getModPlugins();
         plugins.removeIf(p -> p.getClass().getName().startsWith(NEIF_PACKAGE));
-        starter = new HostStarter(new StartData(plugins, serverConnection, keyMappings));
+        starter = new HostStarter(new StartData(plugins, serverConnection, configData));
 
+        Internal.setRestartJeiRunnable(this::restart);
         JeiLifecycleEvents.REGISTER_RESOURCE_RELOAD_LISTENER.register((resourceManager, textureManager) -> {
             // JEI 15 draws its icons from its own sprite atlas, filled by this reload listener
             resourceManager.registerReloadListener(new JeiIdentifiableResourceReloadListener("sprite_uploader",

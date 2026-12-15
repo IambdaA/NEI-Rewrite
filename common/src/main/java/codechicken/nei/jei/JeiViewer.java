@@ -45,6 +45,7 @@ final class JeiViewer {
             this.ingredients = ingredients;
         }
 
+
         /** The first focus NEI can look up: a result shows its recipes, anything else (an ingredient, a machine) its uses. */
         @Override
         public void show(List<IFocus<?>> focuses) {
@@ -123,6 +124,7 @@ final class JeiViewer {
             this.ingredients = ingredients;
         }
 
+
         @Override
         public Optional<ITypedIngredient<?>> getIngredientUnderMouse() {
             return typed(ingredients, ViewerCalls.itemPanelHovered());
@@ -162,6 +164,7 @@ final class JeiViewer {
         BookmarkOverlay(IIngredientManager ingredients) {
             this.ingredients = ingredients;
         }
+
 
         @Override
         public Optional<ITypedIngredient<?>> getIngredientUnderMouse() {

@@ -20,6 +20,8 @@ import mezz.jei.forge.network.ConnectionToServer;
 import mezz.jei.forge.network.NetworkHandler;
 import mezz.jei.forge.startup.ForgePluginFinder;
 import mezz.jei.forge.startup.StartEventObserver;
+import mezz.jei.library.config.JeiConfigData;
+import mezz.jei.library.config.JeiConfigRegistration;
 import mezz.jei.library.gui.ingredients.TagContentTooltipComponent;
 import mezz.jei.library.plugins.vanilla.cooking.JeiSmeltingRecipe;
 import mezz.jei.library.plugins.vanilla.crafting.JeiShapedRecipe;
@@ -40,7 +42,7 @@ import net.minecraftforge.registries.RegistryObject;
  * The client half of the JEI host: finds the JEI plugins, and starts JEI's library once the player is logged in and the
  * recipes have arrived (JEI's own StartEventObserver), stopping it on leaving the world.
  * <p>
- * Built from JEI 15.59.0.210. Based on {@code mezz.jei.forge.JustEnoughItemsClient} (Just Enough Items, MIT License,
+ * Built from JEI 15.75.0.244. Based on {@code mezz.jei.forge.JustEnoughItemsClient} (Just Enough Items, MIT License,
  * Copyright (c) 2014-2015 mezz), without the parts that belong to JEI's screens: key mappings, chat commands, JEI's GUI
  * plugin and its tooltip parts.
  */
@@ -54,13 +56,14 @@ final class HostClient {
     static void register(NetworkHandler networkHandler, PermanentEventSubscriptions subscriptions, IServerConfig serverConfig) {
         final IConnectionToServer serverConnection = new ConnectionToServer(networkHandler);
         Internal.setServerConnection(serverConnection);
+        final JeiConfigData configData = JeiConfigRegistration.register();
         final IInternalKeyMappings keyMappings = NoKeyMappings.create();
         Internal.setKeyMappings(keyMappings);
         networkHandler.registerClientPacketHandler(new ClientPacketRouter(serverConnection, serverConfig));
 
         final List<IModPlugin> plugins = ForgePluginFinder.getModPlugins();
         plugins.removeIf(p -> p.getClass().getName().startsWith(NEIF_PACKAGE));
-        final HostStarter starter = new HostStarter(new StartData(plugins, serverConnection, keyMappings));
+        final HostStarter starter = new HostStarter(new StartData(plugins, serverConnection, configData));
         new StartEventObserver(serverConnection, starter::start, starter::stop).register(subscriptions);
 
         // JEI 15 draws its icons from its own sprite atlas, filled by this reload listener

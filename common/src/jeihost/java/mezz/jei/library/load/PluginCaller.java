@@ -13,7 +13,7 @@ import java.util.List;
 import java.util.function.Consumer;
 
 /**
- * NEI's copy of JEI 15.59's class (Just Enough Items, MIT License, Copyright (c) 2014-2015 mezz), used in NEI's JEI
+ * NEI's copy of JEI 15.75's class (Just Enough Items, MIT License, Copyright (c) 2014-2015 mezz), used in NEI's JEI
  * host in place of JEI's own. The only change: it tells {@link HostStarter} which plugin threw and what it threw, so a
  * plugin that fails while NEI loads JEI in the background can be loaded again on the client thread.
  */

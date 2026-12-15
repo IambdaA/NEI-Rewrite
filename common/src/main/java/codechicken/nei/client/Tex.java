@@ -21,6 +21,14 @@ final class Tex {
     static final ResourceLocation ICONS = sheet("nei_sprites");
     /** The station column background (36 x 36). */
     static final ResourceLocation CATALYST = sheet("catalyst_tab");
+    static final ResourceLocation CATALYST_SLOT = sheet("catalyst_slot");
+    static final ResourceLocation OPTIONS_TAB = sheet("options_tab");
+    static final ResourceLocation WINDOW = sheet("window");
+    static final ResourceLocation RECIPE_ICONS = sheet("recipe_icons");
+    static final ResourceLocation ICON_NAV = sheet("icon_nav");
+    static final ResourceLocation BUTTON = sheet("button");
+    static final ResourceLocation ICON_SEARCH = sheet("icon_search");
+    static final ResourceLocation TAB = sheet("tab");
 
     private Tex() {}
 
@@ -32,6 +40,12 @@ final class Tex {
     static void blit(GuiGraphics g, ResourceLocation tex, int texW, int texH, int x, int y, int u, int v, int w,
             int h) {
         Gfx.blit(g, tex, x, y, (float) u, (float) v, w, h, texW, texH);
+    }
+
+    /** Draws the {@code uw x vh} part of a sheet at {@code (u, v)} scaled to {@code w x h} (GTNH's sprites are 2x). */
+    static void blitScaled(GuiGraphics g, ResourceLocation tex, int texW, int texH, int x, int y, int w, int h, int u,
+            int v, int uw, int vh) {
+        Gfx.blitScaled(g, tex, x, y, w, h, (float) u, (float) v, uw, vh, texW, texH);
     }
 
     /**

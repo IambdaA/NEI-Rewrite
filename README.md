@@ -35,6 +35,8 @@ Not affiliated with the GTNH team.
 - Minecraft 1.20.1 with Forge 47.1 or newer (47.x), or Fabric Loader 0.15+ with Fabric API 0.92
 - [JEI](https://modrinth.com/mod/jei) 15 is optional. Without it, NEI runs mods' JEI plugins with its built-in copy of JEI's library.
   With it, NEI reads the recipes from that JEI and turns JEI's own panels off, which would overlap NEI's.
+  A JEI older than 15.74 still works, but NEI says "Old JEI version detected" in chat when you join a world: some features may not work,
+  and that JEI loads its recipes on the game thread, so joining a world is slower. Update JEI to fix that.
 - Works on the client alone. Install it on the **server too** if you want recipe lookup on a multiplayer server: the
   server sends the recipes (without it you only see recipes the server shares with the recipe book).
 
@@ -71,7 +73,7 @@ Ctrl + click the wrench to switch modes. Its colour shows the mode, its tooltip 
 - **Quantity field** (under the list): how many items a cheat click gives. Type digits, use the wheel or the - / + buttons
   (Shift: steps of 10, Ctrl: 64).
 - **Collapsible items**: similar items (spawn eggs, music discs, potions ...) share one slot. **Alt + click** opens or
-  closes a group. The groups are search lines in `config/notenoughitems-collapsible.txt`, which you can edit.
+  closes a group. The groups are search lines in `config/notenoughitems-collapsible.txt`, which you can edit. Groups of the Collapsible Groups mod (`config/collapsiblegroups/groups`, and its jar's defaults) are read too. With that mod installed, NEI's options have a Groups Editor button that opens its editor.
 - **Item zoom**: **Shift + Z** switches it on. The item under the mouse is drawn big beside the window.
 - **Sorting**: the item sort page of the settings orders the list (Minecraft first, by mod, by id, by name).
 - **Subsets** (bar at the top centre): menus of item groups (by mod, tools, armour, and mods' own subsets). Left click shows
@@ -116,6 +118,7 @@ Type in the search field (**F** focuses it). Words separated by a space must all
   machine for its recipes. U on a machine also lists everything it makes (hold Ctrl while looking up to leave that out).
 - **Left / Right** turn the pages and **Up / Down** change the recipe type. The wheel turns pages (Shift + wheel, or the
   wheel over the title row, changes the type). **Backspace** goes back to the previous lookup.
+- The **heart** and **plus** buttons on the window's right edge put favorite recipes first and craftable recipes first. Both are off by default.
 - The **magnifier** button keeps only the recipes with an item matching your search.
 - **Shift + D** shows a box with what is known about the recipe type (turn on *Recipes GUI > Handler Info Widget* first).
 - Ingredients that cycle through alternatives stop while the mouse is on them or Shift is held. Their tooltip lists every
@@ -123,7 +126,8 @@ Type in the search field (**F** focuses it). Words separated by a space must all
   shows all its accepted items, as many rows as fit on the screen; without Shift a line says how many there are when some
   are cut off.
 - The **+** button moves the recipe into the open crafting grid: a click moves as many sets as fit, Ctrl + click one set.
-  While the mouse is on it, the ingredients you lack are red and the ones you have green. With *Require holding shift to
+  While the mouse is on it, the ingredients you lack are red and the ones you have green (*Item Overlay Icon Position* picks the
+  corner of the slot for the tick or cross). With *Require holding shift to
   move items* on, a click only shows the recipe faded in the grid and Shift + click moves the items.
 - The **heart** makes the recipe its item's favorite (see Favorites).
 - **A machine's recipe area** (a furnace's arrow, and the areas mods register for JEI on their machines) says "Recipes"
@@ -144,7 +148,7 @@ Type in the search field (**F** focuses it). Words separated by a space must all
 - A bookmark made from a stack in your inventory keeps that stack's own data (enchantments, a name, damage) across
   restarts, and shows and gives that stack.
 - **Ctrl + wheel** changes a bookmark's amount, **Ctrl + Alt + wheel** in bigger steps. **Shift + drag** moves it.
-- The arrows at the top turn the bookmark pages. The row at the bottom switches between separate bookmark lists; there is
+- The arrows at the top turn the bookmark pages. The row at the bottom (next to the book button when the panel reaches the screen's bottom) switches between separate bookmark lists; there is
   always an empty one after the last.
 - The **P** button beside the bottom row pulls every bookmarked item out of the open chest (Shift + click: only what is
   missing).
@@ -164,6 +168,9 @@ The thin strip left of the bookmarks shows the groups.
   Required Crafts, Missing Items and the ingredients you already have. A tool that wears down (GregTech's hammers, files,
   saws ...) shows the durability the chain takes from it, in blue; an unbreakable one counts once. Recipes that
   share a tool add up their uses. After **G**, a filled bucket in your inventory counts as 1000 mB of its fluid.
+- The page label at the top of the panel ("1/1") stands for the bookmarks that aren't in a group. It does what the strip
+  does: hover it for the tooltip (Alt lists the keys), click to switch grid and todo list, **Alt + click** to collapse,
+  right click for the crafting chain, **Ctrl + wheel** to change amounts, **V** to pull its items.
 - Over a group's strip:
   - **V** takes its items out of the open chest, **Shift + V** only what is missing.
   - **Ctrl + L** sends the group to chat.
@@ -211,7 +218,7 @@ with **T** over a crafting chain's strip, or **Shift + T** over a recipe's heart
 - **Autocrafting**: with a crafting table or your inventory open, **Shift + C** over a bookmarked recipe, a crafting chain
   or a recipe in the recipe window crafts it, every step from the bottom up. **Shift + Ctrl + C** crafts only what is
   missing. It stops and says why in chat when something is missing. Machine and furnace steps cannot be autocrafted (in
-  Cheat Mode, G gives their results). A tool that stays in the grid is used for as many sets as its durability allows. On a server with NEI Rewrite the crafts run on the server in one tick (also at an AE2 crafting terminal, Tinkers' Crafting Station, a Sophisticated crafting upgrade and Ars Nouveau's lectern); `autocraftMillisPerTick` in `config/notenoughitems-server.toml` limits the server time per request.
+  Cheat Mode, G gives their results). A tool that stays in the grid is used for as many sets as its durability allows. On a server with NEI Rewrite the crafts run on the server in one tick (also at an AE2 crafting terminal, Tinkers' Crafting Station, a Sophisticated crafting upgrade and Ars Nouveau's lectern); `autocraftMillisPerTick` in `config/notenoughitems-server.toml` limits the server time per request. On a server where you are not an operator, autocrafting starts at 8 crafts a second and speeds up to 256 (GTNH's ramp); in single player and for operators it runs at full speed.
 - **Pulling**: **V** over a bookmark or a group's strip takes its items out of the open chest, barrel, shulker box or ender
   chest into your inventory, **Shift + V** only what is missing.
 - **Mouse wheel transfer**: the wheel down over a slot moves one item to where Shift + click would send it, the wheel up
@@ -239,8 +246,9 @@ The toolbar needs creative mode or operator rights; it sends normal commands, so
 - **Magnet**: pulls dropped items towards you.
 - **Enchanting** (**X** over an item): every enchantment that fits the item, at any level up to 255.
 - **Potions** (**P**): a potion, splash potion, lingering potion or tipped arrow with any effects, levels and durations.
-- **Mob spawn overlay** (**F7**, in the world): an X on every block around you where monsters can spawn, red at any time
-  and yellow only at night.
+- **Mob spawn overlay** (**F7**, in the world): a mark on every block around you where monsters can spawn, red at any time
+  and yellow only at night. *World > Overlays* sets the style (X, Connected or Square) and how far it reaches, 8 to 64 blocks
+  sideways and 4 to 64 up and down.
 - **Highlight tooltips** (**numpad 0**, in the world): the name of the block you look at. *World > Highlight Tooltips*
   places it.
 - World keys (unbound by default): dawn, noon, dusk, midnight, rain, heal and creative, while no screen is open.
@@ -261,6 +269,8 @@ The wrench opens a settings screen with NEI's pages:
   icons) and the recipe types (CSV or JSON) to `dumps/`. All Handler Recipes writes every recipe as JSON lines (Combined or
   Separate per recipe type).
 - **Report Issues** (first page) opens the issue tracker.
+- The field at the top of the settings screen narrows the list to the settings whose name or tooltip holds every word you type, from all pages.
+- On the first page, *Settings Code* copies all your settings as one line of text that starts with `NEIR1-`, and *Apply Code* applies one from the clipboard. A code from another version still works: settings it doesn't know are skipped and numbers out of range are moved into range.
 - Options are kept in `config/notenoughitems-client.json`, bookmarks in `config/notenoughitems-bookmarks.txt`.
 
 ### Other mods
@@ -270,7 +280,9 @@ The wrench opens a settings screen with NEI's pages:
   or hide items gets NEI's recipe window, search and item list instead.
 - **Applied Energistics 2**: search sync, T types into the terminal, and the + works in the crafting terminal (with JEI).
 - **Other mods' buttons**: the panels and the toolbar move aside for what other mods draw beside the inventory (the FTB
-  Quests / FTB Library sidebar, the recipe book, areas mods register with JEI).
+  Quests / FTB Library sidebar, the recipe book, areas mods register with JEI). FTB Library's sidebar buttons sit left of the
+  inventory (option *Sidebar buttons beside the inventory*), and the bookmark panel keeps its width and leaves the slots under such buttons empty.
+- **GuideME**: with [GuideME](https://modrinth.com/mod/guideme) installed, NEI Rewrite adds its own guide, `notenoughitems:guide`. Get a guide item with `/guideme give @s notenoughitems:guide`, or open it with `/guidemec open notenoughitems:guide`. It is plain pages in `assets/notenoughitems/guides/`. GuideME is not needed for anything else, and it has no Fabric version.
 - **Fluids**: in the item list and in recipes with their amounts; a cheat click gives a bucket. Fluids that a mod shows as
   an item of its own (NTM - Continuum) use that item's icon, name and tooltip.
 
@@ -355,6 +367,10 @@ fetches as a toolchain (or install `jdk17-openjdk`). The first Forge build decom
 The Fabric jar needs Fabric API next to it at runtime. `gradle.properties` holds the versions; `jei_version=15.+` takes the
 newest JEI 15 for the dev client, `jei_version=none` builds without the JEI bridge.
 
+## Translating
+
+NEI Rewrite shows English until a translation exists for your game language. Adding one is a single lang file and a pull request, and you don't need to know Java. [TRANSLATING.md](TRANSLATING.md) has the steps, and a check on the pull request catches broken placeholders.
+
 ## Source and bug reports
 
 Download: <https://www.curseforge.com/minecraft/mc-mods/unoffical-nei-rewrite>. Source code: <https://github.com/IambdaA/NEI-Rewrite>. Please report problems at <https://github.com/IambdaA/NEI-Rewrite/issues>, together with your `latest.log`.
@@ -369,7 +385,7 @@ belongs to the original authors:
 - **JustEnoughItems (JEI)** by **mezz** (MIT License, Copyright (c) 2014-2015 mezz): parts of the search and panel design are
   inspired by it, and NEI Rewrite reads other mods' recipes through JEI's plugin API: <https://github.com/mezz/JustEnoughItems>
 
-The GUI textures in `assets/notenoughitems/textures/gui` come unchanged from the GTNH NotEnoughItems repository.
+The GUI textures in `assets/notenoughitems/textures/gui` come unchanged from the GTNH NotEnoughItems repository. The recipe options tab (`options_tab.png`) and the heart and plus icons of its two buttons are the GTNH 2.9.29 images scaled down to half size.
 
 The button styles of the setting UI Style are drawn in code with plain fills and include no texture of another project:
 **NTNH-Approximate** approximates the slate buttons of the **NTNH** modpack (<https://github.com/NTNewHorizons/NTNH>), and

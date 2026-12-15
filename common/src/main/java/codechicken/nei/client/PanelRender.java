@@ -76,7 +76,16 @@ final class PanelRender {
         frameStart(screen, mx, my);
         ChainHighlight.draw(event.getGuiGraphics(), screen);
         drawPanels(event.getGuiGraphics(), mx, my, screen);
+        zoom(event.getGuiGraphics(), mx, my, screen); // the free area beside the window: the screen's tooltips draw over it
         panelsDrawn = true;
+    }
+
+    private static void zoom(net.minecraft.client.gui.GuiGraphics graphics, int mx, int my, Screen screen) {
+        final var container = (AbstractContainerScreen<?>) screen;
+        ItemZoom.update(container, NEIConfig.ZOOM_NEI_ONLY.getAsBoolean() ? PanelLayout.panelStackAt(mx, my) : PanelLayout.hoveredStack(screen), mx,
+                bookmarksVisible() && BOOKMARKS.isVisible() ? Bookmarks.grid().size() : 0,
+                ITEMS.isVisible() ? ItemList.getFiltered().size() : 0);
+        ItemZoom.render(graphics, container);
     }
 
     private static void drawPanels(net.minecraft.client.gui.GuiGraphics graphics, int mx, int my, Screen screen) {
@@ -110,13 +119,7 @@ final class PanelRender {
         Tex.blit(g, Tex.SPRITES, 256, 256, 4, y + 2, 32 + 16 * NEIConfig.cheatMode(), 0, 16, 16); // white, gold, red wrench
         Tex.blit(g, Tex.SPRITES, 256, 256, 2 + BAR + 4, y + 2, bookmarksVisible() ? 16 : 0, 0, 16, 16);
 
-        final boolean presets = PanelLayout.overPresets(mx, my, sh);
-        Draw.button(g, 2 + 2 * (BAR + 2), y, BAR, BAR, presets);
-        Gfx.text(g, Minecraft.getInstance().font, Lang.of("nei.panel.presets_glyph"), 2 + 2 * (BAR + 2) + 7, y + 6, 0xFFFFFFFF, true);
-
-        if (presets) {
-            ItemTooltip.requestPlain(List.of(Lang.of("nei.panel.presets_list")));
-        } else if (wrench) {
+        if (wrench) {
             // NEI's LayoutManager.options tooltip: the mode in its colour (none, gold, red) and how to change it
             final int mode = NEIConfig.cheatMode();
             final int color = mode == 1 ? 0xFFAA00 : mode == 2 ? 0xFF5555 : 0xFFFFFF;
@@ -163,6 +166,7 @@ final class PanelRender {
         final int mx = (int) event.getMouseX();
         final int my = (int) event.getMouseY();
         if (!early) frameStart(screen, mx, my);
+        SidebarMover.draw(screen, graphics, mx, my, event.getPartialTick()); // other mods' sidebar buttons, moved beside the inventory
 
         final RecipeOverlay open = overlayFor(screen);
         final CraftingTreeOverlay treeWindow = treeFor(screen);
@@ -222,12 +226,9 @@ final class PanelRender {
             }
         }
 
-        // As in NEI, the zoomed item is drawn over everything but the tooltip
-        final var container = (AbstractContainerScreen<?>) screen;
-        ItemZoom.update(container, NEIConfig.ZOOM_NEI_ONLY.getAsBoolean() ? PanelLayout.panelStackAt(mx, my) : PanelLayout.hoveredStack(screen), mx,
-                bookmarksVisible() && BOOKMARKS.isVisible() ? Bookmarks.grid().size() : 0,
-                ITEMS.isVisible() ? ItemList.getFiltered().size() : 0);
-        ItemZoom.render(graphics, container);
+        // As in NEI, the zoomed item is drawn over everything but the tooltip. With the panels drawn early the zoom was drawn
+        // there too, under the screen's own slot tooltips.
+        if (!early) zoom(graphics, mx, my, screen);
 
         ItemDrag.render(graphics, mx, my); // a dragged stack is over the windows, under the tooltip
         // the tooltip goes last so nothing paints over it

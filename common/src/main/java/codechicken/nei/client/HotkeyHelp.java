@@ -59,9 +59,9 @@ final class HotkeyHelp {
 
     /** Called for every key press and release on a container screen so modifier state stays current. */
     static void track(int glfwKey, boolean pressed) {
-        if (glfwKey == 342 || glfwKey == 346) altDown = pressed; // left / right alt
-        if (glfwKey == 340 || glfwKey == 344) shiftDown = pressed; // left / right shift
-        if (glfwKey == 341 || glfwKey == 345) ctrlDown = pressed; // left / right control
+        if (glfwKey == GLFW.GLFW_KEY_LEFT_ALT || glfwKey == GLFW.GLFW_KEY_RIGHT_ALT) altDown = pressed; // left / right alt
+        if (glfwKey == GLFW.GLFW_KEY_LEFT_SHIFT || glfwKey == GLFW.GLFW_KEY_RIGHT_SHIFT) shiftDown = pressed; // left / right shift
+        if (glfwKey == GLFW.GLFW_KEY_LEFT_CONTROL || glfwKey == GLFW.GLFW_KEY_RIGHT_CONTROL) ctrlDown = pressed; // left / right control
     }
 
     private static String shift(String key) {
@@ -200,8 +200,18 @@ final class HotkeyHelp {
      * Help for the thin group strip beside the bookmarks. Wording and order follow NEI's {@code BookmarkPanel#handleHotkeys} and
      * the group lines of {@code ShortcutInputHandler#handleHotkeys}. Ctrl + LMB does what LMB does, as in NEI.
      */
-    static void drawStrip(GuiGraphics g, int mx, int my, int sw, int sh, boolean inGroup, boolean crafting) {
+    static void drawStrip(GuiGraphics g, int mx, int my, int sw, int sh, boolean inGroup, boolean crafting, boolean header) {
         final List<Line> lines = new ArrayList<>();
+        if (header) { // the page label: the default group, without the drag and shortcut lines of a real group
+            lines.add(new Line(Lang.get("nei.hotkeys.ctrl_scroll"), Lang.get("nei.hotkeys.change_quantity")));
+            lines.add(new Line(Lang.get("nei.hotkeys.ctrl_alt_scroll"), Lang.get("nei.hotkeys.change_quantity_multiplier")));
+            lines.add(new Line(Lang.get("nei.hotkeys.lmb"), Lang.get("nei.hotkeys.toggle_group_mode")));
+            lines.add(new Line(Lang.get("nei.hotkeys.rmb"), Lang.get("nei.hotkeys.toggle_chain")));
+            pullLines(lines);
+            lines.add(new Line(Lang.get("nei.hotkeys.alt_lmb"), Lang.get("nei.hotkeys.toggle_collapse")));
+            box(g, mx, my, sw, sh, Lang.get("nei.hotkeys.title_group"), lines, List.of());
+            return;
+        }
         lines.add(new Line(Lang.get("nei.hotkeys.lmb_drag"), Lang.get("nei.hotkeys.create_group")));
         if (inGroup) {
             lines.add(new Line(Lang.get("nei.hotkeys.ctrl_scroll"), Lang.get("nei.hotkeys.change_quantity")));

@@ -17,7 +17,7 @@ import net.minecraft.network.chat.Component;
 import java.util.List;
 
 /**
- * NEI's JEI host uses this copy of JEI 15.59's class (Just Enough Items, MIT License, Copyright (c) 2014-2015 mezz) in
+ * NEI's JEI host uses this copy of JEI 15.75's class (Just Enough Items, MIT License, Copyright (c) 2014-2015 mezz) in
  * place of JEI's own. It has two changes. While NEI loads JEI in the background, recipes added from any other thread
  * wait until that load is done (see {@link HostStarter#addLater}). Some mods keep this registration and add recipes
  * that the server sends after you join. JEI started on the client thread, so those additions never overlapped with it.
@@ -58,6 +58,7 @@ public class RecipeRegistration implements IRecipeRegistration {
 	public <T> void addRecipes(RecipeType<T> recipeType, List<T> recipes) {
 		ErrorUtil.checkNotNull(recipeType, "recipeType");
 		ErrorUtil.checkNotNull(recipes, "recipes");
+		ErrorUtil.validateRecipes(recipeType, recipes);
 		if (HostStarter.addLater(recipeType, recipes)) {
 			return;
 		}

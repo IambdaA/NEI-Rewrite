@@ -65,6 +65,16 @@ public final class Gfx {
         RenderSystem.enableDepthTest();
     }
 
+    /** A part of a texture sheet scaled to {@code w x h}, drawn over everything before it. */
+    public static void blitScaled(GuiGraphics g, ResourceLocation tex, int x, int y, int w, int h, float u, float v, int uw,
+            int vh, int texW, int texH) {
+        RenderSystem.disableDepthTest();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        g.blit(tex, x, y, w, h, u, v, uw, vh, texW, texH);
+        RenderSystem.enableDepthTest();
+    }
+
     /** Starts a new layer: what is drawn next cannot be hidden by items drawn so far (a window over the item panel). */
     public static void layer(GuiGraphics g) {
         g.flush();

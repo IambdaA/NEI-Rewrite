@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.4.1
+
+- The settings screen has a search field at the top left. Type a word and the list shows every setting from all pages whose name or tooltip has it
+- New Settings Code and Apply Code rows on the first settings page. Settings Code copies all your settings as one line of text starting with NEIR1-, and Apply Code reads one from the clipboard. Settings this version doesn't have are skipped, and numbers out of range are moved into range
+- FTB Library's sidebar buttons (quests, teams, chunk map) now sit in the strip left of the inventory instead of the top left corner, as in GTNH's ServerUtilities. On 1.20.1 they are laid out two to a row, 2 wide as in GTNH. They stay in the corner when another mod draws there. A new option, *Sidebar buttons beside the inventory*, switches this off
+- The bookmark panel keeps its full width next to other mods' buttons. The slots under them stay empty and the bookmarks flow around them, as NEI does for blocked slots
+- NEI now works with the Collapsible Groups mod. It reads the mod's groups into its collapsible items: the group files in `config/collapsiblegroups/groups`, the default groups in the mod's jar, the groups KubeJS client scripts add with `CGEvents.groups`, and it leaves out groups you switched off in the mod's editor. Fluid, chemical and item NBT filters work. The mod can stay installed next to NEI, and NEI's options have a Groups Editor button that opens its editor and reads the groups again when you close it. The editor's group previews stay empty, because the mod fills them from JEI's own item list
+- The item panel now lays its slots out around the recipe window's sort buttons instead of drawing them over items, as NEI does for areas other GUIs block (hideItemPanelSlot)
+- NEI's built-in JEI on 1.20.1 is now JEI 15.75.0.244 (it was 15.59), the version All the Mods 9 Expert 0.8 ships. Mods that need a newer JEI, like Collapsible Groups, accept it
+- On 1.20.1, NEI says "Old JEI version detected" in chat when you join a world with a JEI older than 15.74 installed. That JEI still works, but some features may not, and it loads its recipes on the game thread without NEI's background start, so joining a world is slower. Update JEI to get that back. The JEI notice option turns the message off
+- The recipe window no longer floats a lone recipe in the middle of a tall window: spread gaps are capped at a full page's gap, as in GTNH. A bookmark page label gets green brackets while its group is a crafting chain, as in GTNH
+- The recipe window's frame, tabs, title and page rows and buttons are now GTNH's own 2.9 images in GTNH's positions: tabs centered above the window and joined to it, 12 px arrow buttons with the detailed arrow, GTNH's button bevel, search icon and window frame. A pixel check against GTNH's screenshots passes for all of them
+- The recipes on a recipe page now share the spare height evenly, with equal gaps above, between and below them, as in GTNH's NEI (Spread Recipes Evenly)
+- The quantity field under the item list is left-aligned and sits at the very bottom of the item panel, as in GTNH's NEI. The history and craftables rows now go above it
+- The bookmark panel's page label (the "1/1" at its top) works like GTNH's: hover it for the *Bookmarks Group* tooltip (Alt lists the keys), click to switch the view, Alt + click to fold, right click for the crafting chain, Ctrl + wheel to change amounts, and the pull key pulls its items
+- The bookmark panel's page buttons sit in the bottom row next to the book button, as in GTNH's NEI
+- Item zoom is drawn under the slot tooltips instead of over them
+- Buttons are now gray by default, like GTNH's NEI. *UI Style* still offers the old slate look (NTNH-Approximate) and GTNH-Modernity. If you changed UI Style before, your choice stays
+- The recipe window has two buttons on its right edge, as in GTNH's NEI: the heart puts favorite recipes first, the plus puts the ones you can craft from your inventory first. Hover a button to see whether it is on. The "P" presets button on the bottom bar is gone; presets open from *World > Presets List* in the options menu, as in GTNH
+- Autocrafting on a server now starts slow and speeds up, as in GTNH: it begins at 8 crafts a second and reaches 256 within about ten seconds, and a change of recipe halves the speed. Single player and operators are not slowed
+- Added Minecraft 26.3 and 26.4, each on NeoForge and Fabric. They look and work the same as 26.2
+- Added an in-game guide for GuideME (optional). Install GuideME, then run `/guideme give @s notenoughitems:guide` for a guide item, or bind GuideME's *Open Guide Home* key. It covers the item list, search, recipes, bookmarks, crafting chains, favorites, cheat tools and every key. NEI Rewrite works the same without GuideME
+- The in-game guide has screenshots now, and the options screen has a *Guide* row (first page) that opens it while GuideME is installed
+- Translations can now be contributed on GitHub: add a lang file and open a pull request. The new TRANSLATING.md explains how, and a check on the pull request reports broken placeholders
+- Faster with big modpacks. In All the Mods 9, searching the item list takes a third to a half less time and the recipe index builds in half the time (0.8 s instead of 1.7 s). Collapsed groups are worked out when the list is filtered, so the first frame after a search or a world join no longer does it
+- The mob spawn overlay (F7) works like GTNH's NEI. It reaches 32 blocks to each side and 16 up and down by default, and both distances are options (8 to 64 sideways, 4 to 64 up and down). A new Style option picks X, Connected (the default, a light tint with an outline around each area) or Square. A wide scan is spread over several ticks so it doesn't stall the game, and the overlay hides while you are blind
+- Fixed: on Minecraft 1.21.1 the mob spawn overlay (F7) showed nothing, because the game doesn't send a biome's mob list to the client. NEI now ignores an empty list
+- Pulling bookmarked items from a chest now takes only a stack with the same data as the bookmark (a potion, an enchanted book, a filled container), not any stack of that item. A bookmark without data still takes any stack
+- New option *Item Overlay Icon Position*, as in GTNH's NEI, puts the tick or cross of the Item Overlay on ?-Hover in any corner of the ingredient slot or in its centre
+
 ## 1.4.0
 
 - The chat message after joining a world now asks you to report on GitHub where NEI Rewrite differs from the original NEI. With JEI installed, a second message says that NEI can load JEI plugins without JEI; *JEI Notice* in the Inventory options turns it off

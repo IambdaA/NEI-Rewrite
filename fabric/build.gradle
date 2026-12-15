@@ -14,6 +14,17 @@ java {
 }
 
 // The shared code (plain Minecraft code) is compiled into this jar together with the Fabric glue in this module.
+// KubeJS 6 stand-ins (common/src/kubejsStub): NEI's KubeJS plugin (codechicken.nei.kubejs) compiles against them and
+// the real KubeJS provides the classes at run time. They are compile-only and never go into the jar.
+sourceSets {
+    kubejsStub {
+        java.srcDir '../common/src/kubejsStub/java'
+    }
+}
+dependencies {
+    compileOnly sourceSets.kubejsStub.output
+}
+
 sourceSets.main.java.srcDir '../common/src/main/java'
 sourceSets.main.resources.srcDir '../common/src/main/resources'
 
@@ -89,6 +100,9 @@ dependencies {
         modCompileOnly "mezz.jei:jei-${minecraft_version}-common-api-intermediary:${jei_version}"
         modCompileOnly "mezz.jei:jei-${minecraft_version}-fabric-api:${jei_version}"
         modRuntimeOnly "mezz.jei:jei-${minecraft_version}-fabric:${jei_version}"
+        // JEI 15.75's config library: NEI's JEI start calls signatures that use its types, and the dev client needs it
+        modCompileOnly "net.mezzdev.config:mezz_config-${minecraft_version}-fabric:${mezz_config_version}"
+        modRuntimeOnly "net.mezzdev.config:mezz_config-${minecraft_version}-fabric:${mezz_config_version}"
         // NEI's background start for an installed JEI (codechicken.nei.jei.start) calls JEI's own startup classes. At run
         // time it only goes in when the installed JEI has all of them (JeiFixPlugin).
         modCompileOnly("mezz.jei:jei-${minecraft_version}-fabric:${jei_version}") { transitive = false }
@@ -97,14 +111,17 @@ dependencies {
 
 // The JEI host (1.4): a nested jar with mod id "jei" that runs JEI's own library (MIT, by mezz) when JEI itself is not
 // installed; Fabric Loader prefers a jar in the mods folder over a nested one with the same id. It is built from JEI's
-// Fabric mod jar of jei_version (15.59.0.210, a JEI from before mezz_config), which is in intermediary names: its classes
+// Fabric mod jar of jei_version (15.75.0.244; it needs mezz_config, which the host nests too), which is in intermediary names: its classes
 // are copied as they are, and the host's own few classes (src/jeihost, ../common/src/jeihost) are remapped like the mod.
 if (jei_version != 'none') {
     configurations {
         jeiHostSource { transitive = false }
+        // JEI 15.75's config library (mezz_config): a mod of its own, which JEI needs and the host nests
+        jeiConfigSource { transitive = false }
     }
     dependencies {
         jeiHostSource "mezz.jei:jei-${minecraft_version}-fabric:${jei_version}"
+        jeiConfigSource "net.mezzdev.config:mezz_config-${minecraft_version}-fabric:${mezz_config_version}"
     }
     sourceSets {
         jeihost {
@@ -117,6 +134,7 @@ if (jei_version != 'none') {
     loom.createRemapConfigurations(sourceSets.jeihost)
     dependencies {
         modJeihostCompileOnly "mezz.jei:jei-${minecraft_version}-fabric:${jei_version}"
+        modJeihostCompileOnly "net.mezzdev.config:mezz_config-${minecraft_version}-fabric:${mezz_config_version}"
     }
     var jeiHostClassesJar = tasks.register('jeiHostClassesJar', Jar) {
         from sourceSets.jeihost.output
@@ -133,7 +151,8 @@ if (jei_version != 'none') {
     }
     var jeiHostMetadata = tasks.register('jeiHostMetadata', ProcessResources) {
         inputs.property 'jei_version', jei_version
-        expand jei_version: jei_version
+        inputs.files configurations.jeiConfigSource
+        expand jei_version: jei_version, mezz_config_jar: "${-> configurations.jeiConfigSource.singleFile.name}"
         from 'src/jeihost/templates'
         into layout.buildDirectory.dir('generated/jeiHostMetadata')
     }
@@ -146,13 +165,13 @@ if (jei_version != 'none') {
         destinationDirectory = layout.buildDirectory.dir('jeihost')
         from({ zipTree(jeiHostClassesRemapped.get().archiveFile) }) { exclude 'META-INF/MANIFEST.MF', 'fabric.mod.json' }
         from jeiHostMetadata
+        from(configurations.jeiConfigSource) { into 'META-INF/jars' }
         from '../common/src/jeihost/resources' // JEI's MIT license (META-INF/LICENSE-JEI.txt)
         from({ zipTree(configurations.jeiHostSource.singleFile) }) {
             include 'mezz/jei/api/**', 'mezz/jei/common/**', 'mezz/jei/library/**', 'mezz/jei/package-info.class'
-            // NEI's own copies in common/src/jeihost replace these: IngredientSupplierBuilder skips render-only slots
-            // (JEI 15.71's fix), PluginCaller tells HostStarter which plugin failed, RecipeRegistration holds back
-            // recipes added from other threads during the background start
-            exclude 'mezz/jei/library/gui/recipes/supplier/builder/IngredientSupplierBuilder*'
+            // NEI's own copies in common/src/jeihost replace these: PluginCaller tells HostStarter which plugin failed,
+            // RecipeRegistration holds back recipes added from other threads during the background start
+            include 'net/mezzdev/deduplicatingrunner/**' // JEI 15.75's core needs it (not shaded in its Fabric jar)
             exclude 'mezz/jei/library/load/PluginCaller.class'
             exclude 'mezz/jei/library/load/registration/RecipeRegistration.class'
             include 'mezz/jei/fabric/package-info.class', 'mezz/jei/fabric/platform/**', 'mezz/jei/fabric/events/**'

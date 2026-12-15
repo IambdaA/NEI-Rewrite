@@ -160,6 +160,7 @@ public final class API {
             changed |= RUNTIME_HIDDEN.computeIfAbsent(s.getItem(), k -> java.util.concurrent.ConcurrentHashMap.newKeySet())
                     .add(codechicken.nei.item.FluidDisplay.listSubtypeOf(s));
         }
+        if (changed) runtimeHiddenVersion.incrementAndGet();
         if (changed && ItemList.isLoaded()) ItemList.refilter();
     }
 
@@ -172,16 +173,35 @@ public final class API {
             changed |= subtypes.remove(codechicken.nei.item.FluidDisplay.listSubtypeOf(s));
             if (subtypes.isEmpty()) RUNTIME_HIDDEN.remove(s.getItem());
         }
+        if (changed) runtimeHiddenVersion.incrementAndGet();
         if (changed && ItemList.isLoaded()) ItemList.refilter();
     }
 
     private static final java.util.Map<net.minecraft.world.item.Item, java.util.Set<String>> RUNTIME_HIDDEN =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** Changes with every change to what {@link #hideItems} hid and to how subtypes are read; entries keep their answer until then. */
+    private static final java.util.concurrent.atomic.AtomicInteger runtimeHiddenVersion = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** JEI's subtype reader changed: the subtypes the runtime-hidden check compared are stale. */
+    public static void subtypesChanged() {
+        runtimeHiddenVersion.incrementAndGet();
+    }
+
     public static boolean hides(ItemEntry e) {
         if (!RUNTIME_HIDDEN.isEmpty()) {
-            final java.util.Set<String> subtypes = RUNTIME_HIDDEN.get(e.stack.getItem());
-            if (subtypes != null && subtypes.contains(codechicken.nei.item.FluidDisplay.listSubtypeOf(e.stack))) return true;
+            // asked for every item on every search: reading the subtype through JEI each time was 40% of a search in ATM9
+            final int version = runtimeHiddenVersion.get() & 0x3FFFFFFF;
+            final int cached = e.runtimeHidden;
+            final boolean hidden;
+            if (cached >>> 1 == version) {
+                hidden = (cached & 1) != 0;
+            } else {
+                final java.util.Set<String> subtypes = RUNTIME_HIDDEN.get(e.stack.getItem());
+                hidden = subtypes != null && subtypes.contains(codechicken.nei.item.FluidDisplay.listSubtypeOf(e.stack));
+                e.runtimeHidden = version << 1 | (hidden ? 1 : 0);
+            }
+            if (hidden) return true;
         }
         for (ItemStack s : HIDDEN) if (ItemStack.isSameItemSameTags(s, e.stack)) return true;
         for (ItemFilter f : HIDDEN_RULES) if (f.matches(e)) return true;

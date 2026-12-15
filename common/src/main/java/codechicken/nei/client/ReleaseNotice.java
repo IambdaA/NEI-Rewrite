@@ -41,6 +41,10 @@ public final class ReleaseNotice {
         if (++ticks <= DELAY) return;
         if (NEIConfig.RELEASE_NOTICE.getAsBoolean()) player.sendSystemMessage(message());
         if (NEIConfig.JEI_NOTICE.getAsBoolean() && jeiInstalled()) player.sendSystemMessage(jeiMessage());
+        if (NEIConfig.JEI_NOTICE.getAsBoolean() && oldJei()) {
+            player.sendSystemMessage(Component.literal("[NEI Rewrite] ").withStyle(ChatFormatting.GOLD)
+                    .append(Lang.of("nei.release.old_jei").withStyle(ChatFormatting.YELLOW)));
+        }
     }
 
     /**
@@ -51,6 +55,26 @@ public final class ReleaseNotice {
         final var platform = codechicken.nei.NotEnoughItems.platform();
         return platform.isModLoaded("jei") && !platform.modName("jei").contains("NEI Rewrite");
     }
+
+    /**
+     * An installed JEI from before 15.74 (1.20.1): it has no JeiConfigData, so NEI's background start and recipe index
+     * threading don't go in, and the chat says so. Logged once per game start.
+     */
+    private static boolean oldJei() {
+        if (!jeiInstalled()) return false;
+        try {
+            Class.forName("mezz.jei.library.config.JeiConfigData", false, ReleaseNotice.class.getClassLoader());
+            return false;
+        } catch (ClassNotFoundException | LinkageError e) {
+            if (!oldJeiLogged) {
+                oldJeiLogged = true;
+                codechicken.nei.NotEnoughItems.LOGGER.warn("Old JEI version detected: some NEI features may not work, and JEI loads on the game thread");
+            }
+            return true;
+        }
+    }
+
+    private static boolean oldJeiLogged;
 
     private static MutableComponent jeiMessage() {
         final MutableComponent off = Lang.of("nei.release.turn_off").withStyle(style -> style

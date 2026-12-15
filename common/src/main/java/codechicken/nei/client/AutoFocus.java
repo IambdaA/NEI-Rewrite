@@ -22,9 +22,9 @@ final class AutoFocus {
         TYPE
     }
 
-    private static final int GLFW_ESCAPE = 256;
-    private static final int GLFW_ENTER = 257;
-    private static final int GLFW_KP_ENTER = 335;
+    private static final int GLFW_ESCAPE = GLFW.GLFW_KEY_ESCAPE;
+    private static final int GLFW_ENTER = GLFW.GLFW_KEY_ENTER;
+    private static final int GLFW_KP_ENTER = GLFW.GLFW_KEY_KP_ENTER;
     /** NEI waits for two ticks with the mouse in the same place. */
     private static final long SETTLE_NANOS = 50_000_000L;
 
@@ -74,7 +74,7 @@ final class AutoFocus {
         }
     }
 
-    /** Keys that put a character into a text field: the printable keys of the keyboard and the keypad (GLFW key codes). */
+    /** Keys that put a character into a text field: the printable keys of the keyboard and the keypad (GLFW key codes, SDL scancodes from 26.3). */
     private static boolean printable(int key) {
         return key >= 32 && key <= 96 || key == 161 || key == 162 || key >= 320 && key <= 334 || key == 336;
     }

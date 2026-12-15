@@ -20,9 +20,8 @@ import mezz.jei.api.recipe.transfer.IRecipeTransferManager;
 import mezz.jei.api.runtime.IScreenHelper;
 import mezz.jei.api.search.ISearchStorageBuilderFactory;
 import mezz.jei.common.Internal;
-import mezz.jei.common.config.ConfigManager;
-import mezz.jei.common.config.IIngredientFilterConfig;
-import mezz.jei.common.config.JeiClientConfigs;
+import mezz.jei.api.runtime.config.IJeiConfigManager;
+import mezz.jei.common.config.ClientConfigs;
 import mezz.jei.common.network.ClientConnectionHelper;
 import mezz.jei.common.network.IConnectionToServer;
 import mezz.jei.common.network.packets.PacketRecipeTransferResult;
@@ -62,7 +61,7 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Loads an installed JEI's recipes in the background, the way NEI's built-in JEI does it (see the host's HostStarter,
- * which this follows). JEI 15.59 does its whole start on the client thread, so the game froze on world join until every
+ * which this follows). JEI 15 does its whole start on the client thread, so the game froze on world join until every
  * plugin had registered its recipes: 34 seconds in All the Mods 9 Expert.
  * <p>
  * JeiStarterMixin hands JEI's start and stop to this class, together with the fields JEI's constructor filled. The start
@@ -119,8 +118,8 @@ public final class InstalledJeiStarter {
 	private final ModIdFormatConfig modIdFormatConfig;
 	private final ColorNameConfig colorNameConfig;
 	private final RecipeCategorySortingConfig recipeCategorySortingConfig;
-	private final ConfigManager configManager;
-	private final JeiClientConfigs jeiClientConfigs;
+	private final IJeiConfigManager configManager;
+	private final ClientConfigs jeiClientConfigs;
 	/** JEI's own start, and whether JEI's own start is running (its field running). */
 	private final Runnable jeiStart;
 	private final BooleanSupplier jeiRunning;
@@ -152,8 +151,8 @@ public final class InstalledJeiStarter {
 		ISearchStorageBuilderFactory searchStorageBuilderFactory) {}
 
 	public InstalledJeiStarter(StartData data, List<IModPlugin> plugins, VanillaPlugin vanillaPlugin, ModIdFormatConfig modIdFormatConfig,
-		ColorNameConfig colorNameConfig, RecipeCategorySortingConfig recipeCategorySortingConfig, ConfigManager configManager,
-		JeiClientConfigs jeiClientConfigs, Runnable jeiStart, BooleanSupplier jeiRunning) {
+		ColorNameConfig colorNameConfig, RecipeCategorySortingConfig recipeCategorySortingConfig, IJeiConfigManager configManager,
+		ClientConfigs jeiClientConfigs, Runnable jeiStart, BooleanSupplier jeiRunning) {
 		this.data = data;
 		this.plugins = plugins;
 		this.vanillaPlugin = vanillaPlugin;
@@ -283,7 +282,6 @@ public final class InstalledJeiStarter {
 		LoggedTimer totalTime = new LoggedTimer();
 		totalTime.start("Starting JEI");
 		long clientStart = System.nanoTime();
-		this.configManager.onJeiStarted();
 
 		clearFailures();
 		Early early = startEarly();
@@ -375,9 +373,8 @@ public final class InstalledJeiStarter {
 		PluginCaller.callOnPlugins("Configuring JEI", plugins, p -> p.configureJei(new PluginAwareJeiFeatures(Internal.getJeiFeatures(), p)));
 
 		IColorHelper colorHelper = new ColorHelper(colorNameConfig);
-		IIngredientFilterConfig ingredientFilterConfig = jeiClientConfigs.getIngredientFilterConfig();
 		SubtypeManager subtypeManager = PluginLoader.registerSubtypes(data);
-		IngredientManager ingredientManager = PluginLoader.registerIngredients(data, subtypeManager, colorHelper, ingredientFilterConfig);
+		IngredientManager ingredientManager = PluginLoader.registerIngredients(data, subtypeManager, colorHelper);
 		stopCallbacks.add(ingredientManager::onRuntimeStopped);
 
 		FocusFactory focusFactory = new FocusFactory(ingredientManager);
@@ -385,7 +382,7 @@ public final class InstalledJeiStarter {
 		Path configDir = Services.PLATFORM.getConfigHelper().createJeiConfigDir();
 		EditModeConfig editModeConfig = new EditModeConfig(new EditModeConfig.FileSerializer(configDir.resolve("blacklist.json"), configDir.resolve("blacklist.cfg")), ingredientManager);
 
-		JeiHelpers jeiHelpers = PluginLoader.createJeiHelpers(plugins, modIdFormatConfig, colorHelper, editModeConfig, focusFactory, ingredientManager, subtypeManager);
+		JeiHelpers jeiHelpers = PluginLoader.createJeiHelpers(PluginLoader.registerModAliases(data), modIdFormatConfig, colorHelper, editModeConfig, focusFactory, ingredientManager, subtypeManager);
 		stopCallbacks.add(jeiHelpers::onRuntimeStopped);
 		return new Early(ingredientManager, jeiHelpers, editModeConfig);
 	}
@@ -399,6 +396,7 @@ public final class InstalledJeiStarter {
 			early.jeiHelpers(),
 			early.ingredientManager()
 		);
+		stopCallbacks.add(recipeManager::onRuntimeStopped);
 		IRecipeTransferManager recipeTransferManager = PluginLoader.createRecipeTransferManager(
 			plugins,
 			vanillaPlugin,
@@ -429,7 +427,7 @@ public final class InstalledJeiStarter {
 		JeiRuntime jeiRuntime = new JeiRuntime(
 			late.recipeManager(),
 			early.ingredientManager(),
-			data.keyBindings(),
+			Internal.getKeyMappings(),
 			early.jeiHelpers(),
 			late.screenHelper(),
 			late.recipeTransferManager(),
@@ -481,7 +479,7 @@ public final class InstalledJeiStarter {
 	private void verifyClientRecipes(Minecraft minecraft) {
 		IConnectionToServer serverConnection = data.serverConnection();
 		List<Recipe<?>> clientRecipes = Internal.getClientSyncedRecipes();
-		boolean showWarning = jeiClientConfigs.getClientConfig().isRecipeSyncWarningEnabled();
+		boolean showWarning = jeiClientConfigs.getClientConfig().recipeSyncWarningEnabled().get();
 
 		if (Internal.hasClientSyncedRecipes() && clientRecipes.isEmpty()) {
 			String key = "jei.message.server.recipe.sync.error";

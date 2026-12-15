@@ -287,14 +287,22 @@ public final class ItemList {
 
         CompletableFuture.runAsync(() -> {
             // one thread: the text it reads is prepared already (tooltips on the client thread, see prepareTooltips)
-            final List<ItemEntry> result = source.stream().filter(e -> !Subsets.isHidden(e) && !Presets.hides(e) && !API.hides(e)
-                    && !codechicken.nei.item.FluidDisplay.standInListed(e.stack) && safeMatch(filter, e)).toList();
+            // the text test first: it throws out most items, so the four hidden checks run only for the few that match.
+            // A big list (ATM9 has about 94,000 items) splits across cores; toList keeps the list's order.
+            final java.util.stream.Stream<ItemEntry> items = source.size() > PARALLEL_FROM ? source.parallelStream() : source.stream();
+            final List<ItemEntry> result = items.filter(e -> safeMatch(filter, e) && !Subsets.isHidden(e) && !Presets.hides(e)
+                    && !API.hides(e) && !codechicken.nei.item.FluidDisplay.standInListed(e.stack)).toList();
+            if (generation != GENERATION.get()) return;
+            Collapsible.prepare(result);
             if (generation == GENERATION.get()) filtered = result;
         }, WORKER).exceptionally(t -> {
             NotEnoughItems.LOGGER.error("Item search failed", t);
             return null;
         });
     }
+
+    /** From this many items a search runs on several threads (smaller lists lose more to the hand-off than they win). */
+    private static final int PARALLEL_FROM = 30_000;
 
     private static List<ItemEntry> preparing = List.of();
     private static int prepared;

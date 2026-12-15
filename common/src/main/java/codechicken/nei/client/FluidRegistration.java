@@ -21,6 +21,7 @@ public final class FluidRegistration {
     private FluidRegistration() {}
 
     public static void create(BiConsumer<ResourceLocation, Item> sink) {
+        FluidModelLogFilter.install();
         for (Fluid fluid : BuiltInRegistries.FLUID) {
             if (fluid == Fluids.EMPTY || !fluid.isSource(fluid.defaultFluidState())) continue;
             final ResourceLocation key = BuiltInRegistries.FLUID.getKey(fluid);

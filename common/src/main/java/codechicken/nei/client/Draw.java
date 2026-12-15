@@ -99,8 +99,9 @@ final class Draw {
 
     /** The classic grey button. */
     private static void vanillaButton(GuiGraphics g, int x, int y, int w, int h, int state) {
-        if (state == 0) bevel(g, x, y, w, h, 0xFF000000, 0xFF4A4A4A, 0xFF5A5A5A, 0xFF5A5A5A, 0xFF2E2E2E);
-        else bevel(g, x, y, w, h, 0xFF000000, state == 2 ? 0xFF7D87B5 : 0xFF6F6F6F, 0xFFA8A8A8, 0xFFA8A8A8, 0xFF3E3E3E);
+        // GTNH's widgets/button.png: frames normal, hover, active, disabled (12 x 12, borders 2 2 2 3)
+        final int frame = state == 1 ? 0 : state == 2 ? 1 : state == 3 ? 2 : 3;
+        Tex.nine(g, Tex.BUTTON, 12, 48, x, y, w, h, 0, frame * 12, 12, 12, 2, 2, 2, 3);
     }
 
     /**

@@ -4,8 +4,8 @@ import java.util.List;
 
 import codechicken.nei.jei.start.InstalledJeiStarter;
 import mezz.jei.api.IModPlugin;
-import mezz.jei.common.config.ConfigManager;
-import mezz.jei.common.config.JeiClientConfigs;
+import mezz.jei.api.runtime.config.IJeiConfigManager;
+import mezz.jei.common.config.ClientConfigs;
 import mezz.jei.library.config.ColorNameConfig;
 import mezz.jei.library.config.ModIdFormatConfig;
 import mezz.jei.library.config.RecipeCategorySortingConfig;
@@ -34,8 +34,8 @@ public abstract class JeiStarterMixin {
     @Shadow @Final private ModIdFormatConfig modIdFormatConfig;
     @Shadow @Final private ColorNameConfig colorNameConfig;
     @Shadow @Final private RecipeCategorySortingConfig recipeCategorySortingConfig;
-    @Shadow @Final private ConfigManager configManager;
-    @Shadow @Final private JeiClientConfigs jeiClientConfigs;
+    @Shadow @Final private IJeiConfigManager configManagerForPlugins;
+    @Shadow @Final private ClientConfigs jeiClientConfigs;
     @Shadow private boolean running;
 
     @Shadow public abstract void start();
@@ -61,7 +61,7 @@ public abstract class JeiStarterMixin {
     private InstalledJeiStarter nei$starter() {
         if (nei$starter == null) {
             nei$starter = new InstalledJeiStarter(data, plugins, vanillaPlugin, modIdFormatConfig, colorNameConfig,
-                recipeCategorySortingConfig, configManager, jeiClientConfigs, () -> start(), () -> running);
+                recipeCategorySortingConfig, configManagerForPlugins, jeiClientConfigs, () -> start(), () -> running);
         }
         return nei$starter;
     }

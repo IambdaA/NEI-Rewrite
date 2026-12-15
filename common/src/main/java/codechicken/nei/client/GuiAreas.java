@@ -10,8 +10,8 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 
 /**
  * The rectangles of an inventory screen that other mods draw into: the sidebar buttons of FTB Quests and FTB Library, a
- * recipe book, the potion effect boxes, the buttons other mods add beside the inventory. The item panels leave these slots
- * out and the bookmark panel is cut to the biggest rectangle that does not touch them.
+ * recipe book, the potion effect boxes, the buttons other mods add beside the inventory. The item panels and the bookmark
+ * panel leave the slots under them empty.
  *
  * Three sources, merged once per frame by {@link #refresh}:
  * <ul>
@@ -52,6 +52,11 @@ public final class GuiAreas {
                 add(out, a);
             }
             widgets(screen, out);
+            // as NEI's hideItemPanelSlot: the item panel's slots under the recipe window's sort buttons are left out
+            final RecipeOverlay recipes = NEIClientEvents.overlayFor(screen);
+            if (recipes != null) add(out, recipes.optionsArea());
+            // FTB Library's sidebar buttons go beside the inventory when there is room (SidebarMover)
+            SidebarMover.relocate(screen, out);
         } catch (RuntimeException | LinkageError e) {
             // a faulty handler of some mod must not take the panels down with it
             if (!warned) {
@@ -61,7 +66,6 @@ public final class GuiAreas {
         }
         if (!same(areas, out)) {
             areas = out;
-            fitKey = null; // the cached fit is for the old areas
         }
     }
 
@@ -94,7 +98,7 @@ public final class GuiAreas {
         final int right = left + Frame.width(screen);
         final int bottom = top + Frame.height(screen);
         for (GuiEventListener child : screen.children()) {
-            if (!(child instanceof AbstractWidget w) || !w.visible) continue;
+            if (!(child instanceof AbstractWidget w) || !widgetVisible(w)) continue;
             final int x = w.getX();
             final int y = w.getY();
             final int width = w.getWidth();
@@ -114,59 +118,7 @@ public final class GuiAreas {
         return false;
     }
 
-    /**
-     * The biggest rectangle inside {@code {left, top, right, bottom}} that touches none of the areas, as
-     * {@code {left, top, right, bottom}}; {@code null} when nothing is left. Every free rectangle can be pushed against
-     * the region's edges or the areas' edges, so the left and right sides are tried from those x values and, for each
-     * such strip, the tallest gap between the areas that cross it is taken.
-     */
-    static int[] fit(int left, int top, int right, int bottom) {
-        final int[] key = { left, top, right, bottom };
-        if (java.util.Arrays.equals(key, fitKey)) return fitResult; // asked every frame, changes rarely
-        fitResult = compute(left, top, right, bottom);
-        fitKey = key;
-        return fitResult;
-    }
-
-    private static int[] fitKey;
-    private static int[] fitResult;
-
-    private static int[] compute(int left, int top, int right, int bottom) {
-        final List<int[]> near = new ArrayList<>();
-        for (int[] a : areas) {
-            if (a[0] + a[2] > left && a[0] < right && a[1] + a[3] > top && a[1] < bottom) near.add(a);
-        }
-        if (near.isEmpty()) return new int[] { left, top, right, bottom };
-        near.sort(java.util.Comparator.comparingInt(a -> a[1]));
-
-        final java.util.TreeSet<Integer> lefts = new java.util.TreeSet<>();
-        final java.util.TreeSet<Integer> rights = new java.util.TreeSet<>();
-        lefts.add(left);
-        rights.add(right);
-        for (int[] a : near) {
-            if (a[0] + a[2] < right) lefts.add(Math.max(left, a[0] + a[2]));
-            if (a[0] > left) rights.add(Math.min(right, a[0]));
-        }
-
-        long bestArea = 0;
-        int[] best = null;
-        for (int l : lefts) {
-            for (int r : rights) {
-                if (r <= l) continue;
-                int cursor = top; // sweep down the strip over the areas that cross it
-                for (int i = 0; i <= near.size(); i++) {
-                    final int[] a = i < near.size() ? near.get(i) : null;
-                    if (a != null && (a[0] >= r || a[0] + a[2] <= l)) continue;
-                    final int gapEnd = a == null ? bottom : Math.min(bottom, a[1]);
-                    final long area = (long) (r - l) * (gapEnd - cursor);
-                    if (gapEnd > cursor && area > bestArea) {
-                        bestArea = area;
-                        best = new int[] { l, cursor, r, gapEnd };
-                    }
-                    if (a != null) cursor = Math.max(cursor, a[1] + a[3]);
-                }
-            }
-        }
-        return best;
+    private static boolean widgetVisible(AbstractWidget w) {
+        return w.visible;
     }
 }

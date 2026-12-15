@@ -29,6 +29,8 @@ public final class BookmarkLayout {
     /** One past the highest used slot, 0 when empty. */
     public int maxSlot;
 
+    private boolean[] invalid;
+
     private BookmarkLayout(int columns) {
         this.columns = columns;
     }
@@ -83,7 +85,17 @@ public final class BookmarkLayout {
      */
     public static BookmarkLayout generate(int columns, int[] itemGroups, int[] types, String[] recipes, IntPredicate todo,
             IntPredicate collapsed, IntPredicate crafting) {
+        return generate(columns, itemGroups, types, recipes, todo, collapsed, crafting, null);
+    }
+
+    /**
+     * @param invalid slots no item may take, one flag per slot of a page (rows times columns), the same on every page: the
+     *                spots under another mod's buttons (NEI's {@code isInvalidSlot}); null for none
+     */
+    public static BookmarkLayout generate(int columns, int[] itemGroups, int[] types, String[] recipes, IntPredicate todo,
+            IntPredicate collapsed, IntPredicate crafting, boolean[] invalid) {
         final BookmarkLayout out = new BookmarkLayout(Math.max(1, columns));
+        out.invalid = invalid != null && invalid.length > 0 ? invalid : null;
         final int n = itemGroups.length;
         int abs = -1;
         int prev = -1; // index of the previously placed item
@@ -97,7 +109,7 @@ public final class BookmarkLayout {
                 int shown = 0;
                 for (int j = i; j < n && itemGroups[j] == g; j++) {
                     if (types[j] == 2) continue;
-                    final int next = nextSlot(abs + 1, prev, j, itemGroups, types, recipes, false, out.columns);
+                    final int next = nextSlot(abs + 1, prev, j, itemGroups, types, recipes, false, out.columns, out.invalid);
                     if (shown > 0 && next % out.columns == 0) break;
                     shown++;
                     prev = j;
@@ -109,14 +121,14 @@ public final class BookmarkLayout {
             } else if (crafting.test(g) && !todo.test(g)) {
                 for (int j = i; j < n && itemGroups[j] == g; j++) {
                     if (types[j] == 2) continue;
-                    abs = nextSlot(abs + 1, prev, j, itemGroups, types, recipes, false, out.columns);
+                    abs = nextSlot(abs + 1, prev, j, itemGroups, types, recipes, false, out.columns, out.invalid);
                     prev = j;
                     out.slotToItem.put(abs, j);
                     out.itemToSlot.put(j, abs);
                 }
                 while (i < n && itemGroups[i] == g) i++;
             } else {
-                abs = nextSlot(abs + 1, prev, i, itemGroups, types, recipes, todo.test(g), out.columns);
+                abs = nextSlot(abs + 1, prev, i, itemGroups, types, recipes, todo.test(g), out.columns, out.invalid);
                 prev = i;
                 out.slotToItem.put(abs, i);
                 out.itemToSlot.put(i, abs);
@@ -129,20 +141,24 @@ public final class BookmarkLayout {
         return out;
     }
 
-    /** NEI's {@code BookmarkGridGenerator#nextSlotIndex} without invalid slots. */
+    /** NEI's {@code BookmarkGridGenerator#nextSlotIndex}, with its invalid slots. */
     private static int nextSlot(int index, int prev, int cur, int[] groups, int[] types, String[] recipes, boolean todo,
-            int columns) {
+            int columns, boolean[] invalid) {
         index = Math.max(0, index);
+        final int perPage = invalid == null ? 0 : invalid.length;
         final boolean sameGroup = prev >= 0 && groups[prev] == groups[cur];
         final boolean sameRecipe = sameGroup && recipes[cur] != null && recipes[cur].equals(recipes[prev]);
 
-        for (int guard = 0; guard < 4 * columns + 4; guard++) {
+        for (int guard = 0; guard < 4 * columns + 4 + perPage; guard++) {
             final boolean firstColumn = index % columns == 0;
-            if (!firstColumn && !sameGroup) {
+            if (perPage > 0 && invalid[index % perPage]) {
+                index++; // under another mod's button
+            } else if (!firstColumn && !sameGroup) {
                 index++; // a new group starts on a new row
             } else if (!todo) {
                 return index;
-            } else if (firstColumn && (recipes[cur] == null || !sameGroup || types[cur] != 2 || !sameRecipe)) {
+            } else if (firstColumn && (recipes[cur] == null || !sameGroup || types[cur] != 2 || !sameRecipe
+                    || perPage > 0 && index + 1 < perPage && invalid[(index + 1) % perPage])) {
                 // todo list, first column: a plain item, a recipe result, or an ingredient that starts a row
                 return index;
             } else if (!firstColumn && types[cur] != 0 && types[prev] != 0 && sameRecipe) {

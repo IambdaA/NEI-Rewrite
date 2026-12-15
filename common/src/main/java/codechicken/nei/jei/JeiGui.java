@@ -6,7 +6,7 @@ import codechicken.nei.NotEnoughItems;
  * Turns JEI's item list and bookmark panels off, so they do not sit on top of NEI's (NEI is the GUI, JEI only supplies the
  * recipes). Where the running JEI has {@code IJeiFeatures.disableJeiGui} (JEI 30, and later 15.x and 19.x releases that
  * got it too), JEI's GUI is not built at all ({@link #disable}). For older JEI the same switch Ctrl+O flips is flipped
- * here, by name: a JEI that looks different only costs a log line. NEI's background start for an installed JEI 15.59
+ * here, by name: a JEI that looks different only costs a log line. NEI's background start for an installed JEI 15.75
  * skips JEI's GUI plugin itself (InstalledJeiStarter).
  * shortcut: with a JEI that still builds its GUI, JEI's own recipe keys (R / U over an item) are not switched off;
  * rebind them in the controls if both open.

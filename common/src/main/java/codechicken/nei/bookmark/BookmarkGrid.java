@@ -96,6 +96,16 @@ public final class BookmarkGrid {
 
     private BookmarkLayout layout;
     private int layoutColumns = -1;
+    /** Slots of a page that no item may take (under another mod's buttons), or null; see {@link #setInvalidSlots}. */
+    private boolean[] invalidSlots;
+
+    /** Sets which slots of a page stay empty. The layout is redone when this changes. */
+    public void setInvalidSlots(boolean[] invalid) {
+        final boolean[] next = invalid != null && java.util.Arrays.equals(invalid, new boolean[invalid.length]) ? null : invalid;
+        if (java.util.Arrays.equals(next, invalidSlots)) return;
+        invalidSlots = next;
+        layout = null;
+    }
     private List<Item> layoutItems = new ArrayList<>();
 
     public BookmarkGrid() {
@@ -585,7 +595,7 @@ public final class BookmarkGrid {
             }
 
             layout = BookmarkLayout.generate(columns, groupIds, types, recipes, id -> group(id).todo,
-                    id -> group(id).collapsed, id -> group(id).crafting);
+                    id -> group(id).collapsed, id -> group(id).crafting, invalidSlots);
             layoutColumns = columns;
         }
         return layout;

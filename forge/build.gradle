@@ -31,6 +31,17 @@ if (jei_version == 'none') {
 }
 
 // The shared code (plain Minecraft code) is compiled into this jar together with the Forge glue in this module.
+// KubeJS 6 stand-ins (common/src/kubejsStub): NEI's KubeJS plugin (codechicken.nei.kubejs) compiles against them and
+// the real KubeJS provides the classes at run time. They are compile-only and never go into the jar.
+sourceSets {
+    kubejsStub {
+        java.srcDir '../common/src/kubejsStub/java'
+    }
+}
+dependencies {
+    compileOnly sourceSets.kubejsStub.output
+}
+
 sourceSets.main.java.srcDir '../common/src/main/java'
 sourceSets.main.resources.srcDir '../common/src/main/resources'
 
@@ -111,6 +122,8 @@ dependencies {
     // SRG-mapped: the "mod" configurations remap it to the names the dev client uses.
     if (jei_version != 'none') {
         compileOnly "mezz.jei:jei-${minecraft_version}-common-api:${jei_version}"
+        // JEI 15.75's config types appear in the signatures NEI's JEI start calls
+        compileOnly "net.mezzdev.config:mezz_config-${minecraft_version}-forge:${mezz_config_version}"
         modRuntimeOnly "mezz.jei:jei-${minecraft_version}-forge:${jei_version}"
         // NEI's background start for an installed JEI (codechicken.nei.jei.start) calls JEI's own startup classes. At run
         // time it only goes in when the installed JEI has all of them (JeiFixPlugin).
@@ -120,20 +133,25 @@ dependencies {
 
 // The JEI host (1.4): a nested jar with mod id "jei" that runs JEI's own library (MIT, by mezz) when JEI itself is not
 // installed; a real JEI in the mods folder always wins over a nested jar with the same id. It is built from JEI's Forge
-// mod jar of jei_version (15.59.0.210, a JEI from before mezz_config), which is in SRG names: its classes are copied as
+// mod jar of jei_version (15.75.0.244; it needs mezz_config, which the host nests too), which is in SRG names: its classes are copied as
 // they are, and the host's own few classes (src/jeihost, ../common/src/jeihost) are reobfuscated to SRG like the mod.
 if (jei_version != 'none') {
     configurations {
         jeiHostSource { transitive = false }
+        // JEI 15.75's config library (mezz_config): a mod of its own, which JEI needs and the host nests
+        jeiConfigSource { transitive = false }
     }
     dependencies {
         jeiHostSource "mezz.jei:jei-${minecraft_version}-forge:${jei_version}"
+        jeiConfigSource "net.mezzdev.config:mezz_config-${minecraft_version}-forge:${mezz_config_version}"
     }
     sourceSets {
         jeihost {
             java.srcDir 'src/jeihost/java'
             java.srcDir '../common/src/jeihost/java'
-            compileClasspath += main.compileClasspath
+            // JEI 15.75's own IngredientSupplierBuilder already skips render-only slots: NEI's copies are not used here
+            java.exclude 'mezz/jei/library/gui/recipes/supplier/builder/**'
+            compileClasspath += main.compileClasspath + configurations.jeiConfigSource
         }
     }
     // the host compiles against JEI's mod jar in the names the code uses (remapped from SRG)
@@ -169,12 +187,11 @@ if (jei_version != 'none') {
         from '../common/src/jeihost/resources' // JEI's MIT license (META-INF/LICENSE-JEI.txt)
         from({ zipTree(configurations.jeiHostSource.singleFile) }) {
             include 'mezz/jei/api/**', 'mezz/jei/common/**', 'mezz/jei/library/**', 'mezz/jei/package-info.class'
-            // NEI's own copies in common/src/jeihost replace these: IngredientSupplierBuilder skips render-only slots
-            // (JEI 15.71's fix), PluginCaller tells HostStarter which plugin failed, RecipeRegistration holds back
-            // recipes added from other threads during the background start
-            exclude 'mezz/jei/library/gui/recipes/supplier/builder/IngredientSupplierBuilder*'
+            // NEI's own copies in common/src/jeihost replace these: PluginCaller tells HostStarter which plugin failed,
+            // RecipeRegistration holds back recipes added from other threads during the background start
             exclude 'mezz/jei/library/load/PluginCaller.class'
             exclude 'mezz/jei/library/load/registration/RecipeRegistration.class'
+            include 'mezz/jei/modshade/net/mezzdev/**' // JEI 15.75's core needs its shaded DeduplicatingRunner
             include 'mezz/jei/forge/platform/**', 'mezz/jei/forge/events/**', 'mezz/jei/forge/network/**'
             include 'mezz/jei/forge/config/**', 'mezz/jei/forge/input/**', 'mezz/jei/forge/ingredients/**'
             include 'mezz/jei/forge/startup/ForgePluginFinder*', 'mezz/jei/forge/startup/StartEventObserver*'
@@ -189,10 +206,14 @@ if (jei_version != 'none') {
         var out = layout.buildDirectory.file('jeihost/meta/metadata.json')
         inputs.property 'jei_version', jei_version
         outputs.file out
+        inputs.files configurations.jeiConfigSource
         doLast {
             var jars = [[identifier: [group: 'codechicken.nei', artifact: "nei-jei-host-forge-${minecraft_version}".toString()],
                          version   : [range: "[${jei_version},)".toString(), artifactVersion: jei_version],
-                         path      : "META-INF/jarjar/${jeiHostJar.get().archiveFileName.get()}".toString(), isObfuscated: false]]
+                         path      : "META-INF/jarjar/${jeiHostJar.get().archiveFileName.get()}".toString(), isObfuscated: false],
+                        [identifier: [group: 'net.mezzdev.config', artifact: "mezz_config-${minecraft_version}-forge".toString()],
+                         version   : [range: "[0.6.10,1.0.0)", artifactVersion: mezz_config_version],
+                         path      : "META-INF/jarjar/${configurations.jeiConfigSource.singleFile.name}".toString(), isObfuscated: false]]
             out.get().asFile.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson([jars: jars]))
         }
     }
@@ -201,6 +222,7 @@ if (jei_version != 'none') {
         // (common/src/main/resources/notenoughitems-jei.mixins.json)
         manifest.attributes('MixinConfigs': 'notenoughitems-jei.mixins.json')
         from(jeiHostJar) { into 'META-INF/jarjar' }
+        from(configurations.jeiConfigSource) { into 'META-INF/jarjar' }
         from(jeiHostJarJar) { into 'META-INF/jarjar' }
     }
 }

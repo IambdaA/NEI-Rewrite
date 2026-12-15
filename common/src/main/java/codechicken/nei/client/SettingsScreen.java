@@ -4,6 +4,7 @@ import codechicken.nei.Cfg;
 import codechicken.nei.ItemList;
 import codechicken.nei.Lang;
 import codechicken.nei.NEIConfig;
+import codechicken.nei.NotEnoughItems;
 import codechicken.nei.item.ColorMath;
 import codechicken.nei.item.SortOrder;
 import codechicken.nei.item.ZoomMath;
@@ -45,8 +46,8 @@ final class SettingsScreen extends Screen {
 
     private static final int AREA_Y = 20;
     private static final int ROW = 24; // 20 high plus the 4 pixel gap
-    private static final int GLFW_KEY_ESCAPE = 256;
-    private static final int GLFW_KEY_BACKSPACE = 259;
+    private static final int GLFW_KEY_ESCAPE = GLFW.GLFW_KEY_ESCAPE;
+    private static final int GLFW_KEY_BACKSPACE = GLFW.GLFW_KEY_BACKSPACE;
 
     /** A section button (section) or an option row (option). */
     private record Entry(String section, NEIConfig.Option option) {}
@@ -68,6 +69,9 @@ final class SettingsScreen extends Screen {
     private final String page; // null = the first screen, else a section key
     private final boolean sorter; // the item sorter page (NEI's GuiItemSorter)
     private final List<Entry> entries = new ArrayList<>();
+    /** Stands for the search field in {@link #boxes} and {@link #focused}; it has no value. */
+    private static final NEIConfig.Option SEARCH = new NEIConfig.Option(null, "", "", null, NEIConfig.Kind.TEXT, 0, 0);
+    private String query = "";
 
     // GuiScrollPane's scroll state
     private float percent;
@@ -105,21 +109,46 @@ final class SettingsScreen extends Screen {
             sortKeys = new ArrayList<>(SortOrder.parse(NEIConfig.ITEM_SORT.get()));
             for (int i = 0; i < sortKeys.size(); i++) sortSlots.add(new SortSlot(sortKeys.get(i), slotY(i)));
         } else {
-            // NEI's OptionList: the options of this page in the order they were added, and a button for each page below it
-            // at the place of its first option
-            final java.util.Set<String> seen = new java.util.HashSet<>();
-            final String prefix = page == null ? "" : page + ".";
+            rebuild();
+        }
+    }
+
+    /** True for a row that shows on a page: a value, a greyed out NEI row, or a button that does something. */
+    private static boolean shown(NEIConfig.Option o) {
+        if (NEIConfig.NEEDS_MOD.containsKey(o) && !NotEnoughItems.platform().isModLoaded(NEIConfig.NEEDS_MOD.get(o))) return false;
+        return o.value() != null || stub(o) || o.kind() == NEIConfig.Kind.ACTION;
+    }
+
+    /** The rows of this page, or while something is typed in the search field every setting whose name or tip holds each word. */
+    private void rebuild() {
+        entries.clear();
+        final String q = query.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!q.isEmpty()) {
+            final String[] words = q.split("\\s+");
             for (NEIConfig.Option o : NEIConfig.OPTIONS) {
-                final String path = o.section(); // null: a row of the first screen (Report Issues)
-                if (java.util.Objects.equals(path, page)) {
-                    // a row with a value, a greyed out NEI row, or a button that does something (Dump, Report Issues)
-                    if (o.value() != null || stub(o) || o.kind() == NEIConfig.Kind.ACTION) entries.add(new Entry(null, o));
-                } else if (path != null && path.startsWith(prefix)) {
-                    final String rest = path.substring(prefix.length());
-                    final int dot = rest.indexOf('.');
-                    final String child = prefix + (dot < 0 ? rest : rest.substring(0, dot));
-                    if (seen.add(child)) entries.add(new Entry(child, null));
-                }
+                if (!shown(o) || o.labelText().isEmpty() || o.section() != null && o.section().equals("inventory.itemsort")) continue;
+                final String hay = (o.labelText() + " " + o.tipText() + " "
+                        + (o.section() == null ? "" : NEIConfig.sectionName(o.section(), ""))).toLowerCase(java.util.Locale.ROOT);
+                boolean all = true;
+                for (String w : words) all &= hay.contains(w);
+                if (all) entries.add(new Entry(null, o));
+            }
+            return;
+        }
+        // NEI's OptionList: the options of this page in the order they were added, and a button for each page below it
+        // at the place of its first option
+        final java.util.Set<String> seen = new java.util.HashSet<>();
+        final String prefix = page == null ? "" : page + ".";
+        for (NEIConfig.Option o : NEIConfig.OPTIONS) {
+            final String path = o.section(); // null: a row of the first screen (Report Issues)
+            if (NEIConfig.NEEDS_MOD.containsKey(o) && !NotEnoughItems.platform().isModLoaded(NEIConfig.NEEDS_MOD.get(o))) continue;
+            if (java.util.Objects.equals(path, page)) {
+                if (shown(o)) entries.add(new Entry(null, o));
+            } else if (path != null && path.startsWith(prefix)) {
+                final String rest = path.substring(prefix.length());
+                final int dot = rest.indexOf('.');
+                final String child = prefix + (dot < 0 ? rest : rest.substring(0, dot));
+                if (seen.add(child)) entries.add(new Entry(child, null));
             }
         }
     }
@@ -224,6 +253,15 @@ final class SettingsScreen extends Screen {
         return slot < count() ? slot : -1;
     }
 
+    /** The search field sits in the dirt band above the list, left of the title. */
+    private int searchX() {
+        return areaX();
+    }
+
+    private int searchW() {
+        return Math.min(110, Math.max(60, width / 2 - 50 - areaX()));
+    }
+
     private int backW() {
         return Math.min(200, width - 40);
     }
@@ -275,6 +313,17 @@ final class SettingsScreen extends Screen {
 
     private EditBox box(NEIConfig.Option o) {
         return boxes.computeIfAbsent(o, k -> {
+            if (k == SEARCH) {
+                final EditBox b = new EditBox(Minecraft.getInstance().font, 0, 0, 100, 16, Component.empty());
+                b.setMaxLength(60);
+                b.setValue(query);
+                b.setResponder(t -> {
+                    query = t;
+                    percent = 0;
+                    rebuild();
+                });
+                return b;
+            }
             final EditBox b = new EditBox(Minecraft.getInstance().font, 0, 0, 60, 20, Component.empty());
             if (k.kind() == NEIConfig.Kind.TEXT) {
                 b.setMaxLength(200);
@@ -320,7 +369,7 @@ final class SettingsScreen extends Screen {
         if (focused != null) {
             final EditBox b = boxes.get(focused);
             b.setFocused(false);
-            b.setValue(String.valueOf((Object) get(focused))); // an unfinished or invalid text goes back to the value
+            if (focused != SEARCH) b.setValue(String.valueOf((Object) get(focused))); // an unfinished or invalid text goes back to the value
             focused = null;
         }
     }
@@ -577,6 +626,17 @@ final class SettingsScreen extends Screen {
         final String title = getTitle().getString();
         Gfx.text(g, font, Component.literal(title), width / 2 - font.width(title) / 2, 6, 0xFFFFFFFF, true);
 
+        if (!sorter) {
+            final EditBox sb = box(SEARCH);
+            sb.setWidth(searchW());
+            sb.setX(searchX());
+            sb.setY(2);
+            sb.render(g, mx, my, 0f);
+            if (query.isEmpty() && focused != SEARCH) {
+                Gfx.text(g, font, Component.literal(Lang.get("nei.settings.search_hint")), searchX() + 4, 6, 0xFF707070, false);
+            }
+        }
+
         if (picker.isOpen()) {
             picker.render(g, font, mx, my, width, height);
         } else if (tip != null) {
@@ -651,6 +711,11 @@ final class SettingsScreen extends Screen {
     }
 
     @Override
+    protected void init() {
+        CgEditor.closed();
+    }
+
+    @Override
     public void onClose() {
         Minecraft.getInstance().setScreen(root());
     }
@@ -673,6 +738,15 @@ final class SettingsScreen extends Screen {
         if (Draw.in(mx, my, backX(), backY(), backW(), 20)) { // GuiCCButton: acts when pressed
             click();
             back();
+            return true;
+        }
+
+        if (!sorter && Draw.in(mx, my, searchX(), 2, searchW(), 16)) {
+            if (focused != SEARCH) blur();
+            focused = SEARCH;
+            final EditBox sb = box(SEARCH);
+            sb.setFocused(true);
+            sb.mouseClicked(ex, ey, eb);
             return true;
         }
 

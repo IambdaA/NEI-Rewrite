@@ -11,7 +11,6 @@ import mezz.jei.forge.network.ConnectionToClient;
 import mezz.jei.forge.network.NetworkHandler;
 import mezz.jei.forge.platform.ServerHelper;
 import net.minecraftforge.common.MinecraftForge;
-import net.minecraftforge.fml.ModLoadingContext;
 import net.minecraftforge.fml.common.Mod;
 import net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent;
 import net.minecraftforge.fml.javafmlmod.FMLJavaModLoadingContext;
@@ -23,7 +22,7 @@ import net.minecraftforge.fml.loading.FMLEnvironment;
  * over a nested jar with the same mod id. It starts JEI's library the way JEI's mod class does, without JEI's screens,
  * keys or chat commands: NEI is the GUI, and NEI's own JEI plugin reads the runtime as it reads JEI's.
  * <p>
- * Built from JEI 15.59.0.210. Based on {@code mezz.jei.forge.JustEnoughItems} and {@code JustEnoughItemsCommon} (Just
+ * Built from JEI 15.75.0.244. Based on {@code mezz.jei.forge.JustEnoughItems} and {@code JustEnoughItemsCommon} (Just
  * Enough Items, MIT License, Copyright (c) 2014-2015 mezz).
  */
 @Mod("jei")
@@ -36,7 +35,7 @@ public final class HostMod {
         ServerHelper.register(subscriptions);
         // the server side as JEI has it: its config and its packets (recipe transfer, cheat give), so a client with JEI
         // can use them on a server that only has NEI
-        final IServerConfig serverConfig = ServerConfig.register(ModLoadingContext.get());
+        final IServerConfig serverConfig = ServerConfig.register(subscriptions);
         final NetworkHandler networkHandler = new NetworkHandler(Constants.NETWORK_CHANNEL_ID, "1.0.0");
         subscriptions.register(FMLCommonSetupEvent.class, e -> networkHandler.registerServerPacketHandler(
                 new ServerPacketRouter(new ConnectionToClient(networkHandler), serverConfig)));

@@ -83,7 +83,7 @@ public final class NEIActions {
     public static ItemStack bucketOf(ItemStack fluidDisplay) {
         final net.minecraft.world.level.material.Fluid fluid = codechicken.nei.item.FluidDisplay.fluidOf(fluidDisplay);
         if (fluid == null) return ItemStack.EMPTY;
-        final net.minecraft.world.item.Item bucket = fluid.getBucket();
+        final net.minecraft.world.item.Item bucket = codechicken.nei.item.FluidDisplay.bucketItem(fluid);
         return bucket == null || bucket == net.minecraft.world.item.Items.AIR ? ItemStack.EMPTY : new ItemStack(bucket);
     }
 

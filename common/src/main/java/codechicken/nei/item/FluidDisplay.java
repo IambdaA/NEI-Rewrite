@@ -52,6 +52,7 @@ public final class FluidDisplay {
 
     public static void setListSubtypes(java.util.function.Function<ItemStack, String> f) {
         listSubtypes = f == null ? s -> "" : f;
+        codechicken.nei.api.API.subtypesChanged();
     }
 
     public static String listSubtypeOf(ItemStack stack) {
@@ -399,5 +400,10 @@ public final class FluidDisplay {
         final Fluid fluid = fluidOf(stack);
         return (fluid != null ? BuiltInRegistries.FLUID.getKey(fluid) : BuiltInRegistries.ITEM.getKey(stack.getItem()))
                 .getNamespace();
+    }
+
+    /** The fluid's bucket item (26.4 hands out its registry key instead). */
+    public static net.minecraft.world.item.Item bucketItem(net.minecraft.world.level.material.Fluid fluid) {
+        return fluid.getBucket();
     }
 }
