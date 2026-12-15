@@ -231,6 +231,7 @@ key a
 wait 3
 expect Bookmarks.grid().size() == 2
 finditem BOOKMARKS diamond sword
+wait 3
 expect tooltip contains Diamond Sword
 key a
 wait 3
@@ -396,7 +397,7 @@ shot s10-settings
 key esc
 wait 10
 expect screen !contains SettingsScreen
-clickbottom 56 12
+presets
 wait 10
 expect NEIClientEvents.modalWin contains PresetsWindow
 key esc
@@ -757,9 +758,19 @@ wait 20
 shot s23-highlight-tips
 call NEIConfig.HUD_ENABLED.set(false)
 cmd time set 18000
+cmd fill ~-3 ~-1 ~-3 ~3 ~3 ~3 minecraft:air
+cmd fill ~-3 ~-2 ~-3 ~3 ~-2 ~3 minecraft:stone
 key f7
-wait 20
+wait 60
+expect MobOverlay.CELLS.size() > 0
 shot s23-mob-overlay
+call NEIConfig.MOB_STYLE.set(0)
+wait 5
+shot s23-mob-x
+call NEIConfig.MOB_STYLE.set(2)
+wait 5
+shot s23-mob-square
+call NEIConfig.MOB_STYLE.set(1)
 key f7
 cmd time set 1000
 inv
@@ -2480,6 +2491,27 @@ call Bookmarks.grid().changed()
 call Bookmarks.save()
 search
 wait 10
+
+section 66 settings code and the settings search
+call NEIConfig.ZOOM_ENABLED.set(true)
+call SettingsShare.copy()
+expect clipboard contains NEIR1-
+call NEIConfig.ZOOM_ENABLED.set(false)
+call SettingsShare.paste()
+expect NEIConfig.ZOOM_ENABLED.get() == true
+clickbottom 12 12
+wait 10
+expect screen contains SettingsScreen
+click 300 10
+wait 3
+type zoom
+wait 10
+shot s66-settings-search
+key esc
+wait 10
+expect screen !contains SettingsScreen
+inv
+wait 20
 
 section 15 history and settings survive
 expect NEIClientEvents.HISTORY_LIST.size() >= 3

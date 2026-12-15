@@ -65,6 +65,16 @@ public final class Gfx {
         RenderSystem.enableDepthTest();
     }
 
+    /** A part of a texture sheet scaled to {@code w x h}, drawn over everything before it. */
+    public static void blitScaled(GuiGraphics g, ResourceLocation tex, int x, int y, int w, int h, float u, float v, int uw,
+            int vh, int texW, int texH) {
+        RenderSystem.disableDepthTest();
+        RenderSystem.enableBlend();
+        RenderSystem.defaultBlendFunc();
+        g.blit(tex, x, y, w, h, u, v, uw, vh, texW, texH);
+        RenderSystem.enableDepthTest();
+    }
+
     /** A GUI sprite (the {@code gui/sprites} atlas), drawn over everything before it. */
     public static void sprite(GuiGraphics g, ResourceLocation sprite, int x, int y, int w, int h) {
         RenderSystem.disableDepthTest();

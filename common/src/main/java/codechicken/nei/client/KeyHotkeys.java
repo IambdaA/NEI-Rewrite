@@ -227,6 +227,11 @@ final class KeyHotkeys {
                 event.setCanceled(true);
                 return;
             }
+            if (bookmarksVisible() && BOOKMARKS.overHeader(lastMouseX, lastMouseY)) { // NEI: the page label is the default group
+                ContainerPull.pullGroup(codechicken.nei.bookmark.BookmarkLayout.DEFAULT_GROUP, shift);
+                event.setCanceled(true);
+                return;
+            }
         }
 
         // NEI's gui.craft_items (Shift +): autocraft the bookmarked recipe, crafting group or recipe under the mouse.

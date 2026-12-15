@@ -51,7 +51,7 @@ public final class Subsets {
     private static volatile Tag root = new Tag("", null);
     private static final Set<String> HIDDEN = ConcurrentHashMap.newKeySet();
     private static final Map<Tag, Integer> STATE = new ConcurrentHashMap<>();
-    private static boolean loaded;
+    private static volatile boolean loaded;
 
     private Subsets() {}
 
@@ -134,10 +134,20 @@ public final class Subsets {
         items.children.add(new Tag("Potions", e -> e.registryId.endsWith("potion")));
         newRoot.children.add(items);
 
+        // one pass over the list for all mods: a filter per mod would read the whole list once for each mod
         final Tag mods = new Tag("Mod", null);
         final Map<String, String> modNames = new TreeMap<>();
-        for (ItemEntry e : entries) modNames.putIfAbsent(e.modDisplay, e.modId);
-        modNames.forEach((display, id) -> mods.children.add(new Tag(display, e -> e.modId.equals(id))));
+        final Map<String, List<ItemEntry>> byMod = new java.util.HashMap<>();
+        for (ItemEntry e : entries) {
+            modNames.putIfAbsent(e.modDisplay, e.modId);
+            byMod.computeIfAbsent(e.modId, k -> new ArrayList<>()).add(e);
+        }
+        modNames.forEach((display, id) -> {
+            final Tag mod = new Tag(display, null);
+            mod.own.addAll(byMod.get(id));
+            mod.all.addAll(mod.own);
+            mods.children.add(mod);
+        });
         newRoot.children.add(mods);
 
         // NEI's "Presets" subsets: one per enabled Subset preset
@@ -193,10 +203,7 @@ public final class Subsets {
         if (tag.filter != null) {
             for (ItemEntry e : entries) {
                 try {
-                    if (tag.filter.test(e)) {
-                        tag.all.add(e);
-                        tag.own.add(e);
-                    }
+                    if (tag.filter.test(e) && tag.all.add(e)) tag.own.add(e);
                 } catch (RuntimeException ex) {
                     // a tag that cannot judge an item does not contain it
                 }
@@ -267,9 +274,12 @@ public final class Subsets {
         return NotEnoughItems.platform().configDir().resolve("notenoughitems-hidden.txt");
     }
 
-    private static synchronized void ensureLoaded() {
+    private static void ensureLoaded() {
+        if (!loaded) load(); // read on every search for every item: no lock once loaded
+    }
+
+    private static synchronized void load() {
         if (loaded) return;
-        loaded = true;
         try {
             final Path f = file();
             if (SafeFile.exists(f)) {
@@ -280,6 +290,7 @@ public final class Subsets {
         } catch (IOException e) {
             NotEnoughItems.LOGGER.warn("Could not read hidden items: {}", e.toString());
         }
+        loaded = true;
     }
 
     private static void save() {

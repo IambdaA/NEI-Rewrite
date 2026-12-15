@@ -65,6 +65,30 @@ final class Craftables {
         return codechicken.nei.item.FluidDisplay.idOf(stack);
     }
 
+    /** The player's inventory as item id to count (the same ids the recipes' needs use). */
+    static Map<String, Integer> inventoryIds() {
+        final Map<String, Integer> inventory = new HashMap<>();
+        if (Minecraft.getInstance().player == null) return inventory;
+        final Inventory inv = Minecraft.getInstance().player.getInventory();
+        for (int i = 0; i < 36; i++) {
+            final ItemStack stack = inv.getItem(i);
+            if (!stack.isEmpty()) inventory.merge(id(stack), stack.getCount(), Integer::sum);
+        }
+        return inventory;
+    }
+
+    /** Whether the inventory covers every input of this recipe. */
+    static boolean canCraft(RecipeView view, Map<String, Integer> inventory) {
+        final List<Need> needs = new ArrayList<>();
+        for (SlotView slot : view.slots()) {
+            if (slot.output() || slot.options().isEmpty()) continue;
+            final List<String> options = new ArrayList<>();
+            for (ItemStack option : slot.options()) if (!options.contains(id(option))) options.add(id(option));
+            needs.add(new Need(options, Math.max(1, slot.options().get(0).getCount())));
+        }
+        return CraftCheck.craftable(needs, inventory);
+    }
+
     static void update(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen, int columns) {
         if (!NEIConfig.CRAFTABLES_ENABLED.getAsBoolean() || !RecipeTransfer.hasGrid(screen)
                 || Minecraft.getInstance().player == null || !ItemList.isLoaded()) {

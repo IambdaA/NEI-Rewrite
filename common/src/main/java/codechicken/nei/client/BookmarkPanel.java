@@ -104,8 +104,35 @@ public final class BookmarkPanel {
         gridY = top + BTN + 4;
         nsVisible = !Bookmarks.isEmpty();
         nsY = bottom - BTN;
-        final int limit = nsVisible ? nsY - 4 : bottom;
+        final int limit = nsVisible || rowLeft > 0 ? nsY - 4 : bottom; // NEI keeps the page row free over the buttons
         rows = Math.max(0, (limit - gridY) / SLOT);
+        maskSlots();
+    }
+
+    private List<int[]> maskAreas;
+    private int maskX = Integer.MIN_VALUE;
+    private int maskY;
+    private int maskColumns;
+    private int maskRows;
+
+    /**
+     * NEI's invalid slots: the slots of a page that lie under what another mod draws (its sidebar buttons, areas it registers
+     * with JEI) stay empty, so the panel keeps its width and the items flow around them. Redone only when the areas or the
+     * grid move.
+     */
+    private void maskSlots() {
+        final List<int[]> areas = GuiAreas.current();
+        if (areas == maskAreas && maskX == gridX() && maskY == gridY && maskColumns == columns && maskRows == rows) return;
+        maskAreas = areas;
+        maskX = gridX();
+        maskY = gridY;
+        maskColumns = columns;
+        maskRows = rows;
+        final boolean[] invalid = new boolean[Math.max(0, columns * rows)];
+        for (int s = 0; s < invalid.length; s++) {
+            invalid[s] = EffectAreas.hits(areas, maskX + (s % columns) * SLOT, gridY + (s / columns) * SLOT, SLOT, SLOT);
+        }
+        Bookmarks.grid().setInvalidSlots(invalid);
     }
 
     public boolean isVisible() {
@@ -157,12 +184,24 @@ public final class BookmarkPanel {
 
     // ---- geometry of the two button rows ----
 
+    /** Where the page row starts when it shares the bottom row with the wrench and book buttons (NEI), else 0. */
+    private int rowLeft;
+
+    void rowLeft(int left) {
+        rowLeft = left;
+    }
+
+    private int nsLeft() {
+        return rowLeft > 0 ? Math.max(rowLeft, x) : gridX();
+    }
+
     private int nsCenter() {
-        return gridX() + columns * SLOT / 2;
+        final int left = nsLeft();
+        return left + Math.max(0, (x + panelW() - left) / 2);
     }
 
     private int nsLabelWidth() {
-        return panelW() >= 70 ? 36 : 18; // NEI switches to a short label on narrow panels
+        return x + panelW() - nsLeft() >= 70 ? 36 : 18; // NEI switches to a short label on narrow panels
     }
 
     private int nsPrevX() {
@@ -195,6 +234,14 @@ public final class BookmarkPanel {
     private boolean pullVisible() {
         return nsVisible && !Bookmarks.grid().isEmpty() && pullX() + BTN <= x + panelW()
                 && ContainerPull.available(Minecraft.getInstance().screen);
+    }
+
+    /**
+     * NEI's group label: the page label between the two page buttons stands for the default group (its
+     * {@code getHoveredGroupId(true)} returns {@code DEFAULT_GROUP_ID} there). Only while there are bookmarks.
+     */
+    public boolean overHeader(double mx, double my) {
+        return isVisible() && !Bookmarks.grid().isEmpty() && Draw.in(mx, my, x + BTN, top, panelW() - 2 * BTN, BTN);
     }
 
     private boolean overNamespaceNav(double mx, double my) {
@@ -238,7 +285,17 @@ public final class BookmarkPanel {
 
     /** Handles clicks on the page buttons. Returns true if the click was consumed. */
     public boolean mouseClicked(double mx, double my, int button) {
-        if (!isVisible() || button != 0 || dragging) return false;
+        if (!isVisible() || dragging) return false;
+
+        // NEI's group label: click toggles the view mode, Alt + click folds the group, right click toggles the crafting chain
+        if ((button == 0 || button == 1) && overHeader(mx, my)) {
+            if (button == 0 && HotkeyHelp.isAltDown()) Bookmarks.grid().toggleCollapsed(BookmarkLayout.DEFAULT_GROUP);
+            else if (button == 0) Bookmarks.grid().toggleTodo(BookmarkLayout.DEFAULT_GROUP);
+            else Bookmarks.grid().toggleCrafting(BookmarkLayout.DEFAULT_GROUP);
+            Bookmarks.save();
+            return true;
+        }
+        if (button != 0) return false;
 
         if (Draw.in(mx, my, x, top, BTN, BTN)) {
             changePage(-1);
@@ -294,6 +351,10 @@ public final class BookmarkPanel {
                     Bookmarks.shiftGroup(group, steps, HotkeyHelp.isAltDown() ? QuantityBar.multiplier(64) : 1);
                     return true;
                 }
+            }
+            if (overHeader(mx, my)) {
+                Bookmarks.shiftGroup(BookmarkLayout.DEFAULT_GROUP, steps, HotkeyHelp.isAltDown() ? QuantityBar.multiplier(64) : 1);
+                return true;
             }
         }
         changePage(dy > 0 ? -1 : 1);
@@ -508,7 +569,10 @@ public final class BookmarkPanel {
         Draw.button(g, x + panelW() - BTN, top, BTN, BTN, Draw.in(mx, my, x + panelW() - BTN, top, BTN, BTN));
         Gfx.text(g, font, Component.literal("<"), x + 4, top + 3, 0xFFFFFFFF, false);
         Gfx.text(g, font, Component.literal(">"), x + panelW() - BTN + 5, top + 3, 0xFFFFFFFF, false);
-        final String label = (page + 1) + "/" + pageCount();
+        final String pageText = (page + 1) + "/" + pageCount();
+        // as in NEI's getLabelText: the label gets green brackets while the default group is a crafting chain
+        final String label = Bookmarks.grid().group(BookmarkLayout.DEFAULT_GROUP).crafting
+                ? "\u00a72[\u00a7r" + pageText + "\u00a72]\u00a7r" : pageText;
         Gfx.text(g, font, Component.literal(label), x + (panelW() - font.width(label)) / 2, top + 3, 0xFFFFFFFF, true);
 
         // namespace row
@@ -595,6 +659,11 @@ public final class BookmarkPanel {
                     if (view != null) ItemTooltip.requestRecipe(view);
                 }
             }
+        } else if (!dragging && !sorting() && overHeader(mx, my)) {
+            // NEI: the group label shows the default group's "Bookmarks Group" tooltip and hotkeys
+            final boolean crafting = grid.group(BookmarkLayout.DEFAULT_GROUP).crafting;
+            ItemTooltip.requestHeader(crafting);
+            if (crafting) ItemTooltip.requestChain(chainLines(grid, BookmarkLayout.DEFAULT_GROUP));
         } else if (!dragging && !sorting()) {
             // NEI: hovering the strip shows "Bookmarks Group" and, with Alt held, its hotkeys
             final int row = stripRow(mx, my);
@@ -709,7 +778,7 @@ public final class BookmarkPanel {
                 final codechicken.nei.item.ItemEntry entry = ItemList.find(id);
                 final net.minecraft.world.level.material.Fluid fluid = entry == null ? null
                         : codechicken.nei.item.FluidDisplay.fluidOf(entry.stack);
-                if (fluid != null && fluid.getBucket() != net.minecraft.world.item.Items.AIR) buckets.put(fluid.getBucket(), id);
+                if (fluid != null && codechicken.nei.item.FluidDisplay.bucketItem(fluid) != net.minecraft.world.item.Items.AIR) buckets.put(codechicken.nei.item.FluidDisplay.bucketItem(fluid), id);
             }
             final var player = Minecraft.getInstance().player;
             if (player != null) {

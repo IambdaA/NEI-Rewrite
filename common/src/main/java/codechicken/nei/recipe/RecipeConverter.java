@@ -31,6 +31,28 @@ final class RecipeConverter {
     private static final int OUT_Y = 1;
     private static final int MAX_OPTIONS = 100;
 
+    /** The fuel slot's stacks for the registries they were made for: getFuel() builds its whole map on every call. */
+    private static volatile Object fuelsFor;
+
+    /** A new index build: the fuels are read again once (a /reload can change them), and the last world's are let go. */
+    static void newBuild() {
+        fuelsFor = null;
+        fuels = List.of();
+    }
+    private static volatile List<ItemStack> fuels = List.of();
+
+    private static List<ItemStack> fuels(RegistryAccess access) {
+        if (fuelsFor == access) return fuels;
+        final List<ItemStack> made = new ArrayList<>();
+        for (var fuel : AbstractFurnaceBlockEntity.getFuel().keySet()) {
+            made.add(new ItemStack(fuel));
+            if (made.size() >= MAX_OPTIONS) break;
+        }
+        fuels = List.copyOf(made);
+        fuelsFor = access;
+        return fuels;
+    }
+
     private RecipeConverter() {}
 
     /** Returns null if the recipe is not one of the readable shapes or has no displayable result. */
@@ -55,11 +77,7 @@ final class RecipeConverter {
         } else if (recipe instanceof AbstractCookingRecipe cooking) {
             if (!cooking.getIngredients().isEmpty()) add(slots, 1, 0, cooking.getIngredients().get(0), false, true);
             if (!(cooking instanceof CampfireCookingRecipe)) {
-                final List<ItemStack> fuels = new ArrayList<>();
-                for (var fuel : AbstractFurnaceBlockEntity.getFuel().keySet()) {
-                    fuels.add(new ItemStack(fuel));
-                    if (fuels.size() >= MAX_OPTIONS) break;
-                }
+                final List<ItemStack> fuels = fuels(access);
                 if (!fuels.isEmpty()) slots.add(new SlotView(1, 2, fuels, false, false)); // fuels are not "uses" of a recipe
             }
             info = String.format(Locale.ROOT, "%.1fs, %.2f xp", cooking.getCookingTime() / 20f, cooking.getExperience());

@@ -12,17 +12,19 @@ import net.minecraft.network.chat.Component;
  * how many items a click on a list item gives (empty = one stack). Typing digits, Up / Down, the wheel over the field
  * and the buttons change it; Shift steps by 10 and Ctrl by 64.
  *
- * Own small text field instead of {@code EditBox}: NEI's field centres its text and only takes digits.
+ * Own small text field instead of {@code EditBox}: NEI's field only takes digits.
  * shortcut: no cursor movement or selection (Backspace and digits only); upgrade if anyone needs to edit the middle.
  */
 final class QuantityBar {
 
     static final int H = 20;
-    private static final int GLFW_BACKSPACE = 259;
-    private static final int GLFW_ENTER = 257;
-    private static final int GLFW_KP_ENTER = 335;
-    private static final int GLFW_UP = 265;
-    private static final int GLFW_DOWN = 264;
+    /** NEI's text starts 6 pixels in from the field's edge: its placeholder and its digits are left aligned. */
+    private static final int TEXT_INSET = 6;
+    private static final int GLFW_BACKSPACE = GLFW.GLFW_KEY_BACKSPACE;
+    private static final int GLFW_ENTER = GLFW.GLFW_KEY_ENTER;
+    private static final int GLFW_KP_ENTER = GLFW.GLFW_KEY_KP_ENTER;
+    private static final int GLFW_UP = GLFW.GLFW_KEY_UP;
+    private static final int GLFW_DOWN = GLFW.GLFW_KEY_DOWN;
 
     private int x;
     private int y;
@@ -160,11 +162,11 @@ final class QuantityBar {
         final int ty = y + (H - 8) / 2;
         if (shown.isEmpty() && !focused) {
             final String hint = Component.translatable("nei.itempanel.quantity.default").getString();
-            Gfx.text(g, font, Component.literal(hint), fx + (fw - font.width(hint)) / 2, ty, 0xFF808080, false);
+            Gfx.text(g, font, Component.literal(hint), fx + TEXT_INSET, ty, 0xFF808080, false);
         } else {
             final boolean caret = focused && (System.currentTimeMillis() / 500) % 2 == 0;
             final String drawn = caret ? shown + "_" : shown;
-            Gfx.text(g, font, Component.literal(drawn), fx + (fw - font.width(shown)) / 2, ty, 0xFFE0E0E0, false);
+            Gfx.text(g, font, Component.literal(drawn), fx + TEXT_INSET, ty, 0xFFE0E0E0, false);
         }
     }
 }

@@ -41,6 +41,10 @@ final class MouseInput {
     static void pressed(ScreenEv event) {
         final Screen screen = event.getScreen();
         if (!active(screen)) return;
+        if (SidebarMover.click(event)) { // a moved sidebar button of another mod
+            event.setCanceled(true);
+            return;
+        }
         AutoFocus.cancel(); // NEI: any click ends autofocus
 
         final double mx = event.getMouseX();
@@ -127,15 +131,6 @@ final class MouseInput {
                 event.setCanceled(true);
                 return;
             }
-        }
-
-        if (button == 0 && PanelLayout.overPresets(mx, my, screen.height)) {
-            event.setCanceled(true);
-            QUANTITY.blur();
-            if (searchBox != null) searchBox.setFocused(false);
-            overlay = null;
-            modalWin = new PresetsWindow(screen);
-            return;
         }
 
         if (button == 0 && (PanelLayout.overWrench(mx, my, screen.height) || PanelLayout.overBook(mx, my, screen.height))) {

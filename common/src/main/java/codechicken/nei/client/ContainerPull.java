@@ -40,13 +40,22 @@ public final class ContainerPull {
             int need = want.getCount();
             for (int i = 0; i < menu.slots.size() - 36 && need > 0; i++) {
                 final ItemStack have = menu.slots.get(i).getItem();
-                if (have.isEmpty() || !have.is(want.getItem())) continue;
+                if (!same(want, have)) continue;
                 final int move = Math.min(need, have.getCount());
                 FastTransfer.transferItems(menu, i, move, player);
                 need -= move;
             }
         }
     };
+
+    /**
+     * GTNH's pull-items match (#1156): the same item; and if the bookmark's stack carries data (enchantments, a potion, a
+     * filled container), the stack in the chest needs the same data. A bookmark without data takes any stack of the item.
+     */
+    static boolean same(ItemStack want, ItemStack have) {
+        if (have.isEmpty() || !have.is(want.getItem())) return false;
+        return want.getComponentsPatch().isEmpty() || ItemStack.isSameItemSameComponents(want, have);
+    }
 
     static {
         register(ContainerScreen.class, DEFAULT);
