@@ -39,7 +39,8 @@ public final class UnitTests {
                 I18nTest::run,
                 CgGroupsTest::run,
                 BookmarkInvalidSlotsTest::run,
-                SettingsCodeTest::run);
+                SettingsCodeTest::run,
+                RecipeQueryTest::run);
         final List<String> names = List.of(
                 "ChainMathTest",
                 "SearchParserTest",
@@ -62,7 +63,8 @@ public final class UnitTests {
                 "I18nTest",
                 "CgGroupsTest",
                 "BookmarkInvalidSlotsTest",
-                "SettingsCodeTest");
+                "SettingsCodeTest",
+                "RecipeQueryTest");
 
         int passes = 0;
         int fails = 0;

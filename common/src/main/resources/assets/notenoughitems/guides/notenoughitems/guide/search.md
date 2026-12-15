@@ -18,6 +18,7 @@ Press **F** to jump to the search field and start typing. Words separated by a s
 | `&minecraft:stone` | registry ids |
 | `$ingots` | item tags |
 | `%tools` | subsets |
+| `=fe2o3` | chemical formulas: the formula line in an item's tooltip (GregTech Modern), and JEI chemical names |
 
 A `#` search reads only the tooltip lines under the name, so `#iron` won't list every item called iron.
 
@@ -26,6 +27,8 @@ A `#` search reads only the tooltip lines under the name, so `#iron` won't list 
 - `-word` or `!word` leaves matches out.
 - `"two words"` keeps the space.
 - `a b | c` means (a and b) or c.
+
+In the recipe window's search (the magnifier), `<` searches ingredients, `>` results and `^` the other stacks such as stations. `a | b` matches either side, and `!word` drops every recipe that has an item matching *word*. Hold **Shift** over the magnifier for the full list.
 
 So `@minecraft #fire -sword` finds Minecraft items whose tooltip mentions fire, minus swords.
 

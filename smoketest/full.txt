@@ -2513,6 +2513,52 @@ expect screen !contains SettingsScreen
 inv
 wait 20
 
+section 67 recipe search follows GTNH's syntax: markers, | between searches and ! to leave recipes out
+probe NEIConfig.SEARCH_PATTERN_MODE.getAsInt()
+call NEIConfig.SEARCH_PATTERN_MODE.set(1)
+search iron ingot
+wait 30
+finditem iron ingot
+wait 3
+key r
+wait 10
+expect NEIClientEvents.overlay != null
+clickpath NEIClientEvents.overlay.left NEIClientEvents.overlay.top 24 23
+wait 3
+expect NEIClientEvents.overlay.searchOn == true
+# the first tab's recipes differ per instance (one on vanilla, 170 with GregTech), so the counts are checked against 0 and 1 or more
+# Extended mode is where | splits searches; the option goes back to its default (Regex, 2) at the end
+type <block
+wait 30
+expect NEIClientEvents.overlay.filtered.size() >= 1
+shot s67-input-block
+call NEIClientEvents.overlay.searchBox().setValue("<zzzz")
+wait 30
+expect NEIClientEvents.overlay.filtered.size() == 0
+shot s67-no-match
+call NEIClientEvents.overlay.searchBox().setValue("!zzzz")
+wait 30
+expect NEIClientEvents.overlay.filtered.size() >= 1
+call NEIClientEvents.overlay.searchBox().setValue("<block | <zzzz")
+wait 30
+expect NEIClientEvents.overlay.filtered.size() >= 1
+shot s67-or
+call NEIClientEvents.overlay.searchBox().setValue("<zzzz | >ingot")
+wait 30
+expect NEIClientEvents.overlay.filtered.size() >= 1
+call NEIClientEvents.overlay.searchBox().setValue(">ingot <block")
+wait 30
+expect NEIClientEvents.overlay.filtered.size() >= 1
+call NEIClientEvents.overlay.searchBox().setValue("<block >zzzz")
+wait 30
+expect NEIClientEvents.overlay.filtered.size() == 0
+key esc
+wait 5
+key esc
+wait 5
+expect NEIClientEvents.overlay == null
+call NEIConfig.SEARCH_PATTERN_MODE.set(2)
+
 section 15 history and settings survive
 expect NEIClientEvents.HISTORY_LIST.size() >= 3
 quit

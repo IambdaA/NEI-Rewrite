@@ -29,6 +29,8 @@ final class ChainMathTest {
         chancedNeverProduces(c);
         chancedBookmarkAmounts(c);
         chemicalChain(c);
+        mergedGroupsShareRecipe(c);
+        equalRecipesDifferentOutputs(c);
     }
 
     /** A plain group item (type 0): what the player already has. */
@@ -307,5 +309,86 @@ final class ChainMathTest {
         c.eq("chemical: one run of electrolysis covers it", 1L, m.runs("r_electrolysis"));
         c.eq("chemical: 500 mB are left over", 500L, m.calc.get(gasOut).shiftAmount);
         c.eq("chemical: the water to gather", 2000L, m.calc.get(water).shiftAmount);
+    }
+
+    /**
+     * Addon issue #52: two crafting groups that both hold the planks recipe, merged into one list of items. The chest
+     * needs 4 planks and the door 6; one planks recipe (4 per run, 1 log) covers 10 planks in 3 runs, so 3 logs.
+     * Reported: the duplicate result / ingredient entries of the shared recipe multiplied the raw ingredients.
+     */
+    private static void mergedGroupsShareRecipe(Check c) {
+        final BookmarkGrid.Item chest = made("chest", 1, 1, "r_chest");
+        final BookmarkGrid.Item chestPlanks = used("planks", 4, 1, "r_chest");
+        final BookmarkGrid.Item door = made("door", 1, 1, "r_door");
+        final BookmarkGrid.Item doorPlanks = used("planks", 6, 1, "r_door");
+        // the shared recipe once (what one group holds) ...
+        ChainMath m = ChainMath.of(List.of(chest, chestPlanks, made("planks", 4, 1, "r_planks"), used("log", 1, 1, "r_planks"),
+                door, doorPlanks));
+        c.eq("merged: shared recipe once, runs", 3L, m.runs("r_planks"));
+        // ... and twice (both groups' copies in one list, as a merge leaves them)
+        final BookmarkGrid.Item out1 = made("planks", 4, 1, "r_planks");
+        final BookmarkGrid.Item in1 = used("log", 1, 1, "r_planks");
+        final BookmarkGrid.Item out2 = made("planks", 4, 1, "r_planks");
+        final BookmarkGrid.Item in2 = used("log", 1, 1, "r_planks");
+        m = chainWithin(c, "merged: duplicate entries finish", List.of(chest, chestPlanks, out1, in1, door, doorPlanks, out2, in2));
+        if (m == null) return;
+        c.eq("merged: duplicate entries, planks recipe runs", 3L, m.runs("r_planks"));
+        c.eq("merged: duplicate entries, logs to gather", 3L, m.calc.get(in1).shiftAmount);
+        c.eq("merged: the copy shares the first entry's numbers", 3L, m.calc.get(in2).shiftAmount);
+
+        // the same through the grid: two crafting groups that both hold the planks recipe, then one group
+        final BookmarkGrid grid = new BookmarkGrid();
+        final List<BookmarkGrid.RecipeItem> planksOut = List.of(new BookmarkGrid.RecipeItem("planks", 4));
+        final List<BookmarkGrid.RecipeItem> logIn = List.of(new BookmarkGrid.RecipeItem("log", 1));
+        final int g1 = grid.addGroup(List.of(
+                new BookmarkGrid.RecipeSpec("r_chest", List.of(new BookmarkGrid.RecipeItem("chest", 1)), List.of(new BookmarkGrid.RecipeItem("planks", 4))),
+                new BookmarkGrid.RecipeSpec("r_planks", planksOut, logIn)), false, true);
+        final int g2 = grid.addGroup(List.of(
+                new BookmarkGrid.RecipeSpec("r_door", List.of(new BookmarkGrid.RecipeItem("door", 1)), List.of(new BookmarkGrid.RecipeItem("planks", 6))),
+                new BookmarkGrid.RecipeSpec("r_planks", planksOut, logIn)), false, true);
+        final long before = gathered(grid, "log");
+        for (BookmarkGrid.Item i : grid.items) if (i.groupId == g2) i.groupId = g1;
+        grid.changed();
+        final long after = gathered(grid, "log");
+        c.eq("merged: logs before the merge", 3L, before);
+        c.eq("merged: logs after the merge", 3L, after);
+    }
+
+    private static long gathered(BookmarkGrid grid, String id) {
+        long sum = 0;
+        final java.util.Set<ChainMath.Calc> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        for (BookmarkGrid.Item i : grid.items) {
+            final ChainMath.Calc k = grid.calc.get(i);
+            if (i.id.equals(id) && i.type == 2 && k != null && seen.add(k)) sum += k.shiftAmount;
+        }
+        return sum;
+    }
+
+    /**
+     * Addon issue #23: a book needs one iron pickaxe and one iron axe; another mod (GregTech) adds a second recipe with
+     * the very same ingredients and a different result. The chain must finish and craft each result's recipe once.
+     */
+    private static void equalRecipesDifferentOutputs(Check c) {
+        final BookmarkGrid.Item book = made("book", 1, 1, "r_book");
+        final BookmarkGrid.Item bookPick = used("iron_pickaxe", 1, 1, "r_book");
+        final BookmarkGrid.Item bookAxe = used("iron_axe", 1, 1, "r_book");
+        final BookmarkGrid.Item pick = made("iron_pickaxe", 1, 1, "r_pick");
+        final BookmarkGrid.Item pickIn = used("iron_ingot", 3, 1, "r_pick");
+        final BookmarkGrid.Item pickStick = used("stick", 2, 1, "r_pick");
+        final BookmarkGrid.Item axe = made("iron_axe", 1, 1, "r_axe");
+        final BookmarkGrid.Item axeIn = used("iron_ingot", 3, 1, "r_axe");
+        final BookmarkGrid.Item axeStick = used("stick", 2, 1, "r_axe");
+        // same ingredients as r_pick, another result
+        final BookmarkGrid.Item gtPick = made("gt_pickaxe", 1, 1, "r_gt");
+        final BookmarkGrid.Item gtIn = used("iron_ingot", 3, 1, "r_gt");
+        final BookmarkGrid.Item gtStick = used("stick", 2, 1, "r_gt");
+        final List<BookmarkGrid.Item> items = List.of(book, bookPick, bookAxe, pick, pickIn, pickStick, axe, axeIn, axeStick,
+                gtPick, gtIn, gtStick);
+        final ChainMath m = chainWithin(c, "equal recipes: chain finishes", items);
+        if (m == null) return;
+        c.eq("equal recipes: pickaxe recipe runs once", 1L, m.runs("r_pick"));
+        c.eq("equal recipes: axe recipe runs once", 1L, m.runs("r_axe"));
+        c.eq("equal recipes: the GregTech result is an output of its own, once", 1L, m.runs("r_gt"));
+        c.eq("equal recipes: craft order is finite", 4, m.craftOrder().size());
     }
 }

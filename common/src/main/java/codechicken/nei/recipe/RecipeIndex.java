@@ -62,8 +62,18 @@ public final class RecipeIndex {
 
     public static synchronized void invalidate() {
         index = null;
+        stale = false;
         revision++;
     }
+
+    /** The recipes changed, but the index in use goes on answering until the new one is built (the cache's stand-in gives way to JEI's). */
+    public static synchronized void invalidateKeeping() {
+        stale = index != null;
+        if (!stale) index = null;
+        revision++;
+    }
+
+    private static volatile boolean stale;
 
     /** True once the index is built (a lookup then answers from it). */
     public static boolean ready() {
@@ -74,13 +84,15 @@ public final class RecipeIndex {
     public static void prewarm() {
         if (Minecraft.getInstance().level == null) return;
         RecipeSources.applyNextTick();
-        if (index == null && !RecipeSources.waiting()) start(); // JEI still loading: build once it is here
+        RecipeCache.tick();
+        if ((index == null || stale) && !RecipeSources.waiting()) start(); // JEI still loading: build once it is here
     }
 
     /** Makes the built index the current one, unless the recipes changed while it was being built. */
     private static synchronized boolean publish(Index built, int builtFor) {
         if (builtFor != revision) return false;
         index = built;
+        stale = false;
         revision++;
         return true;
     }
