@@ -153,7 +153,8 @@ final class AutoCraft {
     static boolean start(List<BookmarkGrid.Item> items, boolean missingOnly, String focus) {
         if (!enabled()) return false;
         final var current = Minecraft.getInstance().screen;
-        if (!(current instanceof AbstractContainerScreen<?> s) || !RecipeTransfer.hasGrid(s) && ae2Output(s.getMenu()) == null) {
+        if (!(current instanceof AbstractContainerScreen<?> s) || !RecipeTransfer.hasGrid(s) && ae2Output(s.getMenu()) == null
+                && !codechicken.nei.net.CraftServer.isModdedCrafting(s.getMenu())) {
             say(Lang.get("nei.autocraft.needs_grid"));
             return true;
         }

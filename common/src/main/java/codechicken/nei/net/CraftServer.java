@@ -72,6 +72,13 @@ public final class CraftServer {
     private static final int STORAGE_CELLS = 9;
     private static final int STORAGE_SLOTS = 10;
 
+    /**
+     * Tom's Storage crafting terminal, by class name (the package changed after 1.20.1). Its menu has a normal grid and result
+     * slot, so it runs through the same path as a crafting table.
+     */
+    private static final String TOMS_MENU_OLD = "com.tom.storagemod.gui.CraftingTerminalMenu";
+    private static final String TOMS_MENU = "com.tom.storagemod.menu.CraftingTerminalMenu";
+
     /** Ars Nouveau's crafting lectern: its terminal menu and its tile, by class name. */
     private static final String LECTERN_MENU = "com.hollingsworth.arsnouveau.client.container.CraftingTerminalMenu";
     private static final String LECTERN_TILE = "com.hollingsworth.arsnouveau.common.block.tile.CraftingLecternTile";
@@ -167,6 +174,15 @@ public final class CraftServer {
             if (type.getName().equals(STATION_RESULT) || type.getName().equals(STATION_RESULT_BASE)) return true;
         }
         return false;
+    }
+
+    /**
+     * Whether the menu is one a mod's crafting screen uses that the server path can craft at: Tinkers' Crafting Station,
+     * Sophisticated's storage menu (its crafting upgrade is checked on the server), Ars Nouveau's lectern and Tom's Storage's
+     * crafting terminal. The client's autocraft start uses it to let these screens begin.
+     */
+    public static boolean isModdedCrafting(AbstractContainerMenu menu) {
+        return isStation(menu) || named(menu, STORAGE_MENU) || isLectern(menu) || named(menu, TOMS_MENU) || named(menu, TOMS_MENU_OLD);
     }
 
     /** Whether the object's class, or one of its superclasses, has the given name. */
@@ -265,8 +281,9 @@ public final class CraftServer {
             station = !ae2 && isStation(menu);
             sophisticated = !ae2 && !station && named(menu, STORAGE_MENU);
             lectern = !ae2 && !station && !sophisticated && isLectern(menu);
+            final boolean toms = named(menu, TOMS_MENU) || named(menu, TOMS_MENU_OLD);
             if (menu.containerId != request.containerId() || player.isSpectator() || !player.isAlive() || player.isRemoved()
-                    || !menu.stillValid(player) || !ae2 && !station && !sophisticated && !lectern && menu.getClass() != CraftingMenu.class && menu.getClass() != InventoryMenu.class) {
+                    || !menu.stillValid(player) || !ae2 && !station && !sophisticated && !lectern && !toms && menu.getClass() != CraftingMenu.class && menu.getClass() != InventoryMenu.class) {
                 return Reason.UNSUPPORTED_MENU;
             }
             final Level level = player.level();

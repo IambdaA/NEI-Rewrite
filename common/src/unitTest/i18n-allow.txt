@@ -10,3 +10,7 @@ client/PresetsWindow.java|Component.literal("H")
 client/PresetsWindow.java|Component.literal("S")
 client/PresetsWindow.java|Component.literal("R")
 client/PresetsWindow.java|Component.literal("G")
+# RecipeOverlay filter help: sample query text (a|b, text) shown as syntax examples, not translatable UI text.
+client/RecipeOverlay.java|Component.literal("a")
+client/RecipeOverlay.java|Component.literal("b")
+client/RecipeOverlay.java|Component.literal("text")

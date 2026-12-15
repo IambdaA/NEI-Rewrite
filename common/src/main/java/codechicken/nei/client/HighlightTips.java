@@ -39,12 +39,15 @@ final class HighlightTips {
         }
         NEIConfig.flush();
     }
+    private static boolean guiHidden(Minecraft mc) {
+        return mc.options.hideGui;
+    }
 
     public static void onHud(net.minecraft.client.gui.GuiGraphics g) {
         if (!NEIConfig.HUD_ENABLED.getAsBoolean() || System.nanoTime() - screenSeen < SCREEN_GRACE_NANOS) return;
 
         final Minecraft mc = Minecraft.getInstance();
-        if (mc.level == null || mc.player == null || !(mc.hitResult instanceof BlockHitResult hit)
+        if (guiHidden(mc) || mc.level == null || mc.player == null || !(mc.hitResult instanceof BlockHitResult hit)
                 || hit.getType() != HitResult.Type.BLOCK) {
             return;
         }

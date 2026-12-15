@@ -184,11 +184,28 @@ public class ChainMath {
 
     /** @param collapsed recipes the player folded (NEI's {@code collapsedRecipes}); see {@link #shadows}. */
     public static ChainMath of(List<BookmarkGrid.Item> items, Set<String> collapsed) {
+        // a recipe held twice (two groups merged) counts once: the later copies of its items share the first one's numbers
+        final Map<String, BookmarkGrid.Item> first = new HashMap<>();
+        final Map<BookmarkGrid.Item, BookmarkGrid.Item> copies = new java.util.IdentityHashMap<>();
+        List<BookmarkGrid.Item> unique = items;
+        for (BookmarkGrid.Item item : items) {
+            if (item.recipeId == null || item.type == 0) continue;
+            final BookmarkGrid.Item kept = first.putIfAbsent(item.type + "|" + item.recipeId + "|" + item.id, item);
+            if (kept != null) copies.put(item, kept);
+        }
+        if (!copies.isEmpty()) {
+            unique = new java.util.ArrayList<>(items);
+            unique.removeIf(copies::containsKey);
+        }
         final ChainMath m = new ChainMath();
-        m.build(items, collapsed);
+        m.build(unique, collapsed);
         m.refresh();
-        m.fill(items);
-        if (!collapsed.isEmpty()) m.collapse(items, collapsed);
+        m.fill(unique);
+        if (!collapsed.isEmpty()) m.collapse(unique, collapsed);
+        for (Map.Entry<BookmarkGrid.Item, BookmarkGrid.Item> e : copies.entrySet()) {
+            final Calc c = m.calc.get(e.getValue());
+            if (c != null) m.calc.put(e.getKey(), c);
+        }
         return m;
     }
 

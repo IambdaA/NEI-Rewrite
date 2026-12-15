@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.2
+
+- Added a Recipe Cache option (Tools, off by default). NEI keeps the recipes it read from JEI in a file in the game folder, and when you join the same world again, recipe lookups and searches work within seconds while JEI is still loading. In All the Mods 9 Expert that is about 12 seconds after joining instead of 40. JEI's own recipes replace the file's when they are ready, and a changed mod list, script or config file makes NEI ignore it.
+- The bookmark panel's page buttons and label are hidden while nothing is bookmarked, and the item list's page row is hidden while the search matches nothing, as in NEI.
+- The recipe search follows GTNH's syntax more closely. `!word` now drops recipes that have a matching item (`-word` still only leaves such items out of the match). `a | b` works across markers, so `<iron | >gear` finds either. In Regex mode `^` is the regex anchor again, and `<&id` searches by id outside Extended+ (`&` after a marker means "all must match" only in Extended+). New `=text` prefix: it matches the chemical formula a mod prints in an item's tooltip (GregTech Modern does) and the name of a JEI chemical. The search help tooltip is GTNH's Filter Syntax list: hold Shift for every operator your search options allow.
+- The jar is about 0.7 MB smaller: the guide screenshots now use a 256-colour palette.
+- The block tips next to the crosshair now hide with F1.
+- A crafting group that holds the same recipe twice counts it once, so merging two groups no longer doubles the raw ingredients.
+- Server autocrafting also works at Tom's Storage's crafting terminal.
+
 ## 1.4.1
 
 - The settings screen has a search field at the top left. Type a word and the list shows every setting from all pages whose name or tooltip has it

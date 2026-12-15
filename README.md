@@ -266,6 +266,7 @@ The wrench opens a settings screen with NEI's pages:
 - **Tools > Data Dumps**: writes the items, blocks, potions, enchantments, biomes, the item panel (CSV, NBT, JSON or PNG
   icons) and the recipe types (CSV or JSON) to `dumps/`. All Handler Recipes writes every recipe as JSON lines (Combined or
   Separate per recipe type).
+- **Tools > Recipe Cache** (off by default): saves the recipes NEI reads from JEI to `cache/nei/` in the game folder. When you join the same world again, recipe lookups and searches work from that file within seconds while JEI is still loading, and JEI's own recipes replace it when they are ready. A changed mod list, script or config file makes NEI ignore the file.
 - **Report Issues** (first page) opens the issue tracker.
 - The field at the top of the settings screen narrows the list to the settings whose name or tooltip holds every word you type, from all pages.
 - On the first page, *Settings Code* copies all your settings as one line of text that starts with `NEIR1-`, and *Apply Code* applies one from the clipboard. A code from another version still works: settings it doesn't know are skipped and numbers out of range are moved into range.
