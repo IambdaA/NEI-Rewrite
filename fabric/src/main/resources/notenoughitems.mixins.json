@@ -1,0 +1,18 @@
+{
+  "required": false,
+  "minVersion": "0.8",
+  "package": "codechicken.nei.fabric.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ContainerScreenMixin",
+    "GuiGraphicsExtractorMixin",
+    "GuiMixin",
+    "KeyMappingMixin",
+    "KeyboardHandlerMixin",
+    "MouseHandlerMixin",
+    "ScreenMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 0
+  }
+}
