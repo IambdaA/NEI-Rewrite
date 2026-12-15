@@ -63,6 +63,23 @@ final class SearchParserTest {
         modes(c);
         expression(c);
         colours(c);
+        formulas(c);
+    }
+
+    /** {@code =}: the chemical formula lines of the tooltip, searched only after the prefix. */
+    private static void formulas(Check c) {
+        final ItemEntry hematite = entry("gtceu:hematite_dust", "hematite dust", "gtceu", "hematite dust\nfe2o3\n", List.of(), List.of());
+        try {
+            set(hematite, "formula", "fe2o3\n");
+        } catch (ReflectiveOperationException ex) {
+            throw new IllegalStateException(ex);
+        }
+        final ItemFilter eq = new SearchParser().parse("=fe2o", BASE);
+        c.isTrue("= finds a formula line", eq.matches(hematite));
+        c.isFalse("= skips an item without a formula", eq.matches(ITEMS.get("iron")));
+        c.isFalse("the formula is not searched without the prefix", new SearchParser().parse("fe2o3", BASE).matches(hematite));
+        c.isTrue("= can be negated", new SearchParser().parse("-=fe2o", BASE).matches(ITEMS.get("iron")));
+        c.isTrue("= in Extended+", new SearchParser().parse("=fe2o3", settings(EXPRESSION, 0, PREFIX, PREFIX, PREFIX, PREFIX, NEVER, false)).matches(hematite));
     }
 
     private static Settings settings(int pattern, int space, int mod, int tooltip, int id, int tag, int subset,
@@ -85,6 +102,7 @@ final class SearchParserTest {
             set(e, "aliases", aliases);
             set(e, "tooltip", tooltip);
             set(e, "tags", tags);
+            set(e, "formula", "");
             return e;
         } catch (ReflectiveOperationException ex) {
             throw new IllegalStateException(ex);

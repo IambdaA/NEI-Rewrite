@@ -506,6 +506,10 @@ public final class NEIConfig {
             .comment("How many threads NEI uses to read JEI's recipes after you join a world. 0: automatic, half of your processor's threads and at most 8, so the game keeps the rest. 1: one at a time, as NEI 1.3 did; try it if a mod's recipes go missing. Counts from the next world you join.")
             .defineInRange("recipeReadThreads", 0, 0, 64);
 
+    public static final Cfg.BooleanValue RECIPE_CACHE = BUILDER
+            .comment("On: NEI keeps a copy of the recipes it read from JEI in the game folder (cache/nei) and, when you join the same world again, lets you search and look up recipes from that copy while JEI is still loading. JEI's own read then replaces it. A changed mod list, script or config file makes NEI ignore the copy. Counts from the next world you join.")
+            .define("recipeCache", false);
+
     // ---- Commands (NEI's command.*): what the toolbar sends; a template that does not start with / turns its button off ----
     public static final Cfg.StringValue COMMAND_GAMEMODE = BUILDER
             .comment("NEI's command.creative: {0} = survival, creative or adventure, {1} = player.")
@@ -1059,6 +1063,7 @@ public final class NEIConfig {
         stub("tools", "nei.options.load_catalysts", "nei.options.value.jar", "nei.options.load_catalysts.tip");
         bool("tools", "nei.options.jei_background_start", "nei.options.jei_background_start.tip_1_20_1", JEI_BACKGROUND_START, "nei.options.value.yes", "nei.options.value.no");
         number("tools", "nei.options.recipe_read_threads", "nei.options.recipe_read_threads.tip", RECIPE_READ_THREADS, 0, 64);
+        bool("tools", "nei.options.recipe_cache", "nei.options.recipe_cache.tip", RECIPE_CACHE, "nei.options.value.yes", "nei.options.value.no");
         final String dump = "tools.dump";
         for (String name : new String[] { "Item", "Block", "Potion", "Enchantment", "Biome", "Item Panel", "NEI Handlers" }) {
             final String id = "nei.options.dump." + name.toLowerCase().replace(' ', '_');

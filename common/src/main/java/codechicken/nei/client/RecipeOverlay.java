@@ -629,16 +629,29 @@ public final class RecipeOverlay {
         return Draw.in(mx, my, left + W - 3, top + 3 + index * (OPT + 2), OPT, OPT);
     }
 
-    /** NEI's recipe filter: {@code <} ingredients, {@code >} results, {@code ^} stations, {@code &} after it = all must match; see {@link RecipeQuery}. */
+    /**
+     * NEI's recipe filter: {@code <} ingredients, {@code >} results, {@code ^} stations, {@code a | b} either, {@code !x}
+     * no item with x; see {@link RecipeQuery}.
+     */
     private List<RecipeView> filter(List<RecipeView> views, String q) {
-        final List<RecipeQuery.Clause> clauses = RecipeQuery.parse(q);
-        final List<ItemFilter> filters = new ArrayList<>();
-        for (RecipeQuery.Clause c : clauses) filters.add(parser.parse(c.text()));
+        final List<List<RecipeQuery.Clause>> groups = RecipeQuery.parse(q, NEIConfig.SEARCH_PATTERN_MODE.getAsInt(),
+                NEIConfig.SEARCH_SPACE_MODE.getAsInt());
+        final List<List<ItemFilter>> filters = new ArrayList<>();
+        for (List<RecipeQuery.Clause> g : groups) {
+            final List<ItemFilter> fs = new ArrayList<>();
+            for (RecipeQuery.Clause c : g) fs.add(parser.parse(c.text()));
+            filters.add(fs);
+        }
         final List<RecipeView> out = new ArrayList<>();
         for (RecipeView v : views) {
-            boolean ok = true;
-            for (int i = 0; ok && i < clauses.size(); i++) ok = matches(v, clauses.get(i), filters.get(i));
-            if (ok) out.add(v);
+            boolean any = groups.isEmpty(); // nothing to look for keeps every recipe
+            for (int gi = 0; !any && gi < groups.size(); gi++) {
+                boolean ok = true;
+                final List<RecipeQuery.Clause> g = groups.get(gi);
+                for (int i = 0; ok && i < g.size(); i++) ok = matches(v, g.get(i), filters.get(gi).get(i));
+                any = ok;
+            }
+            if (any) out.add(v);
         }
         return out;
     }
@@ -668,6 +681,42 @@ public final class RecipeOverlay {
                 return false; // a filter that cannot judge this item does not match it
             }
         });
+    }
+
+    /** GTNH's "Filter Syntax" tooltip: the title and a hint until Shift is held, then every operator the options allow. */
+    private static List<Component> syntaxHelp(Component title) {
+        final List<Component> lines = new ArrayList<>();
+        lines.add(title);
+        if (!HotkeyHelp.isShiftDown()) {
+            lines.add(Lang.of("nei.recipe.filter_shift", Lang.of("nei.recipe.filter_shift_key").withStyle(s -> s.withColor(0xFFAA00)))
+                    .withStyle(s -> s.withColor(0xAAAAAA)));
+            return lines;
+        }
+        final int pattern = NEIConfig.SEARCH_PATTERN_MODE.getAsInt();
+        final int green = 0x55FF55;
+        lines.add(operator("<", "", green, "nei.recipe.filter_ingredients"));
+        lines.add(operator(">", "", green, "nei.recipe.filter_results"));
+        if (pattern != 2) lines.add(operator("^", "", green, "nei.recipe.filter_stations"));
+        if (pattern == 3) lines.add(operator("<&", "", green, "nei.recipe.filter_all"));
+        for (SearchParser.PrefixHelp p : SearchParser.prefixHelp()) lines.add(operator(String.valueOf(p.typed()), "", p.color(), p.key()));
+        lines.add(operator("-", "", 0x5555FF, "nei.recipe.filter_exclude_items"));
+        lines.add(operator("!", "", 0x5555FF, "nei.recipe.filter_exclude_recipes"));
+        lines.add(Component.literal("a").withStyle(ChatFormatting.WHITE).append(Component.literal("|").withStyle(s -> s.withColor(0xAAAAAA)))
+                .append(Component.literal("b").withStyle(ChatFormatting.WHITE)).append(dash("nei.recipe.filter_or")));
+        lines.add(operator("\"", "\"", 0xFFAA00, "nei.recipe.filter_exact"));
+        if (pattern == 1 || pattern == 3) lines.add(operator("r/", "/", 0x55FFFF, "nei.recipe.filter_regex"));
+        return lines;
+    }
+
+    /** {@code <}text - search in inputs: the operator coloured, the word "text" white, the meaning gray. */
+    private static Component operator(String open, String close, int color, String key) {
+        return Component.literal(open).withStyle(s -> s.withColor(color))
+                .append(Component.literal("text").withStyle(ChatFormatting.WHITE))
+                .append(Component.literal(close).withStyle(s -> s.withColor(color))).append(dash(key));
+    }
+
+    private static Component dash(String key) {
+        return Component.literal(" - ").withStyle(ChatFormatting.DARK_GRAY).append(Lang.of(key).withStyle(ChatFormatting.GRAY));
     }
 
     /** One tooltip line: the marker in gold, what it does in gray. */
@@ -887,8 +936,7 @@ public final class RecipeOverlay {
                     ? List.of(filterTitle, syntax(Lang.get("nei.recipe.key_updown"), "nei.recipe.filter_history"),
                             syntax(Lang.get("nei.recipe.key_rmb"), "nei.recipe.filter_clear"),
                             syntax(Lang.get("nei.recipe.key_esc"), "nei.recipe.filter_leave"))
-                    : ItemTooltip.hinted(filterTitle, syntax("<", "nei.recipe.filter_ingredients"), syntax(">", "nei.recipe.filter_results"),
-                            syntax("^", "nei.recipe.filter_stations"), syntax("&", "nei.recipe.filter_all")));
+                    : syntaxHelp(filterTitle));
         }
 
         if (group != null) drawStations(g, group.stations(), mx, my);

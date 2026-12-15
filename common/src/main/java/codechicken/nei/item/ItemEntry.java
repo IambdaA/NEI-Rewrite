@@ -43,6 +43,7 @@ public final class ItemEntry {
     public volatile int runtimeHidden = -1;
 
     private volatile String tooltip;
+    private volatile String formula;
     private volatile List<String> tags;
 
     public ItemEntry(ItemStack stack) {
@@ -77,6 +78,39 @@ public final class ItemEntry {
         return prepareTooltip();
     }
 
+    /** A whole tooltip line that is a chemical formula: element symbols with counts, groups in brackets ({@code Fe2O3}, {@code (CH3)2CO}). */
+    private static final java.util.regex.Pattern FORMULA = java.util.regex.Pattern
+            .compile("(?:[A-Z][a-z]?[\\d\u2080-\\u2089]*|[()\\[\\]][\\d\u2080-\\u2089]*|[\u00b7\\u2070-\\u2079\\u207a\\u207b]+)+");
+
+    /** The formula lines of the tooltip (lower-case), the search text of {@code =}; empty until the tooltip is ready on another thread. */
+    public Formulas formula() {
+        String f = this.formula;
+        if (f == null) {
+            if (!Minecraft.getInstance().isSameThread()) {
+                tooltipMissed = true;
+                return Formulas.NONE;
+            }
+            prepareTooltip();
+            f = this.formula;
+        }
+        return f == null || f.isEmpty() ? Formulas.NONE : new Formulas(f);
+    }
+
+    /** Wraps the formula text so a search can ask for its lines. */
+    public record Formulas(String text) {
+
+        static final Formulas NONE = new Formulas("");
+
+        public java.util.stream.Stream<String> lines() {
+            return text.isEmpty() ? java.util.stream.Stream.empty() : text.lines();
+        }
+    }
+
+    /** A JEI chemical (measured in millibuckets, carried by a glass bottle), not a bee. */
+    public boolean isChemical() {
+        return this.ingredientUid != null && IngredientCarrier.isMeasured(this.stack);
+    }
+
     public boolean tooltipReady() {
         return this.tooltip != null;
     }
@@ -89,16 +123,24 @@ public final class ItemEntry {
         String t = this.tooltip;
         if (t != null) return t;
         final StringBuilder sb = new StringBuilder();
+        final StringBuilder formulas = new StringBuilder();
         try {
             final var lines = codechicken.nei.client.Tooltips.plainLines(this.stack);
-            for (int i = 1; i < lines.size(); i++) sb.append(lines.get(i).getString()).append('\n');
+            for (int i = 1; i < lines.size(); i++) {
+                final String line = lines.get(i).getString();
+                sb.append(line).append('\n');
+                final String bare = net.minecraft.ChatFormatting.stripFormatting(line);
+                if (bare != null && FORMULA.matcher(bare.trim()).matches()) formulas.append(bare.trim().toLowerCase(Locale.ROOT)).append('\n');
+            }
         } catch (VirtualMachineError e) {
             throw e;
         } catch (Throwable e) {
             // a broken third-party tooltip must never break searching: no search text for this item, once
             sb.setLength(0);
+            formulas.setLength(0);
             failed(e);
         }
+        this.formula = formulas.toString();
         this.tooltip = t = net.minecraft.ChatFormatting.stripFormatting(sb.toString()).toLowerCase(Locale.ROOT);
         return t;
     }
