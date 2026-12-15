@@ -26,7 +26,7 @@ public final class Cfg {
     private Cfg() {}
 
     /** One option. */
-    public static class ConfigValue<T> implements Supplier<T> {
+    public static class ConfigValue<T> implements Supplier<T>, SettingsCode.Setting {
 
         final String name;
         final String comment;
@@ -55,6 +55,22 @@ public final class Cfg {
             return fallback;
         }
 
+        @Override
+        public String key() {
+            return name;
+        }
+
+        @Override
+        public String text() {
+            return String.valueOf(value);
+        }
+
+        /** Takes a value from the settings code; false and no change when the text does not fit this setting. */
+        @Override
+        public boolean accept(String text) {
+            return false;
+        }
+
         JsonElement toJson() {
             return new Gson().toJsonTree(value);
         }
@@ -73,6 +89,13 @@ public final class Cfg {
         @Override
         public boolean getAsBoolean() {
             return value;
+        }
+
+        @Override
+        public boolean accept(String text) {
+            if (!"true".equals(text) && !"false".equals(text)) return false;
+            value = Boolean.parseBoolean(text);
+            return true;
         }
 
         @Override
@@ -104,6 +127,16 @@ public final class Cfg {
         }
 
         @Override
+        public boolean accept(String text) {
+            try {
+                set(Integer.valueOf(text.trim()));
+                return true;
+            } catch (NumberFormatException e) {
+                return false;
+            }
+        }
+
+        @Override
         void fromJson(JsonElement e) {
             if (e.isJsonPrimitive() && e.getAsJsonPrimitive().isNumber()) set(e.getAsInt());
         }
@@ -113,6 +146,13 @@ public final class Cfg {
 
         StringValue(String name, String comment, String fallback, Predicate<Object> valid) {
             super(name, comment, fallback, valid);
+        }
+
+        @Override
+        public boolean accept(String text) {
+            if (!valid.test(text)) return false;
+            value = text;
+            return true;
         }
 
         @Override
@@ -185,6 +225,11 @@ public final class Cfg {
 
         Spec(List<ConfigValue<?>> values) {
             this.values = values;
+        }
+
+        /** Every option, in definition order (the settings code). */
+        public List<ConfigValue<?>> values() {
+            return values;
         }
 
         /** Reads the file (if it exists) and remembers it for {@link #save}. A damaged file leaves the defaults. */

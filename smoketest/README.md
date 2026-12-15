@@ -50,7 +50,7 @@ independent of the window size and of the instance's NEI settings: `fixes-all-ve
 - Positions from NEI itself: `finditem [ITEMS|BOOKMARKS|HISTORY|CRAFTABLES] <name>`, `clickhere [right|middle]`,
   `clicksearch [right|middle]` (the middle of the search field),
   `clickinv` / `moveinv <player slot>`, `clickpath` / `movepath <x path> <y path> <dx> <dy>` (e.g. the recipe window's
-  `plusHits.get(0)`), `clickbottom <x> <distance from the bottom>` (wrench, book, presets), `toolbar <name> [n]`,
+  `plusHits.get(0)`), `clickbottom <x> <distance from the bottom>` (wrench, book), `presets` (opens the presets window), `toolbar <name> [n]`,
   `scroll here <amount>`.
 - Clicks move first and press on the next tick, letter keys also type their character (unless Ctrl / Alt is held), and
   `close` closes a screen as Esc does, so the game sees what a player's hand would do.

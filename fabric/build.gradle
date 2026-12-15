@@ -94,21 +94,27 @@ dependencies {
 // is not installed (a mod in the mods folder always wins over a nested one), so mods' JEI plugins work without JEI:
 // NEI's JEI bridge reads this runtime the way it reads JEI's.
 if (jei_version != 'none') {
+    // JEI 31 (26.3 and later) no longer nests its config library (mezz_config): it is a mod of its own, and
+    // mezz_config_version in gradle.properties names it. Without that property the library is the jar nested in JEI's own.
+    var mezzConfigVersion = findProperty('mezz_config_version')
     configurations {
         jeiHostSource { transitive = false }
+        jeiConfigSource { transitive = false }
     }
     dependencies {
         jeiHostSource "mezz.jei:jei-${minecraft_version}-fabric:${jei_version}"
+        if (mezzConfigVersion) jeiConfigSource "net.mezzdev.config:mezz_config-${minecraft_version}-fabric:${mezzConfigVersion}"
     }
     sourceSets {
         jeihost {
             java.srcDir 'src/jeihost/java'
             java.srcDir '../common/src/jeihost/java'
-            compileClasspath += main.compileClasspath + configurations.jeiHostSource
+            compileClasspath += main.compileClasspath + configurations.jeiHostSource + configurations.jeiConfigSource
         }
     }
     // the name of JEI's nested mezz_config jar (JEI's config library, MIT, by mezz), which JEI's core needs
     var mezzConfigJar = providers.provider {
+        if (mezzConfigVersion) return configurations.jeiConfigSource.singleFile.name
         var jei = new java.util.zip.ZipFile(configurations.jeiHostSource.singleFile)
         try {
             jei.entries().collect { it.name }.find { it ==~ /META-INF\/jars\/mezz_config-[^\/]+\.jar/ }.substring('META-INF/jars/'.length())
@@ -132,7 +138,7 @@ if (jei_version != 'none') {
     }
     var jeiHostMetadata = tasks.register('jeiHostMetadata', ProcessResources) {
         inputs.property 'jei_version', jei_version
-        inputs.files configurations.jeiHostSource
+        inputs.files configurations.jeiHostSource, configurations.jeiConfigSource
         expand jei_version: jei_version, mezz_config_jar: "${-> mezzConfigJar.get()}"
         from 'src/jeihost/templates'
         into layout.buildDirectory.dir('generated/jeiHostMetadata')
@@ -146,6 +152,7 @@ if (jei_version != 'none') {
         from sourceSets.jeihost.output
         from jeiHostMetadata
         from '../common/src/jeihost/resources' // JEI's MIT license (META-INF/LICENSE-JEI.txt)
+        if (mezzConfigVersion) from(configurations.jeiConfigSource) { into 'META-INF/jars' } // JEI 31's config library
         from({ zipTree(configurations.jeiHostSource.singleFile) }) {
             include 'mezz/jei/api/**', 'mezz/jei/common/**', 'mezz/jei/library/**', 'mezz/jei/package-info.class'
             include 'mezz/jei/fabric/package-info.class', 'mezz/jei/fabric/platform/**', 'mezz/jei/fabric/events/**'

@@ -26,7 +26,6 @@ import net.minecraft.world.level.LevelSettings;
 import net.minecraft.world.level.WorldDataConfiguration;
 import net.minecraft.world.level.levelgen.WorldOptions;
 import net.minecraft.world.level.levelgen.presets.WorldPresets;
-import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -71,7 +70,7 @@ public final class SmokeCore {
     private int menuTicks;
     /** The last position the test moved the mouse to (GUI-scaled), put back before keys and screenshots: on Wayland the
      * real cursor cannot be moved, and its own events would otherwise move the game's mouse back between ticks. */
-    private double lastX = -1, lastY = -1;
+    private double lastX = -1, lastY = -1, lastRx = -1, lastRy = -1; // the script's mouse in GUI units and in window pixels
     private final Perf perf;
     private boolean missingStarted;
 
@@ -106,6 +105,14 @@ public final class SmokeCore {
     public void tick() {
         Minecraft mc = Minecraft.getInstance();
         perf.observe(mc);
+        // the same, for the versions with Mojang's names
+        if (started && lastX >= 0 && (mc.mouseHandler.xpos() != lastRx || mc.mouseHandler.ypos() != lastRy)) {
+            try {
+                move(mc, lastX, lastY);
+            } catch (ReflectiveOperationException e) {
+                // the move command reports its own errors
+            }
+        }
         if (!started) {
             // a modpack may replace the title screen: any menu with no world, stable for 2 seconds
             if (!mc.isGameLoadFinished() || mc.level != null || mc.gui.screen() == null) {
@@ -356,6 +363,11 @@ public final class SmokeCore {
                     errors++;
                     report("ERROR toolbar: no button " + a[1] + (a.length > 2 ? " " + a[2] : ""));
                 } else report("toolbar " + a[1]);
+            }
+            case "presets" -> { // presets: opens the presets window over the open screen (the bar button is gone; the options screen does the same)
+                Method open = Class.forName("codechicken.nei.client.NEIClientEvents").getDeclaredMethod("openPresets",
+                        net.minecraft.client.gui.screens.Screen.class);
+                open.invoke(null, mc.gui.screen());
             }
             case "clickbottom" -> { // clickbottom <x> <distance from the bottom> [right] [mods]: NEI's bottom-left buttons
                 StringBuilder c = new StringBuilder("click " + a[1] + " " + ((mc.gui.screen()).height - Double.parseDouble(a[2])));
@@ -909,7 +921,10 @@ public final class SmokeCore {
         lastY = gy;
         double rx = gx * w.getScreenWidth() / w.getGuiScaledWidth();
         double ry = gy * w.getScreenHeight() / w.getGuiScaledHeight();
-        GLFW.glfwSetCursorPos(w.handle(), rx, ry); // keep the real cursor (and its hover) where the test points
+        lastRx = rx;
+        lastRy = ry;
+        // The real cursor is not moved: in a headless gamescope smaller than the game window (Prism's default window, 1600 x 900,
+        // against a 854 x 480 output) a warp comes back as another position and moves the game's mouse (2026-12-11).
         method(mc.mouseHandler.getClass(), "onMove", long.class, double.class, double.class)
                 .invoke(mc.mouseHandler, w.handle(), rx, ry);
     }
@@ -977,7 +992,7 @@ public final class SmokeCore {
             case "END" -> GLFW.GLFW_KEY_END;
             default -> {
                 if (n.length() == 1 && n.charAt(0) >= 'A' && n.charAt(0) <= 'Z') yield GLFW.GLFW_KEY_A + (n.charAt(0) - 'A');
-                if (n.length() == 1 && n.charAt(0) >= '0' && n.charAt(0) <= '9') yield GLFW.GLFW_KEY_0 + (n.charAt(0) - '0');
+                if (n.length() == 1 && n.charAt(0) >= '0' && n.charAt(0) <= '9') yield n.charAt(0) == '0' ? GLFW.GLFW_KEY_0 : GLFW.GLFW_KEY_1 + (n.charAt(0) - '1'); // SDL scancodes put 0 after 9
                 if (n.matches("F([1-9]|1[0-2])")) yield GLFW.GLFW_KEY_F1 + Integer.parseInt(n.substring(1)) - 1;
                 throw new IllegalArgumentException("unknown key " + name);
             }

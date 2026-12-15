@@ -82,7 +82,27 @@ final class RecipeConverter {
         return true;
     }
 
+    /** The fuel slot's stacks for the context they were made for: every furnace recipe shows the same fuels. */
+    private static volatile Object fuelsFor;
+
+    /** A new index build: the fuels are read again once (a /reload can change them), and the last world's are let go. */
+    static void newBuild() {
+        fuelsFor = null;
+        fuels = List.of();
+    }
+    private static volatile List<ItemStack> fuels = List.of();
+
     private static List<ItemStack> resolve(SlotDisplay display, ContextMap context) {
+        if (display instanceof SlotDisplay.AnyFuel) {
+            if (fuelsFor == context) return fuels;
+            fuels = List.copyOf(resolveNow(display, context));
+            fuelsFor = context;
+            return fuels;
+        }
+        return resolveNow(display, context);
+    }
+
+    private static List<ItemStack> resolveNow(SlotDisplay display, ContextMap context) {
         final List<ItemStack> raw = display.resolveForStacks(context);
         final List<ItemStack> out = new ArrayList<>(Math.min(raw.size(), MAX_OPTIONS));
         for (ItemStack stack : raw) {

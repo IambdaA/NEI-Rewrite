@@ -41,7 +41,7 @@ import java.util.Set;
  * every class, method and field that NEI's starter (codechicken.nei.jei.start) uses, with the same signatures. NEI reads
  * its own compiled starter to find them, so the list can't fall behind the code.</li>
  * <li>RecipeManagerInternalMixin (recipe index built on several threads, only listed for Minecraft 1.20.1): goes into
- * NEI's built-in JEI and into an installed JEI that adds recipes the way JEI 15.59 does and has every class, method and
+ * NEI's built-in JEI and into an installed JEI that adds recipes the way JEI 15.75 does and has every class, method and
  * field that codechicken.nei.jei.start.ParallelIndex uses, found the same way as for the background start.</li>
  * </ul>
  * Classes are looked up without being loaded: as class files first, then through Mixin (the background start check
@@ -67,7 +67,7 @@ public final class JeiFixPlugin implements IMixinConfigPlugin {
     private static final String INDEX_MIXIN = "codechicken.nei.jei.mixin.RecipeManagerInternalMixin";
     private static final String RECIPE_MANAGER = "mezz.jei.library.recipes.RecipeManagerInternal";
     private static final String SUPPLIER_HELPER = "mezz/jei/library/util/IngredientSupplierHelper";
-    private static final String SUPPLIER_DESC = "(Ljava/lang/Object;Lmezz/jei/api/recipe/category/IRecipeCategory;Lmezz/jei/api/runtime/IIngredientManager;)Lmezz/jei/library/ingredients/IIngredientSupplier;";
+    private static final String SUPPLIER_DESC = "(Ljava/lang/Object;Lmezz/jei/api/recipe/category/IRecipeCategory;Lmezz/jei/api/runtime/IIngredientManager;Ljava/util/Set;)Lmezz/jei/library/ingredients/RecipeIngredientSupplier;";
     private static final String ADD_RECIPES_DESC = "(Lmezz/jei/api/recipe/RecipeType;Ljava/util/List;)V";
     private static Boolean backgroundStartFits;
     private static Boolean parallelIndexFits;
@@ -150,7 +150,7 @@ public final class JeiFixPlugin implements IMixinConfigPlugin {
             }
             String missing = missingForBackgroundStart();
             if (missing != null) {
-                LOGGER.info("NEI: this JEI starts differently from JEI 15.59 ({} is missing), so it loads its recipes on the client thread as usual", missing);
+                LOGGER.info("NEI: this JEI starts differently from JEI 15.75 ({} is missing), so it loads its recipes on the client thread as usual", missing);
                 return false;
             }
             LOGGER.info("NEI: this JEI can load its recipes in the background (NEI's option Load JEI in the Background)");
@@ -205,7 +205,7 @@ public final class JeiFixPlugin implements IMixinConfigPlugin {
             }
             String missing = missingForParallelIndex();
             if (missing != null) {
-                LOGGER.info("NEI: this JEI adds recipes differently from JEI 15.59 ({} is missing), so it builds its recipe index on one thread", missing);
+                LOGGER.info("NEI: this JEI adds recipes differently from JEI 15.75 ({} is missing), so it builds its recipe index on one thread", missing);
                 return false;
             }
             LOGGER.info("NEI: JEI's recipe index is built on several threads while NEI loads JEI");

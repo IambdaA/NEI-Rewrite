@@ -3,7 +3,7 @@
 </blockquote>
 <hr>
 <h2>NEI Rewrite</h2>
-<p>An <strong>unofficial rewrite of the GTNH fork of NotEnoughItems</strong> for Minecraft 26.2, 26.1.2 and 1.21.1 on NeoForge and Fabric, and 1.20.1 on Forge and Fabric. It looks and works like NEI in GregTech: New Horizons.</p>
+<p>An <strong>unofficial rewrite of the GTNH fork of NotEnoughItems</strong> for Minecraft 26.4, 26.3, 26.2, 26.1.2 and 1.21.1 on NeoForge and Fabric, and 1.20.1 on Forge and Fabric. It looks and works like NEI in GregTech: New Horizons.</p>
 <p><em>Based on <a href="https://github.com/GTNewHorizons/NotEnoughItems">NotEnoughItems (GregTech: New Horizons fork)</a> by Chicken-Bones, mitchej123 and the GTNH team. See <strong>Credits &amp; original work</strong> below.</em></p>
 <h3>Features</h3>
 <ul>
@@ -23,11 +23,14 @@
 <p>Hold <strong>Alt</strong> over an item to see its hotkeys. All keys are under <em>Options &gt; Controls &gt; Key Binds &gt; NotEnoughItems</em>; the wrench button opens the settings screen. The <strong>Guide</strong> below explains every feature and key.</p>
 <h3>Requirements</h3>
 <ul>
+<li>Minecraft <strong>26.4</strong>: NeoForge <strong>26.4.0.4-beta</strong> or newer, or Fabric Loader 0.19+ with Fabric API</li>
+<li>Minecraft <strong>26.3</strong>: NeoForge <strong>26.3.0.119</strong> or newer, or Fabric Loader 0.19+ with Fabric API</li>
 <li>Minecraft <strong>26.2</strong>: NeoForge <strong>26.2.0.90</strong> or newer, or Fabric Loader 0.19+ with Fabric API</li>
 <li>Minecraft <strong>26.1.2</strong>: NeoForge 26.1.2.x, or Fabric Loader 0.19+ with Fabric API</li>
 <li>Minecraft <strong>1.21.1</strong>: NeoForge 21.1.235 or newer 21.1.x, or Fabric Loader 0.16+ with Fabric API</li>
 <li>Minecraft <strong>1.20.1</strong>: Forge 47.1 or newer, or Fabric Loader 0.15+ with Fabric API</li>
-<li><a href="https://www.curseforge.com/minecraft/mc-mods/jei">JEI</a> is optional (JEI 30 for 26.2, 29 for 26.1.2, 19 for 1.21.1, 15 for 1.20.1). Without it, NEI runs mods' JEI plugins with its built-in copy of JEI's library.</li>
+<li><a href="https://www.curseforge.com/minecraft/mc-mods/guideme">GuideME</a> is optional. With it installed, NEI Rewrite adds an in-game guide: <code>/guideme give @s notenoughitems:guide</code>. (GuideME has no Fabric version.)</li>
+<li><a href="https://www.curseforge.com/minecraft/mc-mods/jei">JEI</a> is optional (JEI 32 for 26.4, 31 for 26.3, 30 for 26.2, 29 for 26.1.2, 19 for 1.21.1, 15 for 1.20.1). Without it, NEI runs mods' JEI plugins with its built-in copy of JEI's library. On 1.20.1, NEI says "Old JEI version detected" in chat when the installed JEI is older than 15.74: it still works, but some features may not, and joining a world is slower. Update JEI to fix that.</li>
 </ul>
 <h3>Guide</h3>
 <p>Everything here works in the inventory and in every container screen (chests, crafting tables, machines). Hold <strong>Alt</strong> over an item, a bookmark group's strip, a subset or a recipe's heart to see the keys that work there. Every key can be changed under <em>Options &gt; Controls &gt; Key Binds &gt; NotEnoughItems</em>; the keys below are the defaults.</p>
@@ -52,7 +55,7 @@
 <ul>
 <li><strong>Pages</strong>: the arrows above the list, the mouse wheel, or <strong>Page Up / Page Down</strong> over the list.</li>
 <li><strong>Quantity field</strong> (under the list): how many items a cheat click gives. Type digits, use the wheel or the - / + buttons (Shift: steps of 10, Ctrl: 64).</li>
-<li><strong>Collapsible items</strong>: similar items (spawn eggs, music discs, potions ...) share one slot. <strong>Alt + click</strong> opens or closes a group. The groups are search lines in <code>config/notenoughitems-collapsible.txt</code>, which you can edit.</li>
+<li><strong>Collapsible items</strong>: similar items (spawn eggs, music discs, potions ...) share one slot. <strong>Alt + click</strong> opens or closes a group. The groups are search lines in <code>config/notenoughitems-collapsible.txt</code>, which you can edit. Groups of the Collapsible Groups mod (<code>config/collapsiblegroups/groups</code>, and the default groups in its jar) are read too. With that mod installed, NEI's options have a Groups Editor button that opens its editor.</li>
 <li><strong>Item zoom</strong>: <strong>Shift + Z</strong> switches it on. The item under the mouse is drawn big beside the window.</li>
 <li><strong>Sorting</strong>: the item sort page of the settings orders the list (Minecraft first, by mod, by id, by name).</li>
 <li><strong>Subsets</strong> (bar at the top centre): menus of item groups (by mod, tools, armour, and mods' own subsets). Left click shows a subset, right click hides it, double click shows only that subset, and a double click on the bar shows everything again. The items in a menu: left click shows one, right click hides it, Ctrl + click gives it (Cheat Mode), Shift + click searches for it. Hidden items are kept in <code>config/notenoughitems-hidden.txt</code>.</li>
@@ -140,7 +143,7 @@
 <h4>Crafting help</h4>
 <ul>
 <li><strong>Shift + S</strong> over an item fills the open crafting grid with its bookmarked or favorite recipe, <strong>Shift + Ctrl + S</strong> with the bookmark's amount.</li>
-<li><strong>Autocrafting</strong>: with a crafting table or your inventory open, <strong>Shift + C</strong> over a bookmarked recipe, a crafting chain or a recipe in the recipe window crafts it, every step from the bottom up. <strong>Shift + Ctrl + C</strong> crafts only what is missing. It stops and says why in chat when something is missing. Machine and furnace steps cannot be autocrafted (in Cheat Mode, G gives their results). A tool that stays in the grid is used for as many sets as its durability allows. On a server with NEI Rewrite the crafts run on the server in one tick (also at an AE2 crafting terminal, Tinkers' Crafting Station, a Sophisticated crafting upgrade and Ars Nouveau's lectern); <code>autocraftMillisPerTick</code> in <code>config/notenoughitems-server.toml</code> limits the server time per request.</li>
+<li><strong>Autocrafting</strong>: with a crafting table or your inventory open, <strong>Shift + C</strong> over a bookmarked recipe, a crafting chain or a recipe in the recipe window crafts it, every step from the bottom up. <strong>Shift + Ctrl + C</strong> crafts only what is missing. It stops and says why in chat when something is missing. Machine and furnace steps cannot be autocrafted (in Cheat Mode, G gives their results). A tool that stays in the grid is used for as many sets as its durability allows. On a server with NEI Rewrite the crafts run on the server in one tick (also at an AE2 crafting terminal, Tinkers' Crafting Station, a Sophisticated crafting upgrade and Ars Nouveau's lectern); <code>autocraftMillisPerTick</code> in <code>config/notenoughitems-server.toml</code> limits the server time per request. On a server where you are not an operator, autocrafting starts at 8 crafts a second and speeds up to 256 (GTNH's ramp); in single player and for operators it runs at full speed.</li>
 <li><strong>Pulling</strong>: <strong>V</strong> over a bookmark or a group's strip takes its items out of the open chest, barrel, shulker box or ender chest into your inventory, <strong>Shift + V</strong> only what is missing.</li>
 <li><strong>Mouse wheel transfer</strong>: the wheel down over a slot moves one item to where Shift + click would send it, the wheel up pulls one in. Shift + click an empty slot while holding a stack to move every stack of that kind there. Shift + click outside the window (or Shift + the drop key over a slot) throws every stack of that kind.</li>
 </ul>
@@ -160,7 +163,7 @@
 <li><strong>Magnet</strong>: pulls dropped items towards you.</li>
 <li><strong>Enchanting</strong> (<strong>X</strong> over an item): every enchantment that fits the item, at any level up to 255.</li>
 <li><strong>Potions</strong> (<strong>P</strong>): a potion, splash potion, lingering potion or tipped arrow with any effects, levels and durations.</li>
-<li><strong>Mob spawn overlay</strong> (<strong>F7</strong>, in the world): an X on every block around you where monsters can spawn, red at any time and yellow only at night.</li>
+<li><strong>Mob spawn overlay</strong> (<strong>F7</strong>, in the world): a mark on every block around you where monsters can spawn, red at any time and yellow only at night. <em>World &gt; Overlays</em> sets the style (X, Connected or Square) and how far it reaches, 8 to 64 blocks sideways and 4 to 64 up and down.</li>
 <li><strong>Highlight tooltips</strong> (<strong>numpad 0</strong>, in the world): the name of the block you look at. <em>World &gt; Highlight Tooltips</em> places it.</li>
 <li>World keys (unbound by default): dawn, noon, dusk, midnight, rain, heal and creative, while no screen is open.</li>
 <li><em>Commands</em> page of the settings: the commands the toolbar and the give action send, for servers with other commands.</li>
@@ -173,13 +176,15 @@
 <li><strong>Commands</strong>: the command templates.</li>
 <li><strong>Tools &gt; Data Dumps</strong>: writes the items, blocks, potions, enchantments, biomes, the item panel (CSV, NBT, JSON or PNG icons) and the recipe types (CSV or JSON) to <code>dumps/</code>. All Handler Recipes writes every recipe as JSON lines (Combined or Separate per recipe type).</li>
 <li><strong>Report Issues</strong> (first page) opens the issue tracker.</li>
+<li>The field at the top of the settings screen narrows the list to the settings whose name or tooltip holds every word you type, from all pages.</li>
+<li><strong>Settings Code</strong> and <strong>Apply Code</strong> (first page) copy all your settings as one line of text that starts with <code>NEIR1-</code> and apply one from the clipboard. Settings a code has but this version doesn't are skipped, and numbers out of range are moved into range.</li>
 <li>Options are kept in <code>config/notenoughitems-client.json</code>, bookmarks in <code>config/notenoughitems-bookmarks.txt</code>.</li>
 </ul>
 <h4>Other mods</h4>
 <ul>
 <li><strong>JEI</strong>: NEI reads every mod's recipes, information pages and recipe transfer handlers from JEI's plugins, so the + works in modded crafting screens too. JEI's own screens are switched off.</li>
 <li><strong>Applied Energistics 2</strong>: search sync, T types into the terminal, and the + works in the crafting terminal (with JEI).</li>
-<li><strong>Other mods' buttons</strong>: the panels and the toolbar move aside for what other mods draw beside the inventory (the FTB Quests / FTB Library sidebar, the recipe book, areas mods register with JEI).</li>
+<li><strong>Other mods' buttons</strong>: the panels and the toolbar move aside for what other mods draw beside the inventory (the FTB Quests / FTB Library sidebar, the recipe book, areas mods register with JEI). FTB Library's sidebar buttons sit left of the inventory, and the bookmark panel keeps its width and leaves the slots under such buttons empty.</li>
 <li><strong>Fluids</strong>: in the item list and in recipes with their amounts; a cheat click gives a bucket. Fluids that a mod shows as an item of its own (NTM - Continuum) use that item's icon, name and tooltip.</li>
 </ul>
 <h4>All keys</h4>

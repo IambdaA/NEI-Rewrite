@@ -29,7 +29,7 @@ public final class Presets {
     private static final List<Preset> PRESETS = new ArrayList<>();
     private static volatile Set<String> hidden = Set.of();
     private static volatile Set<String> removed = Set.of();
-    private static boolean loaded;
+    private static volatile boolean loaded;
 
     private Presets() {}
 
@@ -61,15 +61,19 @@ public final class Presets {
         return NotEnoughItems.platform().configDir().resolve("notenoughitems-presets.txt");
     }
 
-    private static synchronized void ensureLoaded() {
+    private static void ensureLoaded() {
+        if (!loaded) load(); // read on every search for every item: no lock once loaded
+    }
+
+    private static synchronized void load() {
         if (loaded) return;
-        loaded = true;
         try {
             if (SafeFile.exists(file())) PRESETS.addAll(PresetFile.parse(SafeFile.readLines(file())));
         } catch (IOException e) {
             NotEnoughItems.LOGGER.warn("Could not read presets: {}", e.toString());
         }
         refreshSets();
+        loaded = true;
     }
 
     private static void refreshSets() {

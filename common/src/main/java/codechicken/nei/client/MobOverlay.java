@@ -2,7 +2,9 @@ package codechicken.nei.client;
 
 import codechicken.nei.Lang;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import codechicken.nei.NEIConfig;
 import codechicken.nei.NotEnoughItems;
@@ -11,12 +13,15 @@ import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
+import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.MobCategory;
 import net.minecraft.world.entity.SpawnPlacements;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.biome.MobSpawnSettings;
 import net.minecraft.world.level.block.SnowLayerBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -24,9 +29,10 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * As in NEI ({@code WorldOverlayRenderer}): the mob spawn overlay (F7). In the 33 x 33 x 33 blocks around the player an X
- * is drawn on every block where a monster could spawn: red where it can spawn at any time of day, yellow where only at
- * night (the sky light is 8 or more). A spot counts when the spawn placement of a zombie is fine there, the block light is
+ * As in NEI ({@code WorldOverlayRenderer}): the mob spawn overlay (F7). In the blocks around the player (GTNH: 32 to each
+ * side, 16 up and down, both options) a mark is drawn on every block where a monster could spawn: red where it can spawn at
+ * any time of day, yellow where only at night (the sky light is 8 or more). The mark is an X, a Square or, as in GTNH's
+ * default, Connected: a light tint with an outline around each area of one colour. A spot counts when the spawn placement of a zombie is fine there, the block light is
  * within the dimension's limit, nothing stands in the way and there is no liquid.
  *
  * Drawn with the game's gizmos, which a client tick may emit (they stay for that tick). The cells are worked out every
@@ -34,24 +40,45 @@ import net.minecraft.world.phys.Vec3;
  */
 final class MobOverlay {
 
-    /** NEI's vertical reach (33 blocks); the horizontal reach is the "Mob spawn overlay range" option (NEI: 16). */
-    private static final int RADIUS = 16;
+    /** Ticks between the end of one scan and the start of the next. */
     private static final int REBUILD_TICKS = 10;
+    /** Columns looked at per tick: a scan of a wide area is spread over several ticks instead of one long stall. */
+    private static final int COLUMNS_PER_TICK = 250;
+    private static final float TINT_ALPHA = 0.15F;
+    private static final float MARK_ALPHA = 0.45F;
+    private static final double OUTLINE = 1.0 / 16;
+    private static final double SQUARE_HALF = 7.0 / 64;
     /** Longer than a tick (50 ms) so the lines stay on screen between ticks. */
     private static final int PERSIST_MS = 80;
     private static final int RED = 0xFFFF0000;
     private static final int YELLOW = 0xFFFFFF00;
 
-    /** One X: a cell's corner and the level height of its top, and which colour. */
-    private record Cell(double x, double y, double z, boolean night) {}
+    /** One spawn spot: its block, the level height of its top (a snow layer lifts it) and which colour. */
+    private record Cell(int bx, int by, int bz, double y, boolean night) {
+
+        double x() {
+            return bx;
+        }
+
+        double z() {
+            return bz;
+        }
+    }
 
     /** The zombie, looked up by id: 26.2 has no {@code EntityType.ZOMBIE} constant. */
     private static final Identifier ZOMBIE_ID = Identifier.fromNamespaceAndPath("minecraft", "zombie");
 
     private static boolean on;
     private static ClientLevel lastLevel;
-    private static final List<Cell> CELLS = new ArrayList<>();
+    private static List<Cell> CELLS = new ArrayList<>();
+    /** The blocks of {@link #CELLS} by position, true where mobs spawn only at night: the Connected style looks up neighbours here. */
+    private static final Map<Long, Boolean> BY_POS = new HashMap<>();
     private static long builtAt = -1000L;
+    // a scan in progress: it fills scanOut a few columns per tick, and replaces CELLS when it is done
+    private static int scanIndex = -1;
+    private static int scanReach, scanVert;
+    private static BlockPos scanCenter;
+    private static List<Cell> scanOut;
 
     private MobOverlay() {}
 
@@ -66,37 +93,51 @@ final class MobOverlay {
         final Minecraft mc = Minecraft.getInstance();
         final ClientLevel level = mc.level;
         if (level == null || mc.player == null) {
-            CELLS.clear();
+            clear();
+            lastLevel = null; // NEI's #1115: no reference to the old world once it is left
             return;
         }
         if (level != lastLevel) { // NEI's ClientHandler#loadWorld: a new world or dimension resets the overlay unless locked
             lastLevel = level;
-            CELLS.clear();
+            clear();
             if (!codechicken.nei.NEIConfig.OVERLAYS_LOCK.getAsBoolean()) on = false;
         }
 
         while (NEIKeys.WORLD_MOBS.consumeClick()) {
             on = !on;
-            CELLS.clear();
-            builtAt = -1000L;
+            clear();
             say(on);
         }
         if (!on) return;
+        if (mc.player.hasEffect(MobEffects.BLINDNESS)) { // NEI's #1186: the fog hides it
+            clear();
+            return;
+        }
 
         try {
             final long time = level.getGameTime();
-            if (time - builtAt >= REBUILD_TICKS || time < builtAt) {
-                builtAt = time;
-                build(level, mc.player.blockPosition());
+            if (scanIndex < 0 && (time - builtAt >= REBUILD_TICKS || time < builtAt)) {
+                startScan(mc.player.blockPosition());
+            }
+            if (scanIndex >= 0) {
+                scan(level);
+                if (scanIndex < 0) builtAt = time;
             }
             // The tick event fires after vanilla closed its per-tick gizmo scope; outside a scope the gizmos go to a
             // no-op collector, so open the client's per-tick scope again here.
             try (var scope = mc.collectPerTickGizmos()) {
-                for (Cell c : CELLS) {
-                    final int color = c.night() ? YELLOW : RED;
-                    Gizmos.line(new Vec3(c.x(), c.y(), c.z()), new Vec3(c.x() + 1, c.y(), c.z() + 1), color).persistForMillis(PERSIST_MS);
-                    Gizmos.line(new Vec3(c.x() + 1, c.y(), c.z()), new Vec3(c.x(), c.y(), c.z() + 1), color).persistForMillis(PERSIST_MS);
-                }
+                draw(new Sink() {
+                    @Override
+                    public void line(double x1, double y1, double z1, double x2, double y2, double z2, int argb) {
+                        Gizmos.line(new Vec3(x1, y1, z1), new Vec3(x2, y2, z2), argb).persistForMillis(PERSIST_MS);
+                    }
+
+                    @Override
+                    public void quad(double x0, double z0, double x1, double z1, double y, int argb) {
+                        Gizmos.rect(new Vec3(x0, y, z0), new Vec3(x1, y, z0), new Vec3(x1, y, z1), new Vec3(x0, y, z1), GizmoStyle.fill(argb))
+                                .persistForMillis(PERSIST_MS);
+                    }
+                });
             }
         } catch (RuntimeException e) {
             NotEnoughItems.LOGGER.warn("Mob spawn overlay failed, switching it off", e);
@@ -106,30 +147,110 @@ final class MobOverlay {
         }
     }
 
-    /** NEI's {@code buildMobSpawnOverlay}: the cells around {@code center}, column by column up to the surface. */
-    private static void build(ClientLevel level, BlockPos center) {
+    /** Where {@link #draw} puts lines and flat squares: gizmos in the game's world on 26.x, buffers on the older versions. */
+    private interface Sink {
+        void line(double x1, double y1, double z1, double x2, double y2, double z2, int argb);
+
+        /** A flat square on the plane {@code y}, between the corners (x0, z0) and (x1, z1). */
+        void quad(double x0, double z0, double x1, double z1, double y, int argb);
+    }
+
+    private static void clear() {
         CELLS.clear();
+        BY_POS.clear();
+        scanIndex = -1;
+        scanOut = null;
+        scanCenter = null;
+        builtAt = -1000L;
+    }
+
+    private static long key(int x, int y, int z) {
+        return ((long) x & 0x3FFFFFFL) << 38 | ((long) z & 0x3FFFFFFL) << 12 | ((long) y & 0xFFFL);
+    }
+
+    private static int withAlpha(int rgb, float alpha) {
+        return (int) (alpha * 255) << 24 | rgb & 0xFFFFFF;
+    }
+
+    /** Draws every cell in the chosen style. */
+    private static void draw(Sink sink) {
+        final int style = NEIConfig.MOB_STYLE.getAsInt(); // 0 X, 1 Connected, 2 Square
+        for (Cell c : CELLS) {
+            final int rgb = c.night() ? YELLOW : RED;
+            final double x = c.x();
+            final double z = c.z();
+            if (style == 0) {
+                sink.line(x, c.y(), z, x + 1, c.y(), z + 1, rgb);
+                sink.line(x + 1, c.y(), z, x, c.y(), z + 1, rgb);
+            } else if (style == 2) {
+                sink.quad(x + 0.5 - SQUARE_HALF, z + 0.5 - SQUARE_HALF, x + 0.5 + SQUARE_HALF, z + 0.5 + SQUARE_HALF, c.y(), withAlpha(rgb, MARK_ALPHA));
+            } else {
+                sink.quad(x, z, x + 1, z + 1, c.y(), withAlpha(rgb, TINT_ALPHA));
+                final int mark = withAlpha(rgb, MARK_ALPHA);
+                final Boolean mode = c.night();
+                // an outline strip along each side where the next block is not part of the same area
+                if (!mode.equals(BY_POS.get(key(c.bx() - 1, c.by(), c.bz())))) sink.quad(x, z, x + OUTLINE, z + 1, c.y(), mark);
+                if (!mode.equals(BY_POS.get(key(c.bx() + 1, c.by(), c.bz())))) sink.quad(x + 1 - OUTLINE, z, x + 1, z + 1, c.y(), mark);
+                if (!mode.equals(BY_POS.get(key(c.bx(), c.by(), c.bz() - 1)))) sink.quad(x, z, x + 1, z + OUTLINE, c.y(), mark);
+                if (!mode.equals(BY_POS.get(key(c.bx(), c.by(), c.bz() + 1)))) sink.quad(x, z + 1 - OUTLINE, x + 1, z + 1, c.y(), mark);
+            }
+        }
+    }
+
+    private static void startScan(BlockPos center) {
+        scanCenter = center;
+        scanReach = NEIConfig.MOB_RANGE.get();
+        scanVert = NEIConfig.MOB_RANGE_VERTICAL.get();
+        scanOut = new ArrayList<>();
+        scanIndex = 0;
+    }
+
+    /**
+     * NEI's {@code buildMobSpawnOverlay}: the cells around the scan's centre, column by column up to the surface, a slice of
+     * columns per tick. The marks on screen stay the ones of the last complete scan until this one is done.
+     */
+    private static void scan(ClientLevel level) {
         final int minY = level.getMinY();
         final int maxY = level.getMaxY();
-        final int y0 = Math.max(minY, Math.min(center.getY(), maxY - RADIUS) - RADIUS);
+        final int y0 = Math.max(minY, Math.min(scanCenter.getY(), maxY - scanVert) - scanVert);
         final int blockLimit = level.dimensionType().monsterSpawnBlockLightLimit();
         final BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 
-        final int reach = NEIConfig.MOB_RANGE.get();
-        for (int x = center.getX() - reach; x <= center.getX() + reach; x++) {
-            for (int z = center.getZ() - reach; z <= center.getZ() + reach; z++) {
-                if (!level.hasChunkAt(pos.set(x, center.getY(), z))) continue;
-                if (level.getBiome(pos.set(x, center.getY(), z)).value().getMobSettings().getMobs(MobCategory.MONSTER).isEmpty()) continue;
+        final int side = 2 * scanReach + 1;
+        final int end = Math.min(side * side, scanIndex + COLUMNS_PER_TICK);
+        for (; scanIndex < end; scanIndex++) {
+            final int x = scanCenter.getX() - scanReach + scanIndex / side;
+            final int z = scanCenter.getZ() - scanReach + scanIndex % side;
+            if (!level.hasChunkAt(pos.set(x, scanCenter.getY(), z))) continue;
+            if (noMonsters(level.getBiome(pos.set(x, scanCenter.getY(), z)).value().getMobSettings())) continue;
 
-                final int top = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z); // first free block above the surface
-                for (int y = y0; y <= Math.min(y0 + 2 * RADIUS, maxY - 1) && y <= top; y++) {
-                    pos.set(x, y, z);
-                    final int mode = spawnMode(level, pos, blockLimit);
-                    if (mode == 0) continue;
-                    CELLS.add(new Cell(x, y + yOffset(level, pos), z, mode == 1));
-                }
+            final int top = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z); // first free block above the surface
+            for (int y = y0; y <= Math.min(y0 + 2 * scanVert, maxY - 1) && y <= top; y++) {
+                pos.set(x, y, z);
+                final int mode = spawnMode(level, pos, blockLimit);
+                if (mode == 0) continue;
+                scanOut.add(new Cell(x, y, z, y + yOffset(level, pos), mode == 1));
             }
         }
+        if (scanIndex >= side * side) { // done: show it
+            CELLS = scanOut;
+            BY_POS.clear();
+            for (Cell c : CELLS) BY_POS.put(key(c.bx(), c.by(), c.bz()), c.night());
+            scanOut = null;
+            scanIndex = -1;
+        }
+    }
+
+    /**
+     * Whether this biome's spawn list has no monsters. A client that was not sent the spawn lists (1.21.1) sees every list
+     * empty; that says nothing, so then the biome is not skipped (the spawn checks below still apply).
+     */
+    private static boolean noMonsters(MobSpawnSettings settings) {
+        if (!settings.getMobs(MobCategory.MONSTER).isEmpty()) return false;
+        for (MobCategory category : MobCategory.values()) {
+            if (!settings.getMobs(category).isEmpty()) return true;
+        }
+        return false;
     }
 
     /** NEI's {@code getOverlayYOffset}: a snow layer lifts the X onto its top. */

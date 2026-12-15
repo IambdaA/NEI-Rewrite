@@ -153,17 +153,22 @@ dependencies {
 // NEI's jar carries JEI's own library (MIT, by mezz) as a nested mod with id "jei". The loader uses it only when JEI
 // itself is not installed (a real JEI in the mods folder always wins over a nested jar), so mods' JEI plugins work
 // without JEI: NEI's JEI bridge reads this runtime the way it reads JEI's.
+// JEI 31 (26.3 and later) no longer nests its config library (mezz_config): it is a mod of its own, and mezz_config_version
+// in gradle.properties names it. Without that property the library is the jar nested in JEI's own.
+var mezzConfigVersion = findProperty('mezz_config_version')
 configurations {
     jeiHostSource { transitive = false }
+    jeiConfigSource { transitive = false }
 }
 dependencies {
     jeiHostSource "mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}"
+    if (mezzConfigVersion) jeiConfigSource "net.mezzdev.config:mezz_config-${minecraft_version}-neoforge:${mezzConfigVersion}"
 }
 sourceSets {
     jeihost {
         java.srcDir 'src/jeihost/java'
         java.srcDir '../common/src/jeihost/java'
-        compileClasspath += main.compileClasspath + configurations.jeiHostSource
+        compileClasspath += main.compileClasspath + configurations.jeiHostSource + configurations.jeiConfigSource
     }
 }
 // HostStarter, NEI's copy of JEI's JeiStarter, uses types from JEI's nested config library (mezz_config), so the
@@ -209,9 +214,13 @@ var jeiHostJar = tasks.register('jeiHostJar', Jar) {
 }
 // JEI's config library (mezz_config, MIT, by mezz) is nested in JEI's jar and JEI's core needs it: nest it here too
 var jeiHostConfigLib = tasks.register('jeiHostConfigLib', Copy) {
-    from({ zipTree(configurations.jeiHostSource.singleFile) }) {
-        include 'META-INF/jarjar/mezz_config-*.jar'
-        eachFile { path = name }
+    if (mezzConfigVersion) {
+        from configurations.jeiConfigSource
+    } else {
+        from({ zipTree(configurations.jeiHostSource.singleFile) }) {
+            include 'META-INF/jarjar/mezz_config-*.jar'
+            eachFile { path = name }
+        }
     }
     includeEmptyDirs = false
     into layout.buildDirectory.dir('jeihost/lib')
@@ -220,14 +229,22 @@ var jeiHostConfigLib = tasks.register('jeiHostConfigLib', Copy) {
 var jeiHostJarJar = tasks.register('jeiHostJarJar') {
     dependsOn jeiHostJar, jeiHostConfigLib
     var out = layout.buildDirectory.file('jeihost/meta/metadata.json')
-    inputs.files configurations.jeiHostSource
+    inputs.files configurations.jeiHostSource, configurations.jeiConfigSource
     inputs.property 'jei_version', jei_version
     outputs.file out
     doLast {
-        var jei = new java.util.zip.ZipFile(configurations.jeiHostSource.singleFile)
-        var theirs = new groovy.json.JsonSlurper().parse(jei.getInputStream(jei.getEntry('META-INF/jarjar/metadata.json')))
-        jei.close()
-        var jars = theirs.jars.findAll { it.identifier.artifact.startsWith('mezz_config') }
+        var jars
+        if (mezzConfigVersion) {
+            var cfgJar = configurations.jeiConfigSource.singleFile.name
+            jars = [[identifier: [group: 'net.mezzdev.config', artifact: "mezz_config-${minecraft_version}-neoforge".toString()],
+                     version   : [range: "[${mezzConfigVersion},)".toString(), artifactVersion: mezzConfigVersion],
+                     path      : "META-INF/jarjar/${cfgJar}".toString(), isObfuscated: false]]
+        } else {
+            var jei = new java.util.zip.ZipFile(configurations.jeiHostSource.singleFile)
+            var theirs = new groovy.json.JsonSlurper().parse(jei.getInputStream(jei.getEntry('META-INF/jarjar/metadata.json')))
+            jei.close()
+            jars = theirs.jars.findAll { it.identifier.artifact.startsWith('mezz_config') }
+        }
         jars.add([identifier: [group: 'codechicken.nei', artifact: "nei-jei-host-neoforge-${minecraft_version}".toString()],
                   version   : [range: "[${jei_version},)".toString(), artifactVersion: jei_version],
                   path      : "META-INF/jarjar/${jeiHostJar.get().archiveFileName.get()}".toString(), isObfuscated: false])

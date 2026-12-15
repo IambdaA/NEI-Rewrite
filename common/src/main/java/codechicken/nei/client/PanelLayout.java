@@ -38,37 +38,42 @@ final class PanelLayout {
         final int right = itemsFreeX + itemPad[0];
         final int cols = Math.max(0, (screen.width - 4 - itemPad[2] - right) / ItemPanel.SLOT);
 
-        // history: dash line + up to two rows, under the item list (NEI: 8 + 18 * rows)
+        // history: dash line + up to two rows, above the footer row (NEI: 8 + 18 * rows)
         final int rows = HISTORY_LIST.isEmpty() || cols == 0 || !NEIConfig.HISTORY_ENABLED.getAsBoolean() ? 0
                 : Math.min(NEIConfig.HISTORY_ROWS.getAsInt(), (HISTORY_LIST.size() + cols - 1) / cols);
         final int h = rows == 0 ? 0 : 8 + ItemPanel.SLOT * rows;
-        historyTop = screen.height - 6 - itemPad[3] - h;
         panelLeft = right;
         panelRight = screen.width - 4 - itemPad[2];
+
+        // NEI's search widget position: centered (bottom of the screen) or right (under the item list, with the quantity
+        // field at its right end); both need the footer row under the list
+        final boolean searchBelow = !NEIConfig.SEARCH_CENTERED.getAsBoolean() && cols >= 3;
+        final int quantityH = (QuantityBar.enabled() || searchBelow) && cols >= 3 ? QuantityBar.H : 0;
+        // NEI: the footer row (quantity field, search field when it is not centered) is the very bottom of the panel, 2 pixels
+        // from the screen edge; the history and the craftables panels sit above it, the item list above them
+        final int bottom = screen.height - 2 - itemPad[3];
+        final int footerTop = bottom - quantityH;
+        historyTop = footerTop - h;
 
         Craftables.update(screen, cols);
         final int craftRows = Craftables.rows(cols);
         craftablesTop = historyTop - (craftRows == 0 ? 0 : 8 + ItemPanel.SLOT * craftRows);
 
-        // item list: page row on top, grid below it, the quantity field at the bottom
+        // item list: page row on top, grid below it
         final int listBottom = craftablesTop - (rows + craftRows == 0 ? 0 : 2);
-        // NEI's search widget position: centered (bottom of the screen) or right (under the item list, with the quantity
-        // field at its right end); both need the footer row under the list
-        final boolean searchBelow = !NEIConfig.SEARCH_CENTERED.getAsBoolean() && cols >= 3;
-        final int quantityH = (QuantityBar.enabled() || searchBelow) && cols >= 3 ? QuantityBar.H : 0;
-        ITEMS.layout(right, panelRight, 6 + itemPad[1], listBottom - quantityH);
+        ITEMS.layout(right, panelRight, 6 + itemPad[1], listBottom);
         final int listW = cols * ItemPanel.SLOT;
         final boolean quantityOn = QuantityBar.enabled() && cols >= 3;
         quantityShown = quantityOn && ITEMS.isVisible();
         if (searchBelow) {
             // NEI: the quantity field is the right 30% (at least 50 pixels), the search field the rest
             final int qw = quantityOn ? Math.max((int) (QuantityBar.H * 2.5f), (int) (listW * 0.3f)) : 0;
-            QUANTITY.layout(right + listW - qw, listBottom - QuantityBar.H, qw);
+            QUANTITY.layout(right + listW - qw, footerTop, qw);
             searchX = right;
-            searchY = listBottom - QuantityBar.H;
+            searchY = footerTop;
             searchW = listW - (quantityOn ? qw + 1 : 0);
         } else {
-            QUANTITY.layout(right, listBottom - QuantityBar.H, listW);
+            QUANTITY.layout(right, footerTop, listW);
             // NEI's search field: centered at the bottom, as wide as the window (at most 176) minus 4
             searchW = Math.min(screen.imageWidth, 176) - 4;
             searchX = (screen.width - searchW) / 2;
@@ -80,18 +85,25 @@ final class PanelLayout {
         // bookmarks: page row on top, grid fills the left edge, page ("namespace") row at the bottom; the wrench and
         // book buttons take the bottom left corner
         final int toolbar = Toolbar.bottom(screen.width, screen.imageWidth);
-        // the panel is the biggest rectangle of that edge that other mods' widgets leave free
+        // the panel keeps its whole edge; the slots under other mods' widgets stay empty (BookmarkPanel.maskSlots)
         final int bookTop = toolbar == 0 ? 6 : toolbar + 4;
         // NEI's world.panels.bookmarks: the edges moved in from the free area, as set in World > Panels Settings
-        final int[] bookPad = NEIConfig.PANEL_BOOKMARKS.pixels(Math.max(1, guiLeft - 10), Math.max(1, screen.height - BAR - 6 - bookTop));
-        final int[] book = GuiAreas.fit(4 + bookPad[0], bookTop + bookPad[1], Math.max(4 + bookPad[0] + ItemPanel.SLOT, guiLeft - 6 - bookPad[2]),
-                Math.max(bookTop + bookPad[1] + ItemPanel.SLOT, screen.height - BAR - 6 - bookPad[3]));
+        // the width is NEI's BookmarkPanel.calculateBounds: the free space left of the window (minus 2 pixels of padding on
+        // each side), cut to whole slots plus the group strip, starting 2 pixels from the screen edge
+        final int maxWidth = Math.max(1, (screen.width - 176) / 2 - 4);
+        final int maxHeight = Math.max(1, screen.height - 4);
+        final int[] bookPad = NEIConfig.PANEL_BOOKMARKS.pixels(maxWidth, maxHeight);
+        final int bookLeft = 2 + bookPad[0];
+        final int free = Math.min(guiLeft - 4 - bookPad[0], maxWidth - bookPad[0] - bookPad[2]) - BookmarkPanel.STRIP;
+        final int bookW = Math.max(BookmarkPanel.SLOT, free - free % BookmarkPanel.SLOT) + BookmarkPanel.STRIP;
+        final int[] book = { bookLeft, bookTop + bookPad[1], bookLeft + bookW, Math.max(bookTop + bookPad[1] + ItemPanel.SLOT, screen.height - 2 - bookPad[3]) };
         final int key = Objects.hash(guiLeft, screen.width, screen.height, toolbar, java.util.Arrays.hashCode(book));
         if (key != layoutKey) {
             layoutKey = key;
-            if (book == null) BOOKMARKS.layout(4, 4, bookTop, bookTop); // nothing free: hidden
-            else BOOKMARKS.layout(book[0], book[2], book[1], book[3]);
+            BOOKMARKS.layout(book[0], book[2], book[1], book[3]);
         }
+        // NEI: a panel that reaches the bottom row puts its page buttons right of the book button, in that row
+        BOOKMARKS.rowLeft(book[3] > screen.height - BAR - 2 ? 2 + BAR + 2 + BAR + 2 : 0);
 
         // subsets.widgetPosition off: the subsets button takes the left end of the search field
         final int sub = subsetsAtSearch(screen) ? BAR : 0;
@@ -152,11 +164,6 @@ final class PanelLayout {
 
     static boolean overBook(double mx, double my, int sh) {
         return Draw.in(mx, my, 2 + BAR + 2, sh - BAR - 2, BAR, BAR);
-    }
-
-    /** The presets button (NEI has it in its options screen; here it sits on the bottom bar as a "P"). */
-    static boolean overPresets(double mx, double my, int sh) {
-        return Draw.in(mx, my, 2 + 2 * (BAR + 2), sh - BAR - 2, BAR, BAR);
     }
 
     static ItemStack panelStackAt(double mx, double my) {

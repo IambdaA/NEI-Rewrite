@@ -102,8 +102,7 @@ public final class CreativePlus {
 
     /** Ctrl is read from GLFW because HotkeyHelp only hears keys while a container screen is open. */
     private static boolean ctrlDown() {
-        final long window = Minecraft.getInstance().getWindow().handle();
-        return org.lwjgl.glfw.GLFW.glfwGetKey(window, 341) == 1 || org.lwjgl.glfw.GLFW.glfwGetKey(window, 345) == 1;
+        return GLFW.isDown(GLFW.GLFW_KEY_LEFT_CONTROL) || GLFW.isDown(GLFW.GLFW_KEY_RIGHT_CONTROL);
     }
 
     /** NEI's {@code processCreativeCycling}: Ctrl + scroll with no screen open (it used to be a hotbar change). */
