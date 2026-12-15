@@ -267,7 +267,10 @@ public final class NEIJeiPlugin implements IModPlugin {
         // only after every plugin got it here
         RecipeSources.setNextTick(SOURCE, () -> {
             List<RecipeView> views = cache;
-            if (views == null) cache = views = read(runtime);
+            if (views == null) {
+                cache = views = read(runtime);
+                codechicken.nei.recipe.RecipeCache.writeLater(views);
+            }
             return views;
         }, true);
         RecipeSources.setGameIds(view -> lookups.gameIds().get(view));

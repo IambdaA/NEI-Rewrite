@@ -175,6 +175,7 @@
 <li><strong>World</strong>: Highlight Tooltips, <strong>Panels Settings</strong> (drag the edges of the bookmark and item panels), Presets List, the overlays and the mob overlay's range.</li>
 <li><strong>Commands</strong>: the command templates.</li>
 <li><strong>Tools &gt; Data Dumps</strong>: writes the items, blocks, potions, enchantments, biomes, the item panel (CSV, NBT, JSON or PNG icons) and the recipe types (CSV or JSON) to <code>dumps/</code>. All Handler Recipes writes every recipe as JSON lines (Combined or Separate per recipe type).</li>
+<li><strong>Tools &gt; Recipe Cache</strong> (off by default): saves the recipes NEI reads from JEI to <code>cache/nei/</code> in the game folder. When you join the same world again, recipe lookups and searches work from that file within seconds while JEI is still loading, and JEI's own recipes replace it when they are ready. A changed mod list, script or config file makes NEI ignore the file.</li>
 <li><strong>Report Issues</strong> (first page) opens the issue tracker.</li>
 <li>The field at the top of the settings screen narrows the list to the settings whose name or tooltip holds every word you type, from all pages.</li>
 <li><strong>Settings Code</strong> and <strong>Apply Code</strong> (first page) copy all your settings as one line of text that starts with <code>NEIR1-</code> and apply one from the clipboard. Settings a code has but this version doesn't are skipped, and numbers out of range are moved into range.</li>
