@@ -297,11 +297,11 @@ public final class BookmarkPanel {
         }
         if (button != 0) return false;
 
-        if (Draw.in(mx, my, x, top, BTN, BTN)) {
+        if (pageRowShown() && Draw.in(mx, my, x, top, BTN, BTN)) {
             changePage(-1);
             return true;
         }
-        if (Draw.in(mx, my, x + panelW() - BTN, top, BTN, BTN)) {
+        if (pageRowShown() && Draw.in(mx, my, x + panelW() - BTN, top, BTN, BTN)) {
             changePage(1);
             return true;
         }
@@ -318,6 +318,11 @@ public final class BookmarkPanel {
             return true;
         }
         return false;
+    }
+
+    /** NEI shows the page buttons and label only when the bookmark list has something in it. */
+    private boolean pageRowShown() {
+        return !Bookmarks.grid().isEmpty();
     }
 
     /**
@@ -564,16 +569,18 @@ public final class BookmarkPanel {
         final int page = page();
         updateDrag(my);
 
-        // page row
-        Draw.button(g, x, top, BTN, BTN, Draw.in(mx, my, x, top, BTN, BTN));
-        Draw.button(g, x + panelW() - BTN, top, BTN, BTN, Draw.in(mx, my, x + panelW() - BTN, top, BTN, BTN));
-        g.text(font, Component.literal("<"), x + 4, top + 3, 0xFFFFFFFF, false);
-        g.text(font, Component.literal(">"), x + panelW() - BTN + 5, top + 3, 0xFFFFFFFF, false);
-        final String pageText = (page + 1) + "/" + pageCount();
-        // as in NEI's getLabelText: the label gets green brackets while the default group is a crafting chain
-        final String label = Bookmarks.grid().group(BookmarkLayout.DEFAULT_GROUP).crafting
-                ? "\u00a72[\u00a7r" + pageText + "\u00a72]\u00a7r" : pageText;
-        g.text(font, Component.literal(label), x + (panelW() - font.width(label)) / 2, top + 3, 0xFFFFFFFF, true);
+        // page row: NEI adds it only when something is bookmarked
+        if (pageRowShown()) {
+            Draw.button(g, x, top, BTN, BTN, Draw.in(mx, my, x, top, BTN, BTN));
+            Draw.button(g, x + panelW() - BTN, top, BTN, BTN, Draw.in(mx, my, x + panelW() - BTN, top, BTN, BTN));
+            g.text(font, Component.literal("<"), x + 4, top + 3, 0xFFFFFFFF, false);
+            g.text(font, Component.literal(">"), x + panelW() - BTN + 5, top + 3, 0xFFFFFFFF, false);
+            final String pageText = (page + 1) + "/" + pageCount();
+            // as in NEI's getLabelText: the label gets green brackets while the default group is a crafting chain
+            final String label = Bookmarks.grid().group(BookmarkLayout.DEFAULT_GROUP).crafting
+                    ? "\u00a72[\u00a7r" + pageText + "\u00a72]\u00a7r" : pageText;
+            g.text(font, Component.literal(label), x + (panelW() - font.width(label)) / 2, top + 3, 0xFFFFFFFF, true);
+        }
 
         // namespace row
         if (nsVisible) {

@@ -77,9 +77,13 @@ public final class SearchParser {
     private record Provider(char prefix, int color, int modeIndex, Function<Predicate<String>, ItemFilter> make) {
 
         int mode(Settings s) {
+            if (modeIndex == PREFIX_ONLY) return PREFIX;
             return modeIndex < 0 ? ALWAYS : s.modes()[modeIndex];
         }
     }
+
+    /** A provider with no option: it searches only after its prefix. */
+    private static final int PREFIX_ONLY = -2;
 
     private static final int GREEN = 0x55FF55;
     private static final int GRAY = 0xAAAAAA;
@@ -103,9 +107,34 @@ public final class SearchParser {
             new Provider('%', DARK_PURPLE, 4, m -> {
                 final java.util.Set<ItemEntry> items = codechicken.nei.Subsets.entriesMatching(m);
                 return items::contains;
-            }));
+            }),
+            // GTNH's "=" chemical formula search, which GregTech adds there. Here: the formula a mod prints in an item's
+            // tooltip (GregTech Modern does), and the name or id of a JEI chemical (Mekanism's)
+            new Provider('=', GREEN, PREFIX_ONLY, m -> e -> e.formula().lines().anyMatch(m) || e.isChemical() && (m.test(e.name) || m.test(e.ingredientUid))));
 
     private static final ItemFilter NOTHING = e -> false;
+
+    /** A prefix the player can type, for the help tooltip: its character, colour and the language key of its meaning. */
+    public record PrefixHelp(char typed, int color, String key) {}
+
+    /** The prefixes the options currently allow, in GTNH's order (what the recipe search help lists). */
+    public static List<PrefixHelp> prefixHelp() {
+        final Settings st = Settings.current();
+        final List<PrefixHelp> out = new ArrayList<>();
+        for (Provider p : PREFIXED) {
+            if (p.mode(st) != PREFIX) continue;
+            final String key = switch (p.prefix()) {
+                case '@' -> "nei.recipe.filter_prefix_mod";
+                case '#' -> "nei.recipe.filter_prefix_tooltip";
+                case '&' -> "nei.recipe.filter_prefix_id";
+                case '$' -> "nei.recipe.filter_prefix_tag";
+                case '%' -> "nei.recipe.filter_prefix_subsets";
+                default -> "nei.recipe.filter_prefix_formula";
+            };
+            out.add(new PrefixHelp(st.typed(p.prefix()), p.color(), key));
+        }
+        return out;
+    }
 
     // ---- parsing entry points ----
 
