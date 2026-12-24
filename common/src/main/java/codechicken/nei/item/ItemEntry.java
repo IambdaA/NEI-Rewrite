@@ -45,6 +45,18 @@ public final class ItemEntry {
     private volatile String formula;
     private volatile List<String> tags;
 
+    private static final java.util.Map<String, String[]> MOD_NAMES = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static String[] modNamesOf(String modId) {
+        String[] pair = MOD_NAMES.get(modId);
+        if (pair == null) {
+            final String display = codechicken.nei.NotEnoughItems.platform().modName(modId);
+            pair = new String[] { display, display.toLowerCase(Locale.ROOT) };
+            MOD_NAMES.put(modId, pair);
+        }
+        return pair;
+    }
+
     public ItemEntry(ItemStack stack) {
         this.stack = stack;
         this.aliases = codechicken.nei.api.API.aliasesOf(stack);
@@ -52,11 +64,17 @@ public final class ItemEntry {
         this.numericId = registered >= 0 ? registered : Integer.MAX_VALUE / 2 + Math.floorMod(FluidDisplay.idOf(stack.getItem()).hashCode(), 100000);
         this.name = stack.getHoverName().getString().toLowerCase(Locale.ROOT);
 
-        this.modId = FluidDisplay.ownerNamespace(stack); // a fluid display item belongs to the fluid's mod
         this.registryId = FluidDisplay.idOf(stack);
         this.ingredientUid = IngredientCarrier.uidOf(stack);
-        this.modDisplay = codechicken.nei.NotEnoughItems.platform().modName(this.modId);
-        this.modName = this.modDisplay.toLowerCase(Locale.ROOT);
+        if (this.ingredientUid != null || FluidDisplay.is(stack)) {
+            this.modId = FluidDisplay.ownerNamespace(stack); // a fluid display item or carrier belongs to its own mod
+        } else {
+            final int colon = this.registryId.indexOf(':');
+            this.modId = colon > 0 ? this.registryId.substring(0, colon) : FluidDisplay.ownerNamespace(stack);
+        }
+        final String[] names = modNamesOf(this.modId);
+        this.modDisplay = names[0];
+        this.modName = names[1];
     }
 
     /** Set when a search asked for tooltip text that wasn't ready yet; {@link codechicken.nei.ItemList} then hurries. */
@@ -103,6 +121,30 @@ public final class ItemEntry {
         public java.util.stream.Stream<String> lines() {
             return text.isEmpty() ? java.util.stream.Stream.empty() : text.lines();
         }
+    }
+
+    /** True if any formula line matches, without allocating a wrapper or stream. */
+    public boolean formulaMatches(java.util.function.Predicate<String> matcher) {
+        String f = this.formula;
+        if (f == null) {
+            if (!Minecraft.getInstance().isSameThread()) {
+                tooltipMissed = true;
+                return false;
+            }
+            prepareTooltip();
+            f = this.formula;
+        }
+        if (f == null || f.isEmpty()) return false;
+        int start = 0;
+        final int len = f.length();
+        while (start < len) {
+            int nl = f.indexOf('\n', start);
+            if (nl < 0) nl = len;
+            final int end = nl > start && f.charAt(nl - 1) == '\r' ? nl - 1 : nl;
+            if (matcher.test(f.substring(start, end))) return true;
+            start = nl + 1;
+        }
+        return false;
     }
 
     /** A JEI chemical (measured in millibuckets, carried by a glass bottle), not a bee. */

@@ -116,6 +116,10 @@ final class SidebarMover {
     // The screen's own methods are protected before 1.21 and have other names in each loader's game files.
     private static final String[] REMOVE = { "removeWidget", "m_169411_", "method_37066" };
     private static final String[] ADD = { "addRenderableWidget", "m_142416_", "method_37063" };
+    private static java.lang.reflect.Method removeMethod;
+    private static java.lang.reflect.Method addMethod;
+    private static boolean removeLookedUp;
+    private static boolean addLookedUp;
 
     private static java.lang.reflect.Method screenMethod(String[] names) {
         for (String n : names) {
@@ -131,7 +135,11 @@ final class SidebarMover {
     }
 
     private static boolean detach(Screen screen, AbstractWidget w) {
-        final var m = screenMethod(REMOVE);
+        if (!removeLookedUp) {
+            removeMethod = screenMethod(REMOVE);
+            removeLookedUp = true;
+        }
+        final var m = removeMethod;
         if (m == null) {
             NotEnoughItems.LOGGER.warn("NEI cannot move FTB Library's sidebar buttons: Screen has no removeWidget here");
             return false;
@@ -147,7 +155,11 @@ final class SidebarMover {
     }
 
     private static void attach(Screen screen, AbstractWidget w) {
-        final var m = screenMethod(ADD);
+        if (!addLookedUp) {
+            addMethod = screenMethod(ADD);
+            addLookedUp = true;
+        }
+        final var m = addMethod;
         if (m == null) return;
         try {
             m.invoke(screen, w);
@@ -170,13 +182,18 @@ final class SidebarMover {
         }
     }
 
+    /** Whether the point is on the buttons' new place on this screen. */
+    static boolean over(Screen screen, double mx, double my) {
+        return moved && widget != null && widgetScreen == screen
+                && mx >= target[0] && my >= target[1] && mx < target[0] + target[2] && my < target[1] + target[3];
+    }
+
     /** A click on the buttons' new place goes to the widget; true when it took it. */
     static boolean click(ScreenEv event) {
         final Screen screen = event.getScreen();
-        if (!moved || widget == null || widgetScreen != screen) return false;
         final double mx = event.getMouseX();
         final double my = event.getMouseY();
-        if (mx < target[0] || my < target[1] || mx >= target[0] + target[2] || my >= target[1] + target[3]) return false;
+        if (!over(screen, mx, my)) return false;
         {
             final var m = event.getMouseButtonEvent();
             return widget.mouseClicked(new net.minecraft.client.input.MouseButtonEvent(mx - dx, my - dy, m.buttonInfo()), false) || true;

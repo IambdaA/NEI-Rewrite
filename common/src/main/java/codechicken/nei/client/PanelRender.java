@@ -27,11 +27,16 @@ final class PanelRender {
     /** Set when this frame's panels were already drawn by {@link #onBackground}. */
     private static boolean panelsDrawn;
 
-    /** The tree window covers the whole screen: skip drawing the container (and its slot tooltips) underneath. */
+    /**
+     * The recipe window and the tree window stand in for the inventory, as NEI's own screens do: the container is not drawn
+     * (nor its slot tooltips) while one is open.
+     */
     public static void onRenderPre(ScreenEv event) {
         // Cancelling Render.Pre skips drawing the screen itself.
         final Screen screen = event.getScreen();
-        if (active(screen) && treeFor(screen) != null) event.setCanceled(true);
+        if (active(screen) && (treeFor(screen) != null || overlayFor(screen) != null || presetsFor(screen) instanceof PresetsWindow)) {
+            event.setCanceled(true);
+        }
     }
 
     /** Once per frame before anything is drawn: lays the panels out and starts the frame's tooltip request. */
@@ -68,12 +73,54 @@ final class PanelRender {
         frameStart(screen, mx, my);
         ChainHighlight.draw(event.getGuiGraphics(), screen);
         drawPanels(event.getGuiGraphics(), mx, my, screen);
+        drawControls(event.getGuiGraphics(), mx, my, event.getPartialTick(), screen);
         zoom(event.getGuiGraphics(), mx, my, screen); // the free area beside the window: the screen's tooltips draw over it
         panelsDrawn = true;
     }
 
+    /** The utility buttons, the bar's buttons, the subsets button (its open menu is drawn last) and the search field. */
+    private static void drawControls(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int mx, int my, float partialTick, Screen screen) {
+        Toolbar.render(graphics, mx, my, (AbstractContainerScreen<?>) screen);
+        drawBar(graphics, mx, my, screen.height);
+        BarButtons.render(graphics, mx, my, screen);
+        if (!PanelLayout.subsetsShown((AbstractContainerScreen<?>) screen)) SubsetMenu.close();
+        else if (!SubsetMenu.isOpen()) drawSubsets(graphics, mx, my, screen);
+        if (!PanelLayout.searchVisible) return; // a tall window: no room for the centred field
+        // NEI's SearchField.getTextColour: red while the search leaves the item list empty
+        final boolean none = ItemList.getFiltered().isEmpty() && (!searchBox.getValue().isEmpty() || !NEIConfig.SEARCH_HIDE_UNTIL.getAsBoolean());
+        searchBox.setTextColor(searchBox.isFocused() ? none ? 0xFFCC3300 : 0xFFE0E0E0 : none ? 0xFF993300 : 0xFF909090);
+        searchBox.extractRenderState(graphics);
+        fieldBorder(graphics, searchBox);
+        InventorySearch.drawFrame(graphics, searchBox.getX() + 1 - FIELD_EDGE, searchBox.getY() + 1 - FIELD_EDGE,
+                searchBox.getWidth() - 2 + 2 * FIELD_EDGE, searchBox.getHeight() - 2 + 2 * FIELD_EDGE);
+    }
+
+    /** How far outside its bounds a text field's border is: 1.20.1 draws it around the field, later versions inside. */
+    private static final int FIELD_EDGE = PanelLayout.SEARCH_INSET - 1;
+
+    /** NEI's text fields keep their grey border while focused, where the game's turns white. */
+    static void fieldBorder(net.minecraft.client.gui.GuiGraphicsExtractor g, net.minecraft.client.gui.components.EditBox box) {
+        final int x = box.getX() - FIELD_EDGE;
+        final int y = box.getY() - FIELD_EDGE;
+        final int w = box.getWidth() + 2 * FIELD_EDGE;
+        final int h = box.getHeight() + 2 * FIELD_EDGE;
+        g.fill(x, y, x + w, y + 1, 0xFFA0A0A0);
+        g.fill(x, y + h - 1, x + w, y + h, 0xFFA0A0A0);
+        g.fill(x, y + 1, x + 1, y + h - 1, 0xFFA0A0A0);
+        g.fill(x + w - 1, y + 1, x + w, y + h - 1, 0xFFA0A0A0);
+    }
+
+    private static void drawSubsets(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int mx, int my, Screen screen) {
+        SubsetMenu.render(graphics, mx, my, screen.width, screen.height, !PanelLayout.subsetsAtSearch((AbstractContainerScreen<?>) screen),
+                searchX, searchY, BAR);
+    }
+
     private static void zoom(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int mx, int my, Screen screen) {
         final var container = (AbstractContainerScreen<?>) screen;
+        if (ApiHooks.zoomOff(screen)) {
+            ItemZoom.none();
+            return;
+        }
         ItemZoom.update(container, NEIConfig.ZOOM_NEI_ONLY.getAsBoolean() ? PanelLayout.panelStackAt(mx, my) : PanelLayout.hoveredStack(screen), mx,
                 bookmarksVisible() && BOOKMARKS.isVisible() ? Bookmarks.grid().size() : 0,
                 ITEMS.isVisible() ? ItemList.getFiltered().size() : 0);
@@ -140,6 +187,7 @@ final class PanelRender {
 
     /** True while the Alt help box stands in for vanilla's slot tooltip, which the loader glue then drops. */
     public static boolean suppressVanillaTooltip() {
+        if (ItemTooltip.drawingPage()) return false; // a recipe page's own tooltip, drawn by its category
         final Screen screen = Screens.current();
         // a window over the screen (recipes, crafting tree, presets) hides the slots under it, and their tooltips too
         return screen != null && (overlayFor(screen) != null || treeFor(screen) != null || presetsFor(screen) != null
@@ -157,7 +205,6 @@ final class PanelRender {
         final int mx = (int) event.getMouseX();
         final int my = (int) event.getMouseY();
         if (!early) frameStart(screen, mx, my);
-        SidebarMover.draw(screen, graphics, mx, my, event.getPartialTick()); // other mods' sidebar buttons, moved beside the inventory
 
         final RecipeOverlay open = overlayFor(screen);
         final CraftingTreeOverlay treeWindow = treeFor(screen);
@@ -178,26 +225,28 @@ final class PanelRender {
         final ModalWindow modalWindow = presetsFor(screen);
         if (modalWindow != null) {
             ItemZoom.reset();
+            if (modalWindow instanceof PresetsWindow) { // the inventory was not drawn: dim the world behind, as vanilla does
+                graphics.fillGradient(0, 0, screen.width, screen.height, 0xC0101010, 0xD0101010);
+            }
             modalWindow.render(graphics, mx, my, screen.width, screen.height);
             ItemDrag.render(graphics, mx, my);
             ItemTooltip.flush(graphics, mx, my, screen.width, screen.height);
             return;
         }
 
+        // The screen was not drawn, its background included: vanilla's dimming of the world goes behind the recipe window
+        if (open != null) {
+            graphics.fillGradient(0, 0, screen.width, screen.height, 0xC0101010, 0xD0101010);
+        }
+
+        SidebarMover.draw(screen, graphics, mx, my, event.getPartialTick()); // other mods' sidebar buttons, moved beside the inventory
+
         if (!early) {
-            if (open != null) graphics.fill(0, 0, screen.width, screen.height, 0x90000000); // dim the inventory
             drawPanels(graphics, mx, my, screen);
+            drawControls(graphics, mx, my, event.getPartialTick(), screen);
         }
+        if (SubsetMenu.isOpen()) drawSubsets(graphics, mx, my, screen); // over the screen's slots
         if (bookmarksVisible()) BOOKMARKS.renderDragged(graphics, mx, my); // the dragged slots go over everything
-        Toolbar.render(graphics, mx, my, (AbstractContainerScreen<?>) screen);
-        drawBar(graphics, mx, my, screen.height);
-        if (PanelLayout.subsetsShown((AbstractContainerScreen<?>) screen)) {
-            final var container = (AbstractContainerScreen<?>) screen;
-            SubsetMenu.render(graphics, mx, my, screen.width, screen.height, !PanelLayout.subsetsAtSearch(container),
-                    searchX, searchY, BAR);
-        }
-        else SubsetMenu.close();
-        searchBox.extractRenderState(graphics);
 
         if (open != null) {
             open.render(graphics, mx, my, screen.width, screen.height);
@@ -219,6 +268,8 @@ final class PanelRender {
         // there too, under the screen's own slot tooltips.
         if (!early) zoom(graphics, mx, my, screen);
 
+        // a stack held on the cursor stays visible, as on NEI's recipe screen (the hidden container draws it otherwise)
+        if (open != null) ItemDrag.drawStack(graphics, ((AbstractContainerScreen<?>) screen).getMenu().getCarried(), mx, my);
         ItemDrag.render(graphics, mx, my); // a dragged stack is over the windows, under the tooltip
         // the tooltip goes last so nothing paints over it
         ItemTooltip.flush(graphics, mx, my, screen.width, screen.height);

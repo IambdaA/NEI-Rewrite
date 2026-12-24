@@ -25,7 +25,6 @@ import net.neoforged.neoforge.client.event.RecipesReceivedEvent;
 import net.neoforged.neoforge.client.event.RegisterClientCommandsEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.RenderFrameEvent;
-import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderTooltipEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.common.NeoForge;
@@ -68,6 +67,7 @@ public final class NeoForgeClient {
             }
         });
         bus.addListener((ScreenEvent.Render.Background e) -> ClientHooks.renderBackground(e.getScreen(), e.getGuiGraphics()));
+        bus.addListener((ScreenEvent.Render.Foreground e) -> ClientHooks.renderSlots(e.getScreen(), e.getGuiGraphics()));
         // one tooltip, as in NEI: while the Alt hotkey box is up it replaces vanilla's tooltip for the slot (as JEI does for its own)
         bus.addListener(EventPriority.HIGHEST, (RenderTooltipEvent.GatherComponents e) -> {
             if (ClientHooks.suppressVanillaTooltip()) e.setCanceled(true);
@@ -97,7 +97,30 @@ public final class NeoForgeClient {
         bus.addListener((InputEvent.MouseScrollingEvent e) -> {
             if (Screens.current() == null && ClientHooks.worldScroll(e.getScrollDeltaY())) e.setCanceled(true);
         });
-        bus.addListener((RenderGuiEvent.Post e) -> ClientHooks.hud(e.getGuiGraphics()));
+        addHudListener(bus);
         bus.addListener((RenderFrameEvent.Post e) -> ClientHooks.frameDone());
+    }
+
+    /** NeoForge 26.4.0.9 renamed RenderGuiEvent to RenderHudEvent, so the event is looked up by name to work with both. */
+    private static void addHudListener(IEventBus bus) {
+        ReflectiveOperationException missing = null;
+        for (final String name : new String[] { "RenderHudEvent", "RenderGuiEvent" }) {
+            try {
+                final var event = Class.forName("net.neoforged.neoforge.client.event." + name + "$Post")
+                        .asSubclass(net.neoforged.bus.api.Event.class);
+                final var graphics = event.getMethod("getGuiGraphics");
+                bus.addListener(event, e -> {
+                    try {
+                        ClientHooks.hud((net.minecraft.client.gui.GuiGraphicsExtractor) graphics.invoke(e));
+                    } catch (ReflectiveOperationException x) {
+                        throw new IllegalStateException(x);
+                    }
+                });
+                return;
+            } catch (ReflectiveOperationException x) {
+                missing = x;
+            }
+        }
+        codechicken.nei.NotEnoughItems.LOGGER.warn("NEI found no NeoForge event for drawing over the world", missing);
     }
 }

@@ -29,6 +29,25 @@ final class Tex {
     static final Identifier BUTTON = sheet("button");
     static final Identifier ICON_SEARCH = sheet("icon_search");
     static final Identifier TAB = sheet("tab");
+    static final Identifier SCROLL_V = sheet("scroll_v");
+    static final Identifier BUTTON_SLATE = sheet("button_slate");
+
+    private static long slateChecked;
+    private static boolean slateFound;
+
+    /**
+     * Whether {@code button_slate.png} can be read from the resource manager (our own file, or a resource pack's
+     * replacement). Looked up at most once a second, so a pack change shows up without a listener on every loader.
+     */
+    static boolean slateAvailable() {
+        final long now = System.nanoTime();
+        if (now - slateChecked > 1_000_000_000L || slateChecked == 0L) {
+            slateChecked = now;
+            slateFound = net.minecraft.client.Minecraft.getInstance().getResourceManager().getResource(BUTTON_SLATE)
+                    .isPresent();
+        }
+        return slateFound;
+    }
 
     private Tex() {}
 
@@ -42,10 +61,22 @@ final class Tex {
         g.blit(RenderPipelines.GUI_TEXTURED, tex, x, y, (float) u, (float) v, w, h, texW, texH);
     }
 
+    /** {@link #blit} in a colour (ARGB) the texture is multiplied with. */
+    static void blitTinted(GuiGraphicsExtractor g, Identifier tex, int texW, int texH, int x, int y, int u, int v, int w,
+            int h, int argb) {
+        g.blit(RenderPipelines.GUI_TEXTURED, tex, x, y, (float) u, (float) v, w, h, texW, texH, argb);
+    }
+
     /** Draws the {@code uw x vh} part of a sheet at {@code (u, v)} scaled to {@code w x h} (GTNH's sprites are 2x). */
     static void blitScaled(GuiGraphicsExtractor g, Identifier tex, int texW, int texH, int x, int y, int w, int h, int u,
             int v, int uw, int vh) {
         g.blit(RenderPipelines.GUI_TEXTURED, tex, x, y, (float) u, (float) v, w, h, uw, vh, texW, texH);
+    }
+
+    /** {@link #blitScaled} in a colour (ARGB) the texture is multiplied with. */
+    static void blitScaledTinted(GuiGraphicsExtractor g, Identifier tex, int texW, int texH, int x, int y, int w, int h, int u,
+            int v, int uw, int vh, int argb) {
+        g.blit(RenderPipelines.GUI_TEXTURED, tex, x, y, (float) u, (float) v, w, h, uw, vh, texW, texH, argb);
     }
 
     /**

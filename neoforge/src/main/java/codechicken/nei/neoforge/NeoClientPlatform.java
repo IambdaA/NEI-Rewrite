@@ -40,6 +40,26 @@ public final class NeoClientPlatform implements ClientPlatform {
     @Override
     public int fluidColor(Fluid fluid, FluidModel model) {
         final FluidTintSource tint = model.fluidTintSource();
-        return tint == null ? 0xFFFFFFFF : tint.colorAsStack(new FluidStack(fluid, 1000));
+        if (tint == null) return 0xFFFFFFFF;
+        try {
+            if (COLOR_AS_STACK != null) return (int) COLOR_AS_STACK.invoke(tint, new FluidStack(fluid, 1000));
+        } catch (ReflectiveOperationException | IllegalArgumentException e) {
+            // the plain color below
+        }
+        return tint.color(fluid.defaultFluidState());
+    }
+
+    /** Looked up by name: NeoForge 26.4 betas after 26.4.0.9 changed the type of its parameter. */
+    private static final java.lang.reflect.Method COLOR_AS_STACK = java.util.Arrays.stream(FluidTintSource.class.getMethods())
+            .filter(m -> m.getName().equals("colorAsStack") && m.getParameterCount() == 1).findFirst().orElse(null);
+
+    @Override
+    public void fillCreativeSearch(net.minecraft.client.multiplayer.SessionSearchTrees trees, net.minecraft.core.HolderLookup.Provider holders) {
+        for (var tab : net.minecraft.world.item.CreativeModeTabs.allTabs()) {
+            if (!tab.hasSearchBar()) continue;
+            final var stacks = java.util.List.copyOf(tab.getDisplayItems());
+            trees.updateCreativeTooltips(holders, stacks, net.neoforged.neoforge.client.CreativeModeTabSearchRegistry.getNameSearchKey(tab));
+            trees.updateCreativeTags(stacks, net.neoforged.neoforge.client.CreativeModeTabSearchRegistry.getTagSearchKey(tab));
+        }
     }
 }

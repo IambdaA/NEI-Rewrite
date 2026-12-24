@@ -1,5 +1,73 @@
 # Changelog
 
+## 1.5.0
+
+- The recipe window now replaces the inventory screen, as in GTNH's NEI. It used to be drawn over the dimmed inventory. While it is open the inventory's slot keys do nothing, and the inventory key takes you back to the inventory, as Escape does.
+- Item tooltips no longer end with the mod's name in blue, because GTNH's NEI doesn't add it. A mod that adds it itself still does.
+- While you hold Alt, the list of keys now appears inside the item's tooltip, as in GTNH's NEI, instead of in a box of its own.
+- The page arrows of the item panel, the bookmarks and the recipe window now wrap round, so the last page leads back to the first. With only one page they are greyed out. On the item panel and the bookmarks, a right click on an arrow jumps to the first or last page.
+- Every recipe now has a "+" button, greyed out when it can't be used. Its "Recipe Overlay" tooltip says when the crafting grid doesn't fit and lists the ingredients you are missing.
+- The furnace recipe tab is now titled "Smelting", shapeless recipes fill the grid in the same order as in GTNH's NEI, and the line between the recipes on a page is gone.
+- The search box now looks like GTNH's, with a grey border and a "Search..." hint. Its text turns red when nothing matches.
+- The item panel now sits against the right edge of the screen and a little higher, with as many columns as GTNH's and larger page buttons.
+- The item subset menus now have GTNH's dark background, centred names and a scrollbar you can drag.
+- The buttons on the crafting tree's title bar are now Minecraft's own, so a resource pack restyles them.
+- On a screen so tall that the centred search box would cover its bottom row, such as a large chest at a large GUI scale, NEI now hides the box, as GTNH's does.
+- The item preset screens now fill the whole screen, as GTNH's do.
+- The marks shown when you hold the mouse over "+" are now ticks and crosses by default, as in GTNH's NEI. A third choice, JEI, turns only the missing slots red. If you already have a settings file, your current choice stays.
+- Fixed a crash when a world closed while a recipe window was open on a mod's JEI page (`Jei Runtime has not been created yet`).
+- Fixed a NeoForge dedicated server not starting when NEI Rewrite was in its mods folder (`NoClassDefFoundError: net/minecraft/client/multiplayer/ClientLevel`).
+- The crafting tree now remembers its toolbar after a restart: whether it counts your inventory, what is collapsed, and which totals show. As in GTNH's NEI, every bookmark group shares these.
+- With your inventory counted, the crafting tree now counts a filled bucket as 1000 mB of its fluid. A lava bucket used to leave the lava listed as missing.
+- Fixed pasting a settings code, which reset the search modes (mod name, tooltip, ID, tag, subset and space) to their defaults for the chosen Search Format.
+- A resource pack can now restyle NEI's slate buttons (UI Style: NTNH-Approximate) by replacing `assets/notenoughitems/textures/gui/button_slate.png`. The file is 12 x 36 pixels: three 12 x 12 frames for disabled, normal and mouse over.
+- The item panel shows a loading bar while the item list is still being made, so it no longer looks empty or broken. Opening an inventory early no longer freezes the game: NEI keeps building the list in small parts while the screen is open. The new option "Load the item list before the world opens" (off by default) makes it during world loading instead, which makes the world take longer to open.
+- The crafting chain now counts an ingredient that stays in the machine once for the recipe instead of once per craft. This covers GregTech's programmed circuits and the other inputs GregTech does not consume, and the tool or wax block a Create deployer recipe keeps. Ten crafts of a GregTech assembler recipe ask for one circuit, not ten. Recipes you bookmarked before this change keep their old amounts until you bookmark them again.
+- In a crafting chain or crafting tree, a recipe now supplies a slot that accepts several items even when the slot shows another one of them, as in NEI: a birch planks recipe feeds a chest drawn with oak planks. Before, the chain asked for the oak planks and counted the birch recipe on its own.
+- A recipe's bookmark no longer counts an item twice when one of its slots takes only that item and another takes it among others. A recipe with a birch planks slot and an any planks slot (shown as oak) asked for three planks and uses two. Bookmark it again to get the right amounts.
+- Recipes now carry the exact chance of each result and which inputs a craft uses up. NEI reads them from GregTech and Create directly, and from the tooltip's percentage for other JEI recipes when it has one. Mods can supply the same facts for their own recipes with `API.addRecipeFactsProvider`, and `RecipeInfo` returns them as `inputFacts` and `outputFacts`. The recipe data dump writes `chance` and `notConsumed`. Chanced results are still left out of the chain, as before. `-Dnei.recipeFacts=false` switches the new readers off.
+- Added a Light Recipe Read option (Tools, off by default, experimental). NEI reads JEI's recipes without building JEI's full layout for each one, and JEI builds that layout only when a recipe is drawn. GregTech CEu recipes are read straight from the recipe. A category the shortcut can't read exactly falls back to the old way. In All the Mods 9 Expert the recipe read took about 7.6 seconds instead of 9.2.
+- Mods can now work with NEI's screens through `codechicken.nei.api.API`: the hovered item and panel, opening recipes by item or by saved recipe id, a button on every recipe, a search prefix of their own, read-only bookmark groups, and listeners for search, hover and bookmark changes. Calls that JEI's runtime already offers still work through JEI.
+- Mods that ask JEI what ingredient is under the mouse on any screen now get the item NEI's panels, recipe window or crafting tree shows there.
+- After you join a world, NEI builds its item list a few milliseconds per tick, creative tabs included. It used to build the whole list the first time you opened an inventory. In Mystic's Monstrosity (1,813 mods, 204,000 items) the list is about 6 seconds of work, now spread over the first half minute in the world.
+- Without JEI installed, NEI remembers how long each mod's JEI plugin took to register its recipes and starts the slowest ones first at the next launch. The times are kept in `config/notenoughitems-jei-plugin-times.txt`.
+- Recipe pages drawn by JEI categories now sit where GTNH's NEI puts a handler's page: 11 pixels higher, and a page as wide as the window 2 pixels further left.
+- JEI categories get mouse clicks and key presses over their recipes, so clickable arrows and buttons inside a recipe work. The lines a category adds to a slot's tooltip now show too.
+- When a mod asks to show certain recipes, NEI shows those and no longer the whole category. Recipes a mod adds or hides while the game runs now appear or disappear in NEI, except that vanilla recipes (crafting, smelting and the like) can't be hidden this way.
+- Mods can add their own lines to the tooltips NEI draws with `API.addTooltipLines`, and close the recipe window with `API.closeRecipes`.
+- Mods can mark a recipe's ingredients while the mouse is on its "+", for example the ones a storage network can craft, with `API.addSlotMarks`.
+- A mod's recipe page can ask JEI for the recipe and uses keys and gets NEI's own keys, so pressing R or U over a mod's own spot on the page works there.
+- Crafting, smelting, smithing and stonecutter recipes now sit where GTNH's NEI puts them in the recipe window: the crafting grid is 15 pixels further right, the result 19, and the first recipe starts 13 pixels higher with 65 pixels per recipe. The arrow has the vanilla shape. Recipes other mods draw through NEI use the same layout and have the vanilla screen's grey background.
+- Recipe pages of JEI categories now know what you looked up, as in JEI: a slot that accepts the item you pressed R or U on shows that item instead of cycling, and a page can narrow its other slots to match.
+- Mods can ask with `API.isWindowOpen` whether NEI's presets window, its enchantment or potion creator or its subsets menu is open.
+- Mods that read keys or clicks before NEI can ask `API.isTyping` and `API.takesClick` whether NEI is about to use them.
+- Mods can add a button to the bar at the bottom left, right of the bookmarks button (`API.addBarButton`, with a picture of up to 20 x 20), take a click on an item in NEI's panels before NEI gives the item or opens its recipes (`API.addItemClick`), and ask whether an item is one of your favorites (`API.isFavorite`).
+- A JEI category that clears a slot's tooltip and writes its own now gets exactly its own lines, as in JEI. It can also leave out the amount NEI draws on a fluid slot, with a slot name that ends in `nei:no_amount`.
+- Buttons that mods add to recipes can show a tinted texture instead of an item, and can be disabled.
+- The marks for missing and present ingredients now show over the whole "+" button. Before, only its left part reacted, and so did a strip beside it.
+- A recipe page taller than the recipe window can now be scrolled to its end with the mouse wheel or a scroll bar, which has GTNH's look and place. Before, the bottom of such a page was cut off. The infinite list uses the same scroll bar.
+- R and U now find the ingredients a JEI recipe page has but doesn't show, as in JEI.
+- Long item tooltips are no longer covered by NEI's buttons and search field.
+- A JEI category's own tooltip, for example over its arrow, now shows in the recipe window.
+- NEI's bookmark panel leaves clicks alone in the screen areas that other mods keep free, as the item panel already did.
+- Fixed clicks on the game's recipe book doing nothing where NEI's bookmark panel lies in the same place. This works with and without JEI.
+- Fixed the creative inventory's search finding nothing when NEI had built the creative tabs first.
+- Fixed the recipe window closing right away in creative mode when a mod opened it with no screen open.
+- JEI looks every ingredient up in its list of hidden ones while it loads, and builds two ids per ingredient to do it. While nothing is hidden, NEI answers without building them.
+- Double click the search field to search the open container: every slot whose item doesn't match goes dark, and the field gets a yellow frame. Another double click ends it. Each world remembers it, as in NEI.
+- Chinese item names can be found by typing pinyin without tones, whole syllables or only their first letters. Pinyin Search (Inventory > Search) is on by itself when the game's language is Chinese.
+- With Polymorph or Polymorph+ installed, the `+` also picks the recipe it filled in, so the grid makes the item you were looking at when several recipes share its ingredients. Autocrafting and the fill key do the same.
+- The totals of a crafting chain in the bookmark panel, and the key that gives you what is missing, now count what lies in the open chest or other container too. The crafting tree already did.
+- The recipe, usage and bookmark keys work over items that a mod draws on its own screen outside the slots, when the mod tells JEI about them.
+- More calls for mods in `codechicken.nei.api.API`: recipe tab order, chain math with extra stock, items a mod holds for the player, the open crafting tree, the pull key, the inventory search, chat links, data dumps, the Alt key list, whether NEI covers a point, and others. `docs/api.md` describes them.
+- Bookmarked items can be pulled out of a storage network, as they can out of a chest: open an AE2, Refined Storage or Tom's Simple Storage terminal and use the **P** button or **V**. From an AE2 terminal this is what NEI does in GTNH.
+- With a Refined Storage or Tom's Simple Storage terminal open, NEI's search and the terminal's stay in step and **T** types an item's name into it, as with an AE2 terminal. Autocrafting also works at a Refined Storage crafting terminal.
+- Mods can hear when NEI gives you an item, when you copy one with a middle click and when you mark or unmark a favorite (`API.onItemAction`), and draw their own effect over a bookmark you just added (`API.addBookmarkEffect`).
+- Mods can declare the crafting grid of their own menus (`API.addCraftingGrid`), and NEI also finds a grid a mod registered with JEI. In such a menu the recipe's "+" marks what you have, the faded view in the grid works with its options, and Shift + C autocrafts when NEI knows the result slot.
+- Removed the *Ghost Items on the + Button* option. The recipe window covers the crafting grid it drew on.
+- NEI works with NeoForge 26.4.0.9 and newer. NeoForge renamed an event and changed a fluid color method there, and 1.4.2 can't find either. The JEI library NEI carries is adapted too.
+- NEI Rewrite now has a partial Simplified Chinese translation, taken from the one beipuo wrote for NEI features for JEI. Texts it doesn't cover are still in English.
+
 ## 1.4.2
 
 - Added a Recipe Cache option (Tools, off by default). NEI keeps the recipes it read from JEI in a file in the game folder, and when you join the same world again, recipe lookups and searches work within seconds while JEI is still loading. In All the Mods 9 Expert that is about 12 seconds after joining instead of 40. JEI's own recipes replace the file's when they are ready, and a changed mod list, script or config file makes NEI ignore it.

@@ -13,18 +13,16 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.input.MouseButtonEvent;
 
 /**
- * NeoForge's cancellable {@code ScreenEvent.Render.Pre} (lets NEI's tree window replace the screen) and the "after the
- * screen's own click" part of {@code MouseButtonPressed.Post}; Fabric has neither.
+ * NeoForge's {@code ScreenEvent.Render.Foreground} (after the slots) and the "after the screen's own click" part of
+ * {@code MouseButtonPressed.Post}; Fabric has neither.
  */
 @Mixin(AbstractContainerScreen.class)
 public abstract class ContainerScreenMixin {
 
-    @Inject(method = "extractRenderState", at = @At("HEAD"), cancellable = true)
-    private void nei$renderPre(GuiGraphicsExtractor graphics, CallbackInfo ci) {
-        final int mouseX = graphics.mouseX();
-        final int mouseY = graphics.mouseY();
-        final float partialTick = graphics.partialTicks();
-        if (ClientHooks.renderPre((Screen) (Object) this, graphics, mouseX, mouseY, partialTick)) ci.cancel();
+    // Not in extractRenderState: screens with a recipe book (the inventory, the crafting table) replace that method.
+    @Inject(method = "extractContents", at = @At("TAIL"))
+    private void nei$slotsDrawn(GuiGraphicsExtractor graphics, CallbackInfo ci) {
+        ClientHooks.renderSlots((Screen) (Object) this, graphics);
     }
 
     @Inject(method = "mouseClicked", at = @At("RETURN"))

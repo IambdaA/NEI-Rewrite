@@ -239,9 +239,12 @@ final class Expect {
                 if (s instanceof net.minecraft.client.gui.screens.inventory.MerchantScreen) return "merchant";
                 if (s instanceof net.minecraft.client.gui.screens.inventory.ContainerScreen) return "chest";
                 if (s instanceof net.minecraft.client.gui.screens.inventory.CraftingScreen) return "crafting";
-                if (s.getClass().getName().startsWith("codechicken.")) return s.getClass().getSimpleName();
+                if (s.getClass().getName().startsWith("codechicken.") && !s.getClass().isAnonymousClass()) return s.getClass().getSimpleName();
                 if (s instanceof AbstractContainerScreen<?>) return "container";
                 return "other";
+            }
+            case "creativesearch" -> { // how many items the creative inventory's own search finds for "iron" (1.20.1 builds it with its tabs)
+                return String.valueOf(mc.getConnection().searchTrees().creativeNameSearch().search("iron").size());
             }
             case "menuslots" -> { // the items in the open container's own slots (not the player's), e.g. a mod's ghost slots
                 if (!(screen.get() instanceof AbstractContainerScreen<?> container)) return "none";
@@ -404,6 +407,10 @@ final class Expect {
                 }
                 if (what.startsWith("jei:")) { // what JEI's runtime answers a mod (the driver's JEI plugin asks; see JeiProbe)
                     return String.valueOf(Class.forName("codechicken.nei.smoketest.JeiProbe").getMethod("probe", String.class)
+                            .invoke(null, what.substring(4)));
+                }
+                if (what.startsWith("api:")) { // what a mod using NEI's public API reads (the driver calls it; see ApiProbe)
+                    return String.valueOf(Class.forName("codechicken.nei.smoketest.ApiProbe").getMethod("probe", String.class)
                             .invoke(null, what.substring(4)));
                 }
                 if (what.startsWith("file:")) return String.valueOf(Files.exists(Path.of(what.substring(5))));

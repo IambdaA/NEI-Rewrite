@@ -51,12 +51,15 @@ import net.minecraft.world.item.ItemStack;
  */
 public final class RecipeOverlay {
 
-    private static final int W = 176;
-    private static final int HEAD = 44;
-    private static final int CELL_H = 62;
-    private static final int GRID_X = 14;
+    static final int W = 176;
+    private static final int HEAD = 31;
+    /** {@link #HEAD} on a tab of JEI's recipes. With JEI's border (4) their contents begin where a GTNH handler page with a yShift of 6 does. */
+    private static final int JEI_HEAD = 33;
+    private static final int CELL_H = RecipeGrid.HEIGHT;
     /** NEI's {@code GuiRecipeButton.BUTTON_WIDTH / BUTTON_HEIGHT}. */
     private static final int BTN = 12;
+    /** Where GTNH puts the heart on a recipe of this height (RecipeWidget.layoutButtons: from the bottom up, 6 px clear); the "+" is under it. */
+    private static final int HEART_Y = CELL_H - 6 - 2 * BTN - 2;
     private static final int NAV_W = 12; // GTNH's NavigationBar: 12 x 12 buttons, 2 px from the title plate
     private static final int NAV_GAP = 2;
     private static final int NAV_H = 12;
@@ -119,7 +122,7 @@ public final class RecipeOverlay {
     private static final Identifier CREATIVE_TAB_OFF = Identifier.withDefaultNamespace("container/creative_inventory/tab_top_unselected_2");
 
     /** One step of the window's history: an item's recipes or uses, or ({@code fixed} not null) a recipe types view. */
-    private record Nav(Item item, boolean uses, ItemStack focus, List<RecipeView> fixed) {}
+    private record Nav(Item item, boolean uses, ItemStack focus, List<RecipeView> fixed, ItemStack pageStack, boolean pageUses) {}
 
     /**
      * The stack a lookup was asked for. Some mods (NTM's fluid icons) use ONE item for many things and tell them apart by a
@@ -144,6 +147,9 @@ public final class RecipeOverlay {
         return pendingFocus;
     }
     private ItemStack focus = ItemStack.EMPTY;
+    /** What JEI categories are told the page was opened for ({@link RecipeView.Drawn#focus}): the stack, empty for none, and its side. */
+    private ItemStack pageStack = ItemStack.EMPTY;
+    private boolean pageUses;
 
     public static void focusNext(ItemStack stack) {
         pendingFocus = stack == null ? ItemStack.EMPTY : stack;
@@ -175,6 +181,10 @@ public final class RecipeOverlay {
             if (s.output() == uses) continue;
             for (ItemStack o : s.options()) if (covers(o, focus)) return true;
         }
+        for (SlotView s : view.unseen()) {
+            if (s.output() == uses) continue;
+            for (ItemStack o : s.options()) if (covers(o, focus)) return true;
+        }
         return false;
     }
 
@@ -187,7 +197,11 @@ public final class RecipeOverlay {
 
     private record Heart(int x, int y, RecipeView view) {}
 
-    private record Plus(int x, int y, RecipeView view) {}
+    /** A "+" drawn this frame; {@code usable} is false for a greyed one. */
+    private record Plus(int x, int y, RecipeView view, boolean usable) {}
+
+    /** A button a mod added with {@code API.addRecipeButton}, as drawn this frame. */
+    private record ApiBtn(int x, int y, codechicken.nei.api.RecipeButton button, codechicken.nei.api.RecipeInfo info) {}
 
     private final Screen screen;
     private final Deque<Nav> history = new ArrayDeque<>();
@@ -219,6 +233,10 @@ public final class RecipeOverlay {
     private final List<Hit> slotHits = new ArrayList<>();
     private final List<Heart> heartHits = new ArrayList<>();
     private final List<Plus> plusHits = new ArrayList<>();
+    private final List<ApiBtn> apiHits = new ArrayList<>();
+    /** The recipes drawn in the last frame, for {@code API.getVisibleRecipes}. */
+    private final List<RecipeView> visibleViews = new ArrayList<>();
+    private ApiBtn hoveredApi;
 
     // result of the last '+' transfer: which ingredients were missing, and a message, both shown for a few seconds
     private RecipeView missingView;
@@ -238,22 +256,36 @@ public final class RecipeOverlay {
     private RecipeView prevChoiceView;
     private String choice;
     private boolean hoveredPick;
-    /** The crafting recipe whose "+" the mouse is on: its ingredients show as ghost items in the grid. */
-    private RecipeView ghostView;
+    /** The tooltip of the "+" under the mouse, if any. */
+    private ItemTooltip.Overlay hoveredPlus;
+    /** What the player lacks for each recipe on screen, looked up a few times a second (see {@link #missingItems}). */
+    private final java.util.Map<RecipeView, List<ItemStack>> missingCache = new java.util.IdentityHashMap<>();
+    private long missingAt;
 
-    // NEI's infinite scroll: every recipe of the type in one list, moved by this many pixels
+    // NEI's infinite scroll, or a page taller than the window: the recipes are moved up by this many pixels
     private int scrollPx;
+    /** GTNH's GuiRecipe#fitWindow: beside a scroll bar the window is wider and centred again; the title row, page row and tabs stay. */
+    private int frameLeft;
+    private int frameW = W;
+    /** Where on the thumb the mouse took hold of the recipe list's scroll bar. */
+    private float grab;
     private int areaTop;
     private int areaBottom;
     // the Scroll mode of the machines column: how far it is scrolled, and where it was drawn
     private int catScroll;
     private int catX, catY, catW, catH, catContent;
-    /** The scroll bar being dragged: 0 none, 1 the infinite list's, 2 the machines column's. */
+    /** The scroll bar being dragged: 0 none, 1 the recipes', 2 the machines column's. */
     private int dragBar;
     // NEI's cycle freeze: each recipe has its own clock, which stops while the recipe is frozen
     private final Map<RecipeView, long[]> clocks = new java.util.IdentityHashMap<>();
     private long lastFrame;
     private long frameDt;
+    /** Before a recipe is used outside the window: drops an earlier lookup's focus, unless the open window shows the recipe now. */
+    static void unfocus(RecipeView.Drawn d) {
+        final RecipeOverlay open = NEIClientEvents.overlay;
+        if (open == null || !open.selfDrawn.contains(d)) d.focus(ItemStack.EMPTY, false);
+    }
+
     private RecipeView frozenView;
     private RecipeView nextFrozenView;
     /** NEI's Handler Info Widget (Shift + D), shared by every recipe window as in NEI. */
@@ -269,9 +301,9 @@ public final class RecipeOverlay {
     }
 
     /** A recipe types view: these recipes, one tab per type ({@link #showAll}). */
-    public RecipeOverlay(Screen screen, List<RecipeView> views) {
+    public RecipeOverlay(Screen screen, List<RecipeView> views, ItemStack about, boolean uses) {
         this(screen);
-        showAll(views, false);
+        showAll(views, about, uses, false);
     }
 
     private RecipeOverlay(Screen screen) {
@@ -298,6 +330,11 @@ public final class RecipeOverlay {
     /** The recipe under the mouse as of the last frame, or null (NEI's "focused recipe"). */
     public RecipeView hoveredRecipe() {
         return hoveredView;
+    }
+
+    /** The recipes drawn in the last frame, in the order they appear. */
+    public List<RecipeView> visibleRecipes() {
+        return new ArrayList<>(visibleViews);
     }
 
     /** The recipe whose favorite (heart) button is under the mouse, or null. */
@@ -339,14 +376,16 @@ public final class RecipeOverlay {
     static boolean anyRecipes(ItemStack stack, boolean uses, boolean askJei) {
         if (ClientRecipes.all().isEmpty()) return true;
         final Item item = stack.getItem();
-        if (RecipeIndex.any(stack, uses, !HotkeyHelp.isCtrlDown())) return true;
+        final boolean stations = !HotkeyHelp.isCtrlDown();
+        if (RecipeIndex.any(stack, uses, stations) && (!RecipeTabs.hidesAny()
+                || RecipeTabs.anyShown(uses ? RecipeIndex.usesOf(stack, stations) : RecipeIndex.recipesFor(stack)))) return true;
         // recipes JEI makes only for a lookup of the stack (AE2's facades): asked only when the index has nothing
-        if (askJei && !codechicken.nei.recipe.FocusRecipes.find(stack, uses, !HotkeyHelp.isCtrlDown()).isEmpty()) return true;
+        if (askJei && RecipeTabs.anyShown(codechicken.nei.recipe.FocusRecipes.find(stack, uses, stations))) return true;
         if (!codechicken.nei.item.FluidDisplay.isFluidItem(item)) return false;
         final ItemStack standIn = codechicken.nei.item.FluidDisplay.representative(
                 codechicken.nei.item.FluidDisplay.fluidOf(new ItemStack(item)));
-        return !standIn.isEmpty() && !(uses ? RecipeIndex.usesOf(standIn.getItem(), !HotkeyHelp.isCtrlDown())
-                : RecipeIndex.recipesFor(standIn.getItem())).isEmpty();
+        return !standIn.isEmpty() && RecipeTabs.anyShown(uses ? RecipeIndex.usesOf(standIn.getItem(), stations)
+                : RecipeIndex.recipesFor(standIn.getItem()));
     }
 
     public void show(Item item, boolean uses, boolean pushHistory) {
@@ -375,6 +414,8 @@ public final class RecipeOverlay {
         final boolean catalystUses = !HotkeyHelp.isCtrlDown();
         // where JEI tells variants of the item apart (a potion's contents, an NTM fluid icon's fluid), the index looks up the variant
         final ItemStack asked = focus.isEmpty() ? jeiStack(item) : focus;
+        this.pageStack = asked;
+        this.pageUses = uses;
         final boolean variant = !RecipeIndex.variantOf(asked).isEmpty();
         List<RecipeView> views = uses ? RecipeIndex.usesOf(asked, catalystUses) : RecipeIndex.recipesFor(asked);
         // any other stack that differs from its item's plain form: the recipes that have every component it has
@@ -419,11 +460,14 @@ public final class RecipeOverlay {
     /**
      * Every recipe of some recipe types, with no item looked up: what NEI's {@code GuiCraftingRecipe.openRecipeGui(handlerId)}
      * shows (a handler's recipe area, e.g. the furnace's arrow, or a mod asking for its machine's recipes). One tab per type.
+     * {@code about} is the stack a mod shows them for (empty for none), {@code uses} whether as an ingredient.
      */
-    public void showAll(List<RecipeView> views, boolean pushHistory) {
+    public void showAll(List<RecipeView> views, ItemStack about, boolean uses, boolean pushHistory) {
         if (pushHistory) pushNav();
         this.item = null;
         this.uses = false;
+        this.pageStack = about;
+        this.pageUses = uses;
         this.focus = ItemStack.EMPTY;
         this.fixed = List.copyOf(views);
         pendingFocus = ItemStack.EMPTY;
@@ -433,7 +477,7 @@ public final class RecipeOverlay {
 
     /** Remembers what the window shows now, for {@link #back()}. */
     private void pushNav() {
-        if (item != null || fixed != null) history.push(new Nav(item, uses, focus, fixed));
+        if (item != null || fixed != null) history.push(new Nav(item, uses, focus, fixed, pageStack, pageUses));
     }
 
     /** Groups the recipes into tabs (one per recipe type) and starts at the first tab's first page. */
@@ -459,12 +503,22 @@ public final class RecipeOverlay {
             if (icon.isEmpty() && codechicken.nei.recipe.RecipeSources.lastTab(first)) icon = new ItemStack(net.minecraft.world.item.Items.NAME_TAG);
             // NEI's station column: every block that can craft this type of recipe
             final List<ItemStack> stations = new ArrayList<>();
+            final java.util.Set<Item> seenStations = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            List<ItemStack> lastList = null;
             for (RecipeView v : e.getValue()) {
-                final List<ItemStack> mine = new ArrayList<>(v.stations());
-                if (!v.station().isEmpty()) mine.add(0, v.station());
-                mine.addAll(codechicken.nei.api.API.catalystsFor(v.title()));
-                for (ItemStack st : mine) {
-                    if (stations.stream().noneMatch(s -> s.getItem() == st.getItem())) stations.add(st);
+                if (!v.station().isEmpty() && seenStations.add(v.station().getItem())) stations.add(v.station());
+                final List<ItemStack> vs = v.stations();
+                if (vs != lastList) {
+                    lastList = vs;
+                    for (int si = 0, sn = vs.size(); si < sn; si++) {
+                        final ItemStack st = vs.get(si);
+                        if (seenStations.add(st.getItem())) stations.add(st);
+                    }
+                }
+            }
+            if (API.hasCatalysts()) {
+                for (ItemStack st : API.catalystsFor(e.getKey())) {
+                    if (seenStations.add(st.getItem())) stations.add(st);
                 }
             }
             list.add(new Group(e.getKey(), icon, iconFrom, List.copyOf(e.getValue()), List.copyOf(stations)));
@@ -474,7 +528,8 @@ public final class RecipeOverlay {
         list.removeIf(gr -> codechicken.nei.recipe.RecipeSources.lastTab(gr.views().get(0)) && last.add(gr));
         list.addAll(last);
 
-        this.groups = List.copyOf(list);
+        // a list the player or a mod asked for shows every tab; only lookups follow API.setRecipeTabs
+        this.groups = List.copyOf(fixed == null ? RecipeTabs.arrange(list, gr -> gr.views().get(0)) : list);
         searchOn = false;
         search.setValue("");
         search.setFocused(false);
@@ -491,25 +546,107 @@ public final class RecipeOverlay {
         height = Math.max(130, Math.min(sh - 22 - 22 - layoutTabH(), NEIConfig.RECIPE_MAX_HEIGHT.getAsInt()));
         left = (sw - W) / 2;
         top = Math.max(22 - 3 + layoutTabH(), (sh - height) / 2) + 1; // GTNH's frame starts 2 above the title row
-        boxLeft = left;
-        areaTop = top + HEAD - 3;
+        areaTop = top + HEAD;
         areaBottom = top + height - 4;
+        frameW = maxScroll() > 0 ? W + BAR_INSET : W;
+        frameLeft = (sw - frameW) / 2;
+        boxLeft = frameLeft;
+    }
+
+    /** GTNH's scroll bar (UIWidgetTexture): an 8 px track, 2 px from the recipes and 1 px into the window's border. */
+    private static final int TRACK_W = 8;
+    private static final int BAR_INSET = TRACK_W + 2 - 1;
+
+    /** True while the recipes are cut to the recipe area, with a scroll bar beside them. */
+    private boolean scrolls() {
+        return frameW > W;
+    }
+
+    private int trackX() {
+        return frameLeft + W - 5 + 2;
+    }
+
+    private int trackH() {
+        return areaBottom - areaTop;
+    }
+
+    /** GTNH's ScrollBar: the thumb is as much of the track as the area is of the recipes, at least its texture's 9 px. */
+    private float thumbH() {
+        final int track = trackH() - 2;
+        return Math.max(Math.min(track, track / (float) contentHeight() * trackH()), 9);
+    }
+
+    private int thumbY() {
+        return areaTop + 1 + (int) Math.ceil(scrollPx / (float) maxScroll() * (trackH() - 2 - thumbH()));
+    }
+
+    private void dragList(double my) {
+        scrollPx = (int) ((my - areaTop - 1 - grab) * maxScroll() / Math.max(1f, trackH() - 2 - thumbH()));
+        scrollPx = Math.max(0, Math.min(scrollPx, maxScroll()));
     }
 
     private static boolean infinite() {
         return NEIConfig.RECIPE_INFINITE_SCROLL.getAsBoolean();
     }
 
-    /** How far the infinite list can be scrolled. */
+    /** How far the infinite list, or a page taller than the window, can be scrolled. */
     private int maxScroll() {
-        return Math.max(0, views().size() * cellH() - (areaBottom - areaTop - 3));
+        return Math.max(0, contentHeight() - (areaBottom - areaTop));
+    }
+
+    /**
+     * How far down from the recipe area's top the recipes of the page (or the infinite list) reach. JEI's border under the
+     * last one does not count: a page whose border alone reaches the window's edge needs no scroll bar.
+     */
+    private int contentHeight() {
+        final List<RecipeView> shown = views();
+        if (shown.isEmpty()) return 0;
+        int used = 0; // the cells above the last recipe
+        int last = shown.size() - 1;
+        if (infinite()) {
+            used = listHeight(shown) - cellH(shown.get(last));
+        } else {
+            final int[] h = heights(shown);
+            if (h != null) {
+                final int[] starts = pageStarts(h);
+                final int p = Math.max(0, Math.min(page, starts.length - 1));
+                if (p + 1 < starts.length) last = starts[p + 1] - 1;
+                for (int r = starts[p]; r < last; r++) used += h[r];
+            } else {
+                if (perPage() > 1) return 0; // more than one fits
+                last = Math.max(0, Math.min(page, last));
+            }
+        }
+        final RecipeView.Drawn d = shown.get(last).drawn();
+        return head() - HEAD + used + (d != null ? d.height() - d.border() : CELL_H);
     }
 
     private boolean inArea(double mx, double my) {
-        return mx >= left && mx < left + W && my >= areaTop && my < areaBottom;
+        return mx >= frameLeft && mx < frameLeft + W && my >= areaTop && my < areaBottom;
     }
 
-    /** Height of one recipe cell: NEI's 62, or what the tallest self-drawn (JEI) recipe of this type needs. */
+    /** How far below the window's top the first recipe cell begins. */
+    private int head() {
+        final Group g = group();
+        if (g != headGroup) {
+            headGroup = g;
+            headHeight = HEAD;
+            if (g != null && !g.views().isEmpty()) {
+                headHeight = JEI_HEAD;
+                for (RecipeView v : g.views()) {
+                    if (v.drawn() != null) continue;
+                    headHeight = HEAD; // NEI draws some of them itself, as in the crafting tab
+                    break;
+                }
+            }
+        }
+        return headHeight;
+    }
+
+    private Group headGroup;
+    private int headHeight = HEAD;
+
+    /** Height of one recipe cell: NEI's 65, or what the tallest self-drawn (JEI) recipe of this type needs. */
     private int cellH() {
         final Group g = group();
         if (g == null) return CELL_H;
@@ -528,8 +665,8 @@ public final class RecipeOverlay {
      */
     private int spreadGap(int total) {
         final int per = perPage();
-        if (infinite() || per <= 1) return 0;
-        final int avail = height - HEAD - 6;
+        if (infinite() || per <= 1 || heights(views()) != null) return 0;
+        final int avail = height - head() - 6;
         final int pages = Math.max(1, (total + per - 1) / per);
         final int onPage = page == pages - 1 ? total - page * per : per;
         int gap = Math.max(0, (avail - onPage * cellH()) / (onPage + 1));
@@ -540,9 +677,82 @@ public final class RecipeOverlay {
     private Group cellGroup;
     private int cellHeight = CELL_H;
 
+    // ---- recipes with a height of their own (API RecipeHeight; NEI's getRecipeHeight) ----
+
+    private List<RecipeView> heightsOf;
+    private int[] heights;
+
+    /**
+     * The cell height of each recipe when one of them has a height of its own (each gets its own cell, as in NEI's
+     * RecipePageManager), or null when every recipe of the type uses {@link #cellH()}.
+     */
+    private int[] heights(List<RecipeView> shown) {
+        if (shown != heightsOf) {
+            heightsOf = shown;
+            heights = null;
+            for (RecipeView v : shown) {
+                if (v.drawn() != null && v.drawn().ownHeight()) {
+                    heights = new int[shown.size()];
+                    for (int i = 0; i < heights.length; i++) heights[i] = cellOf(shown.get(i));
+                    break;
+                }
+            }
+        }
+        return heights;
+    }
+
+    private static int cellOf(RecipeView v) {
+        return v.drawn() != null ? v.drawn().height() + 8 : CELL_H;
+    }
+
+    /** Whether a recipe of this type is wider than the window. */
+    private boolean tooWide(List<RecipeView> shown) {
+        for (RecipeView v : shown) if (v.drawn() != null && v.drawn().width() > W) return true;
+        return false;
+    }
+
+    /** The height of the cell this recipe is drawn in. */
+    private int cellH(RecipeView v) {
+        return heights(views()) != null ? cellOf(v) : cellH();
+    }
+
+    /** The height of all these recipes one under the other. */
+    private int listHeight(List<RecipeView> shown) {
+        final int[] h = heights(shown);
+        if (h == null) return shown.size() * cellH();
+        int sum = 0;
+        for (int x : h) sum += x;
+        return sum;
+    }
+
+    /** NEI's RecipePageManager: each page takes recipes while they fit (at least one). The first index of each page. */
+    private int[] pageStarts(int[] h) {
+        final int avail = height - head() - 6;
+        final List<Integer> starts = new ArrayList<>();
+        final int most = maxPerPage();
+        int used = 0;
+        for (int i = 0; i < h.length; i++) {
+            if (i == 0 || used + h[i] > avail || i - starts.get(starts.size() - 1) >= most) {
+                starts.add(i);
+                used = 0;
+            }
+            used += h[i];
+        }
+        if (starts.isEmpty()) starts.add(0);
+        final int[] out = new int[starts.size()];
+        for (int i = 0; i < out.length; i++) out[i] = starts.get(i);
+        return out;
+    }
+
     private int perPage() {
         if (infinite()) return Math.max(1, views().size());
-        return Math.max(1, (height - HEAD - 6) / cellH());
+        return Math.max(1, Math.min(maxPerPage(), (height - head() - 6) / cellH()));
+    }
+
+    /** The most recipes a page of this type may hold ({@code API.setMaxRecipesPerPage}). */
+    private int maxPerPage() {
+        final Group g = group();
+        return g == null || g.views().isEmpty() ? Integer.MAX_VALUE : RecipeTabs.maxPerPage(g.views().get(0));
     }
 
     private void selectTab(int index) {
@@ -619,6 +829,14 @@ public final class RecipeOverlay {
         Tex.blitScaled(g, Tex.ICON_NAV, 24, 48, x, y, 12, 12, 0, prev ? 0 : 24, 24, 24);
     }
 
+    /** A row's "previous" or "next" button, its arrow in GTNH's button icon colour for the state. */
+    private static void navButton(GuiGraphicsExtractor g, int x, int y, boolean prev, boolean enabled, int mx, int my) {
+        final boolean hover = enabled && Draw.in(mx, my, x, y, NAV_W, NAV_H);
+        Draw.neiButton(g, x, y, NAV_W, NAV_H, !enabled ? 0 : hover ? 2 : 1);
+        Tex.blitScaledTinted(g, Tex.ICON_NAV, 24, 48, x + (NAV_W - 12) / 2, y, 12, 12, 0, prev ? 0 : 24, 24, 24,
+                !enabled ? 0xFF808080 : hover ? 0xFFFFFFA0 : 0xFFFFFFFF);
+    }
+
     /** GTNH's sort_favorites and sort_craftable icons (16 x 16 masks), tinted by the button's state. */
     private static final String[] ICON_FAVORITES = { "................", "................", "................", "...........#....", "..........###...", ".........#.#.#..", "...........#....", "....##.##..#....", "...#######......", "...#######......", "....#####.......", ".....###........", "......#.........", "................", "................", "................" };
     private static final String[] ICON_CRAFTABLE = { "................", "................", "................", "...........#....", "..........###...", ".........#.#.#..", "...........#....", ".....#.....#....", ".....#..........", "...#####........", ".....#..........", ".....#..........", "................", "................", "................", "................" };
@@ -634,7 +852,7 @@ public final class RecipeOverlay {
     }
 
     private boolean overOption(double mx, double my, int index) {
-        return Draw.in(mx, my, left + W - 3, top + 3 + index * (OPT + 2), OPT, OPT);
+        return Draw.in(mx, my, frameLeft + frameW - 3, top + 3 + index * (OPT + 2), OPT, OPT);
     }
 
     /**
@@ -682,7 +900,8 @@ public final class RecipeOverlay {
             for (ItemStack s : st) stacks.add(List.of(s));
         }
         return RecipeQuery.test(clause.all(), stacks, option -> {
-            final ItemEntry entry = entries.computeIfAbsent(option.getItem(), i -> new ItemEntry(option));
+            ItemEntry entry = codechicken.nei.ItemList.find(codechicken.nei.item.FluidDisplay.idOf(option));
+            if (entry == null) entry = entries.computeIfAbsent(option.getItem(), i -> new ItemEntry(option));
             try {
                 return !API.hides(entry) && f.matches(entry);
             } catch (RuntimeException e) {
@@ -758,22 +977,28 @@ public final class RecipeOverlay {
     }
 
     private int pageCount() {
+        final int[] h = infinite() ? null : heights(views());
+        if (h != null) return pageStarts(h).length;
         return Math.max(1, (views().size() + perPage() - 1) / perPage());
     }
 
     private void changePage(int delta) {
-        page = Math.max(0, Math.min(page + delta, pageCount() - 1));
+        final int next = Math.floorMod(page + delta, pageCount()); // as in NEI, the last page leads back to the first
+        if (next == page) return;
+        page = next;
+        scrollPx = 0;
     }
 
     /** The options tab on the window's right edge (sort buttons) as {x, y, w, h}; the item panel lays its slots around it. */
     int[] optionsArea() {
-        return new int[] { left + W - 5, top - 2 - 6, OPT_W + 6, OPT_H + 12 };
+        return new int[] { frameLeft + frameW - 5, top - 2 - 6, OPT_W + 6, OPT_H + 12 };
     }
 
     /** True if the point is on the window or its tabs (or the Handler Info box). */
     public boolean contains(double mx, double my) {
         if (infoShown && NEIConfig.RECIPE_HANDLER_INFO.getAsBoolean() && Draw.in(mx, my, infoX, infoY, INFO_W, infoH)) return true;
-        return Draw.in(mx, my, boxLeft - 4, top - tabH(), left + W + 8 - boxLeft + 4, height + tabH()) || Draw.in(mx, my, left + W - 5, top - 2, OPT_W, OPT_H);
+        return Draw.in(mx, my, boxLeft - 4, top - tabH(), frameLeft + frameW + 8 - boxLeft + 4, height + tabH())
+                || Draw.in(mx, my, frameLeft + frameW - 5, top - 2, OPT_W, OPT_H);
     }
 
     /** The stack a cycling slot shows at this point of its recipe's clock (one step a second, as before). */
@@ -791,6 +1016,12 @@ public final class RecipeOverlay {
      * was on one of its items or buttons in the last frame. Each recipe keeps its own clock so a frozen one picks up where it
      * stopped.
      */
+    /** The cycle clock of a recipe this window drew, without moving it; null when the window has not drawn it. */
+    Long clockPeek(RecipeView view) {
+        final long[] clock = clocks.get(view);
+        return clock == null ? null : clock[0];
+    }
+
     private long clockOf(RecipeView view) {
         final long[] clock = clocks.computeIfAbsent(view, v -> new long[] { System.currentTimeMillis() });
         final boolean frozen = HotkeyHelp.isShiftDown()
@@ -817,15 +1048,18 @@ public final class RecipeOverlay {
         slotHits.clear();
         heartHits.clear();
         plusHits.clear();
+        apiHits.clear();
+        visibleViews.clear();
+        hoveredApi = null;
         hovered = ItemStack.EMPTY;
         hoveredSlot = null;
         hoveredView = null;
         selfDrawn.clear();
         hoveredHeart = null;
         hoveredPick = false;
+        hoveredPlus = null;
         prevChoiceView = choiceView; // set while the mouse was on a heart in the last frame
         choiceView = null;
-        ghostView = null;
         page = Math.max(0, Math.min(page, pageCount() - 1));
         final long now = System.currentTimeMillis();
         frameDt = lastFrame == 0 ? 0 : Math.max(0, Math.min(1000, now - lastFrame));
@@ -833,13 +1067,18 @@ public final class RecipeOverlay {
         frozenView = nextFrozenView;
         nextFrozenView = null;
         // a scroll bar held with the mouse follows it
-        if (dragBar == 1) scrollPx = (int) ((long) (my - areaTop) * maxScroll() / Math.max(1, areaBottom - areaTop));
+        if (pressedOn != null && (mx != pressedX || my != pressedY)) {
+            pressedOn.dragged(mx, my, pressedInput, mx - pressedX, my - pressedY);
+            pressedX = mx;
+            pressedY = my;
+        }
+        if (dragBar == 1 && maxScroll() > 0) dragList(my);
         if (dragBar == 2 && catH > 12) catScroll = (int) ((long) (my - catY - 6) * Math.max(0, catContent - (catH - 12)) / Math.max(1, catH - 12));
         scrollPx = Math.max(0, Math.min(scrollPx, maxScroll()));
 
-        Tex.nine(g, Tex.WINDOW, 188, 121, left - 6, top - 2 - 6, W + 12, height + 3 + 12, 0, 0, 188, 121, 11, 39, 11, 11); // GTNH's window.png
+        Tex.nine(g, Tex.WINDOW, 188, 121, frameLeft - 6, top - 2 - 6, frameW + 12, height + 3 + 12, 0, 0, 188, 121, 11, 39, 11, 11); // GTNH's window.png
         // GTNH's recipe options tab: a sprite that grows out of the window's top right corner (options_tab, joined frame)
-        Tex.nine(g, Tex.OPTIONS_TAB, 29, 80, left + W - 5, top - 2 - 6, OPT_W + 6, OPT_H + 12, 0, 40, 29, 40, 5, 11, 11, 11);
+        Tex.nine(g, Tex.OPTIONS_TAB, 29, 80, frameLeft + frameW - 5, top - 2 - 6, OPT_W + 6, OPT_H + 12, 0, 40, 29, 40, 5, 11, 11, 11);
 
         // tabs (NEI's JEI style or creative style): drawn after the window so the selected one joins it
         final int tw = tabW();
@@ -898,18 +1137,16 @@ public final class RecipeOverlay {
                 final String text = row == 0 ? title : Lang.get("nei.recipe.page", page + 1, pageCount());
                 g.text(font, Component.literal(text), left + (row == 0 ? W / 2 - font.width(text) / 2 : (W - font.width(text)) / 2), by + 2, 0xFFFFFFFF, true);
             }
-            if (row == 1 || groups.size() > 1) {
-                Draw.button(g, left + 5, by, NAV_W, NAV_H, Draw.in(mx, my, left + 5, by, NAV_W, NAV_H));
-                Draw.button(g, rightX, by, NAV_W, NAV_H, Draw.in(mx, my, rightX, by, NAV_W, NAV_H));
-                navIcon(g, left + 5 + (NAV_W - 12) / 2, by, true);
-                navIcon(g, rightX + (NAV_W - 12) / 2, by, false);
-            }
+            // NEI greys a row's arrows while it has one recipe type, or one page
+            final boolean turns = row == 0 ? groups.size() > 1 : pageCount() > 1;
+            navButton(g, left + 5, by, true, turns, mx, my);
+            navButton(g, rightX, by, false, turns, mx, my);
         }
 
         // GTNH's recipe options: the heart sorts favorite recipes first, the plus craftable ones
         for (int i = 0; i < 2; i++) {
             final Cfg.BooleanValue option = i == 0 ? NEIConfig.RECIPE_FAVORITES_FIRST : NEIConfig.RECIPE_CRAFTABLE_FIRST;
-            final int ox = left + W - 3;
+            final int ox = frameLeft + frameW - 3;
             final int oy = top + 3 + i * (OPT + 2);
             final boolean over = overOption(mx, my, i);
             final boolean on = option.getAsBoolean();
@@ -947,36 +1184,58 @@ public final class RecipeOverlay {
         }
 
         if (group != null) drawStations(g, group.stations(), mx, my);
-        else boxLeft = left;
+        else boxLeft = frameLeft;
 
         // recipes
         if (group == null) {
             final String msg = ClientRecipes.all().isEmpty()
                     ? Lang.get("nei.recipe.no_server_data")
                     : Lang.get("nei.recipe.none_found");
-            g.text(font, Component.literal(msg), left + 8, top + HEAD + 6, 0xFF702020, false);
+            g.text(font, Component.literal(msg), left + 8, top + head() + 6, 0xFF702020, false);
         } else {
             final List<RecipeView> shown = views();
+            // recipes that need the scroll bar are cut to the recipe area, and the mouse counts only inside it. A recipe wider
+            // than the window still sticks out of its side
+            final boolean cut = scrolls();
+            final int my2 = !cut || inArea(mx, my) ? my : -10000;
+            if (cut) Tex.beginClip(g, frameLeft, areaTop, tooWide(shown) ? sw - frameLeft : trackX() - frameLeft, areaBottom - areaTop);
             if (infinite()) {
-                // NEI's infinite scroll: one list, cut to the recipe area; the mouse counts only inside it
-                final int my2 = inArea(mx, my) ? my : -10000;
-                Tex.beginClip(g, left, areaTop, W, areaBottom - areaTop);
+                // NEI's infinite scroll: one list
+                final int[] h = heights(shown);
+                int offset = 0;
                 for (int r = 0; r < shown.size(); r++) {
-                    final int cellTop = top + HEAD + r * cellH() - scrollPx;
-                    if (cellTop + cellH() < areaTop || cellTop - 3 > areaBottom) continue;
-                    drawRecipe(g, font, shown.get(r), cellTop, mx, my2, r > 0);
+                    final int cell = h != null ? h[r] : cellH();
+                    final int cellTop = top + head() + (h != null ? offset : r * cellH()) - scrollPx;
+                    offset += cell;
+                    if (cellTop + cell < areaTop || cellTop - 3 > areaBottom) continue;
+                    drawRecipe(g, font, shown.get(r), cellTop, mx, my2);
                 }
-                Tex.endClip(g);
-                drawScrollBar(g, left + W - 3, areaTop, areaBottom - areaTop, scrollPx, maxScroll(), shown.size() * cellH());
             } else {
+                final int[] h = heights(shown);
+                if (h != null) { // each recipe its own height: the page holds what fits, one under the other
+                    final int[] starts = pageStarts(h);
+                    final int p = Math.max(0, Math.min(page, starts.length - 1));
+                    final int end = p + 1 < starts.length ? starts[p + 1] : shown.size();
+                    int y = top + head() - scrollPx;
+                    for (int r = starts[p]; r < end; r++) {
+                        drawRecipe(g, font, shown.get(r), y, mx, my2);
+                        y += h[r];
+                    }
+                }
                 final int start = page * perPage();
                 final int spread = spreadGap(shown.size());
-                for (int r = 0; r < perPage() && start + r < shown.size(); r++) {
-                    drawRecipe(g, font, shown.get(start + r), top + HEAD + spread * (r + 1) + r * cellH(), mx, my, r > 0);
+                for (int r = 0; h == null && r < perPage() && start + r < shown.size(); r++) {
+                    drawRecipe(g, font, shown.get(start + r), top + head() + spread * (r + 1) + r * cellH() - scrollPx, mx, my2);
                 }
             }
+            if (cut) {
+                Tex.endClip(g);
+                // GTNH's scroll_v.png, 2x: the track, and under it the thumb inside a 1 px empty border
+                Tex.nine(g, Tex.SCROLL_V, 8, 22, trackX(), areaTop, TRACK_W, trackH(), 0, 0, 8, 11, 1, 1, 1, 1);
+                Tex.nine(g, Tex.SCROLL_V, 8, 22, trackX() + 1, thumbY(), TRACK_W - 2, (int) thumbH(), 1, 12, 6, 9, 1, 1, 1, 2);
+            }
             if (shown.isEmpty()) {
-                g.text(font, Lang.of("nei.recipe.none_match"), left + 8, top + HEAD + 6, 0xFF702020, false);
+                g.text(font, Lang.of("nei.recipe.none_match"), left + 8, top + head() + 6, 0xFF702020, false);
             }
         }
 
@@ -984,10 +1243,6 @@ public final class RecipeOverlay {
             g.text(font, Component.literal(status), left + 8, top + height - 14, statusColor, false);
         }
 
-        if (ghostView != null && codechicken.nei.NEIConfig.RECIPE_GHOST.get() && screen instanceof AbstractContainerScreen<?> container) {
-            final long clock = clockOf(ghostView);
-            RecipeTransfer.drawGhosts(g, container, ghostView, s -> current(s, clock), false);
-        }
         if (infoShown && NEIConfig.RECIPE_HANDLER_INFO.getAsBoolean() && group != null) drawHandlerInfo(g, font, group);
 
         HotkeyHelp.recipeResult = !hovered.isEmpty() && hoveredView != null
@@ -997,6 +1252,10 @@ public final class RecipeOverlay {
             final List<Component> amount = (codechicken.nei.item.FluidDisplay.is(hovered) || codechicken.nei.item.IngredientCarrier.isMeasured(hovered)) && hovered.getCount() > 1
                     ? List.of(Component.literal(hovered.getCount() + " mB").withStyle(net.minecraft.ChatFormatting.GRAY)) : List.of();
             ItemTooltip.request(hovered, HotkeyHelp.Where.RECIPE, amount);
+            if (hoveredView != null && hoveredView.drawn() != null) {
+                final RecipeView.Drawn drawn = hoveredView.drawn();
+                ItemTooltip.requestEdit(lines -> drawn.slotTooltip(mx, my, lines));
+            }
             // NEI's HoveredRecipe RECIPE_GUI: an item outside the recipes (a machine) shows its favorite recipe
             if (hoveredView == null && NEIConfig.FAVORITE_TOOLTIP_GUI.getAsBoolean()) {
                 final RecipeView favorite = RecipeBookmarks.favoriteView(hovered);
@@ -1023,6 +1282,11 @@ public final class RecipeOverlay {
             ItemTooltip.requestHeart(several, state);
         }
         else if (hoveredPick) ItemTooltip.requestPlain(List.of(Lang.of("nei.recipe.use_for_tree")));
+        else if (hoveredPlus != null) ItemTooltip.requestOverlay(hoveredPlus);
+        else if (hoveredApi != null) {
+            final List<Component> lines = ApiBridge.buttonTooltip(hoveredApi.button(), hoveredApi.info());
+            if (!lines.isEmpty()) ItemTooltip.requestPlain(lines);
+        }
     }
 
     private static final int BAR_W = 6; // the Scroll mode's bar beside the machines
@@ -1035,7 +1299,7 @@ public final class RecipeOverlay {
         final int mode = NEIConfig.RECIPE_CATALYSTS.getAsInt();
         catH = 0;
         if (stations.isEmpty() || mode == 0) {
-            boxLeft = left;
+            boxLeft = frameLeft;
             return;
         }
         final int available = height + 3; // GTNH: setAvailableHeight(ySize), the window frame's height
@@ -1046,7 +1310,7 @@ public final class RecipeOverlay {
         final int bar = scroll ? BAR_W : 0;
         final int w = cols * 16 + 6 + 3 + bar; // GTNH: 6 px padding, 3 on the window side
         final int h = scroll ? available : rows * 16 + 12;
-        final int x = left - w + 5;
+        final int x = frameLeft - w + 5;
         final int y = top - 2; // the window's frame starts here
         boxLeft = x;
         final int innerH = h - 12;
@@ -1110,7 +1374,7 @@ public final class RecipeOverlay {
         rows.add(new String[] { Lang.get("nei.recipe.info_overlays"), String.valueOf(screen instanceof AbstractContainerScreen<?>) });
         rows.add(new String[] { Lang.get("nei.recipe.info_machines"), String.valueOf(group.stations().size()) });
 
-        infoX = left + W + 8;
+        infoX = frameLeft + frameW + 8;
         infoY = top;
         infoH = 6 + 12 + 4 + rows.size() * 11 + 4;
         Tex.nine(g, Tex.RECIPE_BG, 256, 256, infoX - 4, infoY - 4, INFO_W + 8, infoH + 8, 0, 0, 184, 174, 9, 9, 9, 9);
@@ -1189,7 +1453,8 @@ public final class RecipeOverlay {
     }
 
     // GTNH's button icons (recipe_icons.png: icon_favorite, icon_overlay plus and fill, each in 7 tints), drawn 12 x 12
-    private static final int TINT_NORMAL = 0, TINT_HOVER = 1, TINT_GREEN = 2, TINT_GREEN_HOVER = 3, TINT_RED = 4, TINT_RED_HOVER = 5;
+    private static final int TINT_NORMAL = 0, TINT_HOVER = 1, TINT_GREEN = 2, TINT_GREEN_HOVER = 3, TINT_RED = 4, TINT_RED_HOVER = 5,
+            TINT_DISABLED = 6;
 
     private static void recipeIcon(GuiGraphicsExtractor g, int icon, int tint, int bx, int by) {
         Tex.blitScaled(g, Tex.RECIPE_ICONS, 24, 24 * 21, bx, by, 12, 12, 0, (icon * 7 + tint) * 24, 24, 24);
@@ -1208,25 +1473,22 @@ public final class RecipeOverlay {
         recipeIcon(g, 0, on ? (hover ? TINT_GREEN_HOVER : TINT_GREEN) : (hover ? TINT_HOVER : TINT_NORMAL), bx, by);
     }
 
-    private void plusIcon(GuiGraphicsExtractor g, int bx, int by, boolean fits) {
-        plusIcon(g, bx, by, fits, HotkeyHelp.isShiftDown());
-    }
-
-    /**
-     * GTNH's overlay icon ({@code GuiOverlayButton}): the plain "+", or the fill arrows when the click would move items;
-     * red when the recipe does not fit.
-     */
-    private void plusIcon(GuiGraphicsExtractor g, int bx, int by, boolean fits, boolean fill) {
-        final boolean hover = overButton(bx, by);
-        final int tint = fits ? (hover ? TINT_HOVER : TINT_NORMAL) : (hover ? TINT_RED_HOVER : TINT_RED);
-        recipeIcon(g, fill ? 2 : 1, tint, bx, by);
+    /** The "+" that picks a recipe for the crafting tree: GTNH's plain plus, its fill arrows with Shift. */
+    private void plusIcon(GuiGraphicsExtractor g, int bx, int by) {
+        recipeIcon(g, HotkeyHelp.isShiftDown() ? 2 : 1, overButton(bx, by) ? TINT_HOVER : TINT_NORMAL, bx, by);
     }
 
     /** A recipe that draws itself (JEI layout): centered in the window, with NEI's heart and "+" buttons at the edge. */
     private void drawSelfDrawn(GuiGraphicsExtractor g, Font font, RecipeView view, int cellTop, int mx, int my) {
         final RecipeView.Drawn d = view.drawn();
-        final int x = Math.max(left + 2, left + (W - d.width()) / 2);
+        d.focus(pageStack, pageUses);
+        // centered, as GTNH does. JEI's border around a recipe as wide as the window would cover the window's own: its sides
+        // are cut off. A recipe wider than the window starts at its left edge
+        final boolean sides = d.width() > W - 4 && d.width() <= W;
+        final int x = d.width() > W ? frameLeft + 2 : frameLeft + (W - d.width()) / 2;
+        if (sides) g.enableScissor(frameLeft + 3, cellTop, frameLeft + W - 3, cellTop + d.height());
         d.draw(g, x, cellTop, mx, my);
+        if (sides) g.disableScissor();
         selfDrawn.add(d);
 
         if (prevChoiceView == view && choice != null) {
@@ -1236,16 +1498,17 @@ public final class RecipeOverlay {
         final ItemStack over = d.itemAt(mx, my);
         if (!over.isEmpty()) {
             hovered = over;
+            hoveredView = view; // also at the edge of a recipe as wide as the window
             nextFrozenView = view;
             // clicks are looked up in slotHits: one tiny area at the mouse stands for the slot the layout found
             slotHits.add(new Hit(mx, my, 1, 1, over));
         } else if (d.contains(mx, my)) {
             final List<Component> lines = d.tooltip(mx, my);
             if (!lines.isEmpty()) ItemTooltip.requestPlain(lines);
-            else d.overlays(g, mx, my);
+            else ItemTooltip.requestPage(d);
         }
 
-        final int hx = left + W - 17; // GTNH puts them over the title row's right arrow
+        final int hx = frameLeft + W - 17; // GTNH puts them over the title row's right arrow
         final int hy = cellTop + 2;
         if (codechicken.nei.NEIConfig.FAVORITES_ENABLED.getAsBoolean()) { // NEI: no favorite button while the favorites are hidden
             final boolean overHeart = Draw.in(mx, my, hx, hy, BTN, BTN);
@@ -1260,27 +1523,126 @@ public final class RecipeOverlay {
             final int py = hy + BTN + 2;
             final boolean overPick = Draw.in(mx, my, hx, py, BTN, BTN);
             Draw.button(g, hx, py, BTN, BTN, overPick);
-            plusIcon(g, hx, py, true);
-            plusHits.add(new Plus(hx, py, view));
+            plusIcon(g, hx, py);
+            plusHits.add(new Plus(hx, py, view, true));
             if (overPick) hoveredPick = true;
         } else if (screen instanceof AbstractContainerScreen<?> container) {
             // JEI's recipe transfer: shown when the open screen has a handler for this recipe's category
-            final RecipeView.Drawn.Transfer state = codechicken.nei.recipe.CraftingBridge.hasCustom(container.getMenu())
+            RecipeView.Drawn.Transfer state = codechicken.nei.recipe.CraftingBridge.hasCustom(container.getMenu())
                     ? codechicken.nei.recipe.CraftingBridge.state(container.getMenu(), view)
                     : d.transferState(container.getMenu());
+            final int py = hy + BTN + 2;
+            boolean machine = false; // a GregTech machine NEI fills itself, after GT5
+            // as in NEI every recipe has a "+", greyed when this screen cannot take it
+            plusButton(g, view, container, hx, py, state, HotkeyHelp.isShiftDown()
+                    || machine && !NEIConfig.RECIPE_SHIFT_OVERLAY.getAsBoolean(), machine, machine, mx, my);
             if (state != RecipeView.Drawn.Transfer.NONE) {
-                final int py = hy + BTN + 2;
-                Draw.button(g, hx, py, BTN, BTN, Draw.in(mx, my, hx, py, BTN, BTN));
-                plusIcon(g, hx, py, state == RecipeView.Drawn.Transfer.OK);
-                plusHits.add(new Plus(hx, py, view));
+                if (Draw.in(mx, my, hx, py, BTN, BTN)) { // what the hover shows over the ingredients
+                    final boolean marks = ApiBridge.hasMarks();
+                    boolean presence = false;
+                    if (marks || presence) {
+                        final List<List<ItemStack>> inputs = new ArrayList<>();
+                        for (SlotView s : ApiBridge.inputSlots(view)) inputs.add(s.options());
+                        final List<RecipeView.Drawn.Placed> placed = d.placed(inputs);
+                        final boolean[] marked = new boolean[placed.size()];
+                        for (int i = 0; marks && i < placed.size(); i++) {
+                            final RecipeView.Drawn.Placed p = placed.get(i);
+                            if (p != null) marked[i] = ApiBridge.mark(g, ApiBridge.info(view), i, p.stack(), p.x(), p.y());
+                        }
+                    }
+                }
             }
+        }
+        // buttons of other mods: a column under the "+", as far as the recipe is tall
+        if (picker == null) {
+            final int y0 = hy + 2 * (BTN + 2);
+            drawApiButtons(g, view, (cellTop + d.height() - y0 + 2) / (BTN + 2), n -> hx, n -> y0 + n * (BTN + 2), mx, my);
         }
     }
 
-    private void drawRecipe(GuiGraphicsExtractor g, Font font, RecipeView view, int cellTop, int mx, int my,
-            boolean separator) {
-        if (separator) g.fill(left + 8, cellTop - 3, left + W - 8, cellTop - 2, 0xFF8B8B8B);
-        if (Draw.in(mx, my, left + 8, cellTop - 3, W - 16, cellH())) hoveredView = view;
+    /**
+     * GTNH's "+" ({@code GuiOverlayButton}): greyed when it can do nothing here ({@code state} NONE), its icon red when it
+     * would move items and some are missing. Also notes its tooltip. {@code faded}: the recipe can be shown faded in the screen
+     * first. {@code grid}: NEI moves the items itself.
+     */
+    private void plusButton(GuiGraphicsExtractor g, RecipeView view, AbstractContainerScreen<?> container, int x, int y,
+            RecipeView.Drawn.Transfer state, boolean fill, boolean faded, boolean grid, int mx, int my) {
+        final boolean usable = state != RecipeView.Drawn.Transfer.NONE;
+        final boolean hover = Draw.in(mx, my, x, y, BTN, BTN);
+        final List<ItemStack> missed = usable ? missingItems(container, view) : List.of();
+        final boolean red = state == RecipeView.Drawn.Transfer.BLOCKED || fill && !missed.isEmpty();
+        Draw.neiButton(g, x, y, BTN, BTN, !usable ? 0 : hover ? 2 : 1);
+        final int tint = !usable ? TINT_DISABLED : red ? (hover ? TINT_RED_HOVER : TINT_RED) : hover ? TINT_HOVER : TINT_NORMAL;
+        recipeIcon(g, usable && fill ? 2 : 1, tint, x, y);
+        plusHits.add(new Plus(x, y, view, usable));
+        if (hover) {
+            hoveredView = view; // the bookmark and chat keys work over the button, as its hotkey list says
+            hoveredPlus = new ItemTooltip.Overlay(usable, state == RecipeView.Drawn.Transfer.BLOCKED, missed, fill,
+                    faded && NEIConfig.RECIPE_SHIFT_OVERLAY.getAsBoolean(), grid);
+        }
+    }
+
+    /** The ingredients the screen's slots lack, one stack per slot that stays empty. Fuel is not an ingredient, as in NEI. */
+    private List<ItemStack> missingItems(AbstractContainerScreen<?> container, RecipeView view) {
+        final long now = System.currentTimeMillis();
+        if (now - missingAt > 250) {
+            missingAt = now;
+            missingCache.clear();
+        }
+        return missingCache.computeIfAbsent(view, v -> {
+            final boolean[] have = RecipeTransfer.presence(container, v);
+            if (have == null) return List.of();
+            final List<ItemStack> out = new ArrayList<>();
+            final long clock = clockOf(v);
+            for (int i = 0; i < have.length; i++) {
+                final SlotView slot = v.slots().get(i);
+                if (!have[i] && !slot.output() && slot.indexed() && !slot.options().isEmpty()) out.add(current(slot, clock));
+            }
+            return out;
+        });
+    }
+
+    /**
+     * The buttons mods added with {@code API.addRecipeButton}, drawn like the heart and the "+": at most {@code room} of
+     * them, number n at ({@code xs}, {@code ys}). Nothing moves when no mod added a button.
+     */
+    private void drawApiButtons(GuiGraphicsExtractor g, RecipeView view, int room, java.util.function.IntUnaryOperator xs,
+            java.util.function.IntUnaryOperator ys, int mx, int my) {
+        final List<codechicken.nei.api.RecipeButton> buttons = ApiBridge.buttons();
+        if (buttons.isEmpty()) return;
+        final codechicken.nei.api.RecipeInfo info = ApiBridge.info(view);
+        int n = 0;
+        for (codechicken.nei.api.RecipeButton button : buttons) {
+            if (n >= room) break;
+            final int x = xs.applyAsInt(n);
+            final int y = ys.applyAsInt(n);
+            final boolean over = Draw.in(mx, my, x, y, BTN, BTN);
+            final ApiBridge.ButtonLook look = ApiBridge.buttonLook(button, info, over);
+            if (look == null) continue;
+            Draw.neiButton(g, x, y, BTN, BTN, !look.enabled() ? 0 : over ? 2 : 1);
+            if (look.texture() != null) {
+                final codechicken.nei.api.RecipeButton.Texture t = look.texture();
+                Tex.blitTinted(g, t.file(), t.sheetWidth(), t.sheetHeight(), x + (BTN - t.width()) / 2, y + (BTN - t.height()) / 2,
+                        t.u(), t.v(), t.width(), t.height(), t.color());
+            } else {
+                Draw.beginSlotScale(g, x, y, 14); // the 16 px item in the 12 px button
+                Draw.stack(g, look.icon(), x, y);
+                Draw.endSlotScale(g, 14);
+                if (!look.enabled()) g.fill(x + 1, y + 1, x + BTN - 1, y + BTN - 1, 0xA01C2228);
+            }
+            apiHits.add(new ApiBtn(x, y, button, info));
+            if (over) {
+                hoveredApi = apiHits.get(apiHits.size() - 1);
+                hovered = ItemStack.EMPTY; // the button is on top of whatever the recipe draws there
+                nextFrozenView = view;
+            }
+            n++;
+        }
+    }
+
+    private void drawRecipe(GuiGraphicsExtractor g, Font font, RecipeView view, int cellTop, int mx, int my) {
+        if (Draw.in(mx, my, frameLeft + 8, cellTop - 3, W - 16, cellH(view))) hoveredView = view;
+        visibleViews.add(view);
 
         if (view.drawn() != null) {
             drawSelfDrawn(g, font, view, cellTop, mx, my);
@@ -1289,49 +1651,49 @@ public final class RecipeOverlay {
 
         Item resultItem = null;
 
-        // NEI draws the whole crafting grid, empty cells included
-        if (view.crafting() != RecipeView.Crafting.NONE) {
-            for (int c = 0; c < 9; c++) Draw.slot(g, left + GRID_X + c % 3 * 18, cellTop + 4 + c / 3 * 18, 18);
-        }
+        final int rx = frameLeft + (W - RecipeGrid.WIDTH) / 2;
+        RecipeGrid.drawBase(g, font, view, rx, cellTop, Draw.cookFraction());
 
         // NEI's item presence overlay: while the mouse is on the recipe's "+", the ingredients show whether you have them
         boolean[] present = null;
+        boolean marks = false; // other mods' marks (API.addSlotMarks), over every screen that has the "+"
         final int presenceMode = codechicken.nei.NEIConfig.PRESENCE_OVERLAY.getAsInt();
         if (presenceMode > 0 && picker == null && screen instanceof AbstractContainerScreen<?> presenceScreen
-                && view.crafting() != RecipeView.Crafting.NONE
-                && Draw.in(mx, my, left + W - 8 - BTN - 4, cellTop + 4 + 18 + 2 + BTN + 2, BTN, BTN)) {
+                && Draw.in(mx, my, frameLeft + W - 17, cellTop + HEART_Y + BTN + 2, BTN, BTN)) {
+            final boolean grid = view.crafting() != RecipeView.Crafting.NONE;
             present = RecipeTransfer.presence(presenceScreen, view);
+            marks = ApiBridge.hasMarks() && (grid || codechicken.nei.recipe.CraftingBridge.hasCustom(presenceScreen.getMenu()))
+                    && view.slots().stream().anyMatch(SlotView::output); // no result, no "+"
         }
+        int input = 0; // counts as RecipeInfo.inputs() does
 
         final long clock = clockOf(view);
         for (int si = 0; si < view.slots().size(); si++) {
             final SlotView slot = view.slots().get(si);
-            final int sx = left + GRID_X + slot.gx() * 18;
-            final int sy = cellTop + 4 + slot.gy() * 18;
+            final int sx = rx + RecipeGrid.slotX(view, slot);
+            final int sy = cellTop + RecipeGrid.slotY(view, slot);
             final ItemStack stack = current(slot, clock);
 
-            if (slot.output()) {
-                Draw.slot(g, sx - 4, sy - 4, 26); // the result gets the big frame, as in NEI
-                resultItem = stack.getItem();
-            } else {
-                Draw.slot(g, sx, sy, 18);
-            }
-
-            Draw.stack(g, stack, sx + 1, sy + 1);
+            if (slot.output()) resultItem = stack.getItem();
+            RecipeGrid.drawSlot(g, slot, stack, sx, sy);
             if (view == missingView && missing.contains(si) && System.currentTimeMillis() < statusUntil) {
                 g.fill(sx + 1, sy + 1, sx + 17, sy + 17, 0x70FF0000); // ingredient the player does not have
             }
-            if (present != null && !slot.output() && (!present[si] || codechicken.nei.NEIConfig.PRESENCE_HIGHLIGHT_PRESENT.get())) {
-                if (presenceMode == 2) {
+            boolean marked = false;
+            if (!slot.output() && !slot.options().isEmpty()) {
+                marked = marks && ApiBridge.mark(g, ApiBridge.info(view), input, stack, sx + 1, sy + 1);
+                input++;
+            }
+            if (present != null && !marked && !slot.output() && slot.indexed() && (!present[si] || presenceMode != 3 && codechicken.nei.NEIConfig.PRESENCE_HIGHLIGHT_PRESENT.get())) {
+                if (presenceMode == 3) { // JEI's: only the missing slots, in its own red (recipeTransferMissingSlotHighlight)
+                    g.fill(sx + 1, sy + 1, sx + 17, sy + 17, 0x66FF0000);
+                } else if (presenceMode == 2) {
                     g.fill(sx + 1, sy + 1, sx + 17, sy + 17, present[si] ? 0x8000AA00 : 0x80AA0000);
                 } else { // NEI's icons: a tick / a cross in the slot's corner (nei_tabbed_sprites, 8 x 8; the corner is the icon position option)
-                    final int corner = codechicken.nei.NEIConfig.PRESENCE_ICON_POSITION.getAsInt(); // 0 top left .. 3 bottom right, 4 centre
-                    final int ix = corner == 4 ? sx + 5 : sx + (corner % 2 == 0 ? 1 : 9);
-                    final int iy = corner == 4 ? sy + 5 : sy + (corner < 2 ? 1 : 9);
-                    Tex.blit(g, Tex.SPRITES, 256, 256, ix, iy, present[si] ? 8 : 0, 40, 8, 8);
+                    Tex.blit(g, Tex.SPRITES, 256, 256, ApiBridge.markX(sx + 1), ApiBridge.markY(sy + 1), present[si] ? 8 : 0, 40, 8, 8);
                 }
             }
-            if (slot.output() && stack.getCount() > 1) g.itemDecorations(font, stack, sx + 1, sy + 1);
+            RecipeGrid.drawCount(g, font, slot, stack, sx, sy);
             if (slot.output() && view == prevChoiceView && choice != null
                     && choice.equals(codechicken.nei.item.FluidDisplay.idOf(stack))) {
                 drawChoice(g, sx + 1, sy + 1, 16, RecipeBookmarks.isFavoriteFor(view, choice));
@@ -1347,23 +1709,9 @@ public final class RecipeOverlay {
             }
         }
 
-        if (view.info().isEmpty()) {
-            Draw.arrow(g, left + GRID_X + 3 * 18 + 8, cellTop + 4 + 27);
-        } else { // a furnace type recipe (the only ones with a time line): NEI animates the arrow and the flame
-            final float cook = Draw.cookFraction();
-            Draw.progressArrow(g, left + GRID_X + 3 * 18 + 8, cellTop + 4 + 27, cook);
-            boolean fuel = false;
-            for (SlotView s : view.slots()) fuel |= !s.output() && !s.indexed();
-            if (fuel) Draw.flame(g, left + GRID_X + 18 + 1, cellTop + 4 + 20, cook);
-        }
-
-        if (!view.info().isEmpty()) {
-            g.text(font, Component.literal(view.info()), left + GRID_X + 66, cellTop + 50, 0xFF404040, false);
-        }
-
         if (resultItem != null) {
-            final int hx = left + W - 17;
-            final int hy = cellTop + 4 + 18 + 2;
+            final int hx = frameLeft + W - 17;
+            final int hy = cellTop + HEART_Y;
             if (Draw.in(mx, my, hx, hy, BTN, BTN * 2 + 2)) nextFrozenView = view;
             // NEI's favorite button: sets this recipe as the one used for its result in recipe trees
             if (codechicken.nei.NEIConfig.FAVORITES_ENABLED.getAsBoolean()) {
@@ -1379,25 +1727,35 @@ public final class RecipeOverlay {
                 final int py = hy + BTN + 2;
                 final boolean overPick = Draw.in(mx, my, hx, py, BTN, BTN);
                 Draw.button(g, hx, py, BTN, BTN, overPick);
-                plusIcon(g, hx, py, true);
-                plusHits.add(new Plus(hx, py, view));
+                plusIcon(g, hx, py);
+                plusHits.add(new Plus(hx, py, view, true));
                 if (overPick) hoveredPick = true;
-            } else if (screen instanceof AbstractContainerScreen<?> container
-                    && (view.crafting() != RecipeView.Crafting.NONE
-                            || codechicken.nei.recipe.CraftingBridge.hasCustom(container.getMenu()))) {
-                // shown for every crafting recipe; greyed out when it does not fit this screen's grid (e.g. a 3x3
-                // recipe in the 2x2 inventory grid), and clicking it then says so
+            } else if (screen instanceof AbstractContainerScreen<?> container) {
+                // as in NEI every recipe has a "+": greyed when the recipe does not fit this screen's grid (e.g. a 3x3 recipe
+                // in the 2x2 inventory grid) or the screen cannot take it at all (a furnace recipe)
                 // a modded crafting screen (AE2 terminal ...) is asked through JEI's transfer handlers
-                final boolean grid = RecipeTransfer.hasGrid(container) && !codechicken.nei.recipe.CraftingBridge.hasCustom(container.getMenu());
-                final boolean fits = grid ? RecipeTransfer.canTransfer(container, view)
-                        : codechicken.nei.recipe.CraftingBridge.state(container.getMenu(), view) == RecipeView.Drawn.Transfer.OK;
+                final boolean custom = codechicken.nei.recipe.CraftingBridge.hasCustom(container.getMenu());
+                final boolean grid = RecipeTransfer.movesItems(container);
+                final boolean faded = view.crafting() != RecipeView.Crafting.NONE && RecipeTransfer.showsOverlay(container);
+                // whether the click moves items, or (with Require Shift) only shows the recipe faded in the grid
+                final boolean moves = !faded ? HotkeyHelp.isShiftDown()
+                        : !NEIConfig.RECIPE_SHIFT_OVERLAY.getAsBoolean() || HotkeyHelp.isShiftDown();
+                final boolean drawable = faded && RecipeTransfer.canTransfer(container, view);
+                final RecipeView.Drawn.Transfer state = faded && !moves
+                        ? drawable ? RecipeView.Drawn.Transfer.OK : RecipeView.Drawn.Transfer.NONE
+                        : view.crafting() == RecipeView.Crafting.NONE && !custom ? RecipeView.Drawn.Transfer.NONE
+                        : grid ? RecipeTransfer.canTransfer(container, view) ? RecipeView.Drawn.Transfer.OK : RecipeView.Drawn.Transfer.NONE
+                                : codechicken.nei.recipe.CraftingBridge.state(container.getMenu(), view);
                 final int py = hy + BTN + 2;
-                Draw.button(g, hx, py, BTN, BTN, Draw.in(mx, my, hx, py, BTN, BTN));
                 // NEI: on a crafting grid the click only shows the recipe in the grid unless Shift is held or not required
-                plusIcon(g, hx, py, fits, !grid ? HotkeyHelp.isShiftDown()
-                        : !NEIConfig.RECIPE_SHIFT_OVERLAY.getAsBoolean() || HotkeyHelp.isShiftDown());
-                plusHits.add(new Plus(hx, py, view));
-                if (fits && grid && Draw.in(mx, my, hx, py, BTN, BTN)) ghostView = view;
+                plusButton(g, view, container, hx, py, state, moves, faded, grid, mx, my);
+            }
+            // buttons of other mods: up from the heart, then a second column to its left, clear of the result's frame
+            if (picker == null) {
+                final int up = (hy - cellTop) / (BTN + 2);
+                final int column = up + 2;
+                drawApiButtons(g, view, up + column, n -> n < up ? hx : hx - BTN - 2,
+                        n -> hy - (BTN + 2) * (n < up ? n + 1 : n - up - 1), mx, my);
             }
         }
     }
@@ -1426,32 +1784,11 @@ public final class RecipeOverlay {
         final int cellTop = y + 17;
         if (view.drawn() != null) {
             final RecipeView.Drawn d = view.drawn();
+            unfocus(d);
             d.draw(g, x + (w - d.width()) / 2, cellTop, -10000, -10000);
             return;
         }
-        final int gx = x + GRID_X;
-        if (view.crafting() != RecipeView.Crafting.NONE) {
-            for (int c = 0; c < 9; c++) Draw.slot(g, gx + c % 3 * 18, cellTop + 4 + c / 3 * 18, 18);
-        }
-        for (SlotView slot : view.slots()) {
-            final int sx = gx + slot.gx() * 18;
-            final int sy = cellTop + 4 + slot.gy() * 18;
-            final ItemStack stack = current(slot);
-            if (slot.output()) Draw.slot(g, sx - 4, sy - 4, 26);
-            else Draw.slot(g, sx, sy, 18);
-            Draw.stack(g, stack, sx + 1, sy + 1);
-            if (slot.output() && stack.getCount() > 1) g.itemDecorations(font, stack, sx + 1, sy + 1);
-        }
-        if (view.info().isEmpty()) {
-            Draw.arrow(g, gx + 3 * 18 + 8, cellTop + 4 + 27);
-        } else {
-            final float cook = Draw.cookFraction();
-            Draw.progressArrow(g, gx + 3 * 18 + 8, cellTop + 4 + 27, cook);
-            boolean fuel = false;
-            for (SlotView s : view.slots()) fuel |= !s.output() && !s.indexed();
-            if (fuel) Draw.flame(g, gx + 18 + 1, cellTop + 4 + 20, cook);
-            g.text(font, Component.literal(view.info()), gx + 66, cellTop + 50, 0xFF404040, false);
-        }
+        RecipeGrid.draw(g, font, view, x + (w - RecipeGrid.WIDTH) / 2, cellTop, Draw.cookFraction(), RecipeOverlay::current);
     }
 
     /** True while the item under the mouse is outside every recipe (the machines column): NEI's {@code getSlotAtPosition}. */
@@ -1459,13 +1796,38 @@ public final class RecipeOverlay {
         return !hovered.isEmpty() && hoveredView == null;
     }
 
-    /** The mouse button was let go: a dragged scroll bar stops. */
-    public void mouseReleased() {
+    /** The recipe whose own input handler took the last mouse press, and that press: the handler acts on the release. */
+    private RecipeView.Drawn pressedOn;
+    private RecipeView.Drawn.Input pressedInput;
+    private int pressedX;
+    private int pressedY;
+
+    /** The self-drawn recipe at this point as of the last frame, or null. */
+    private RecipeView.Drawn drawnAt(double mx, double my) {
+        if (scrolls() && !inArea(mx, my)) return null; // cut off at the edge of the recipe area
+        for (RecipeView.Drawn d : selfDrawn) if (d.contains((int) mx, (int) my)) return d;
+        return null;
+    }
+
+    /** The mouse button was let go: a dragged scroll bar stops, and a recipe that took the press acts on it. True if one did. */
+    public boolean mouseReleased(double mx, double my, RecipeView.Drawn.Input input) {
         dragBar = 0;
+        final RecipeView.Drawn on = pressedOn;
+        if (on == null || !input.key().equals(pressedInput.key())) return false;
+        pressedOn = null;
+        if (drawnAt(mx, my) == on) on.input(mx, my, input, false);
+        return true;
+    }
+
+    /** A key pressed while the mouse is over a recipe with an input handler of its own. True if the handler used it. */
+    boolean recipeKey(double mx, double my, RecipeView.Drawn.Input input) {
+        final RecipeView.Drawn under = drawnAt(mx, my);
+        return under != null && under.input(mx, my, input, false);
     }
 
     /** Handles a click anywhere on the window or tabs. Always consumes it. */
-    public void mouseClicked(double mx, double my, int button) {
+    public void mouseClicked(double mx, double my, int button, RecipeView.Drawn.Input input) {
+        pressedOn = null;
         // recipe search: the magnifier opens it, a click on the field focuses it, a click elsewhere leaves it
         if (searchOn) {
             final boolean overField = Draw.in(mx, my, left + 32, top + 16, SEARCH_W, 14);
@@ -1508,8 +1870,10 @@ public final class RecipeOverlay {
         }
 
         // the scroll bars: a click on the track moves the thumb there
-        if (infinite() && maxScroll() > 0 && Draw.in(mx, my, left + W - 4, areaTop, 5, areaBottom - areaTop)) {
-            scrollPx = (int) ((my - areaTop) * maxScroll() / Math.max(1, areaBottom - areaTop));
+        if (scrolls() && Draw.in(mx, my, trackX(), areaTop, TRACK_W, trackH())) {
+            final boolean onThumb = my >= thumbY() && my <= thumbY() + (int) thumbH();
+            grab = onThumb ? (float) my - thumbY() : thumbH() / 2; // beside the thumb, its middle goes to the mouse
+            dragList(my);
             dragBar = 1; // keeps following the mouse until the button is let go
             return;
         }
@@ -1518,8 +1882,8 @@ public final class RecipeOverlay {
             dragBar = 2;
             return;
         }
-        // NEI's infinite list: items and buttons outside the recipe area are cut off and take no clicks
-        final boolean cut = infinite() && mx >= left && mx < left + W && !inArea(mx, my);
+        // items and buttons outside the recipe area are cut off and take no clicks
+        final boolean cut = scrolls() && mx >= frameLeft && !inArea(mx, my);
 
         // GTNH's recipe options buttons on the window's right edge
         for (int i = 0; i < 2; i++) {
@@ -1535,20 +1899,20 @@ public final class RecipeOverlay {
         final int rightX = left + W - 5 - NAV_W;
         if (groups.size() > 1) {
             if (Draw.in(mx, my, left + 5, top + 3, NAV_W, NAV_H)) {
-                selectTab(tab - 1);
+                if (button == 0) selectTab(tab - 1); // NEI's arrows ignore the other buttons
                 return;
             }
             if (Draw.in(mx, my, rightX, top + 3, NAV_W, NAV_H)) {
-                selectTab(tab + 1);
+                if (button == 0) selectTab(tab + 1); // NEI's arrows ignore the other buttons
                 return;
             }
         }
         if (Draw.in(mx, my, left + 5, top + 17, NAV_W, NAV_H)) {
-            changePage(-1);
+            if (button == 0) changePage(-1);
             return;
         }
         if (Draw.in(mx, my, rightX, top + 17, NAV_W, NAV_H)) {
-            changePage(1);
+            if (button == 0) changePage(1);
             return;
         }
 
@@ -1562,6 +1926,7 @@ public final class RecipeOverlay {
                 return;
             }
             if (Draw.in(mx, my, p.x(), p.y(), BTN, BTN) && screen instanceof AbstractContainerScreen<?> container) {
+                if (!p.usable()) return; // greyed: the tooltip says why
                 final boolean custom = codechicken.nei.recipe.CraftingBridge.hasCustom(container.getMenu());
                 if (!custom && p.view().drawn() != null) { // a JEI recipe: the transfer handler of its mod does it
                     final String error = p.view().drawn().transfer(container.getMenu(), net.minecraft.client.Minecraft.getInstance().player,
@@ -1569,17 +1934,7 @@ public final class RecipeOverlay {
                     if (error != null) {
                         setStatus(error, 0xFF702020);
                     } else {
-                        setStatus(Lang.get("nei.recipe.placed"), 0xFF206020);
-                        closeRequested = true;
-                    }
-                    return;
-                }
-                if (custom || !RecipeTransfer.hasGrid(container)) { // a modded crafting screen: the mod's own or JEI's handler does the moving
-                    final String error = codechicken.nei.recipe.CraftingBridge.transfer(container.getMenu(),
-                            net.minecraft.client.Minecraft.getInstance().player, p.view(), button == 0 && HotkeyHelp.isShiftDown());
-                    if (error != null) {
-                        setStatus(error, 0xFF702020);
-                    } else {
+                        PolymorphBridge.filled(container, p.view());
                         setStatus(Lang.get("nei.recipe.placed"), 0xFF206020);
                         closeRequested = true;
                     }
@@ -1589,15 +1944,27 @@ public final class RecipeOverlay {
                 // grid until the screen closes; Shift + click (or any click without the option) fills the grid with as many
                 // sets as possible, Ctrl with one set
                 final boolean fill = !NEIConfig.RECIPE_SHIFT_OVERLAY.getAsBoolean() || HotkeyHelp.isShiftDown();
-                if (button != 0) return;
-                if (!fill) {
-                    if (RecipeTransfer.canTransfer(container, p.view())) {
+                if (!fill && p.view().crafting() != RecipeView.Crafting.NONE && RecipeTransfer.showsOverlay(container)) {
+                    if (button == 0 && RecipeTransfer.canTransfer(container, p.view())) {
                         final long clock = clockOf(p.view());
                         RecipeTransfer.showOverlay(container, p.view(), s -> current(s, clock));
                         closeRequested = true;
                     }
                     return;
                 }
+                if (!RecipeTransfer.movesItems(container)) { // a modded crafting screen: the mod's own or JEI's handler does the moving
+                    final String error = codechicken.nei.recipe.CraftingBridge.transfer(container.getMenu(),
+                            net.minecraft.client.Minecraft.getInstance().player, p.view(), button == 0 && HotkeyHelp.isShiftDown());
+                    if (error != null) {
+                        setStatus(error, 0xFF702020);
+                    } else {
+                        PolymorphBridge.filled(container, p.view());
+                        setStatus(Lang.get("nei.recipe.placed"), 0xFF206020);
+                        closeRequested = true;
+                    }
+                    return;
+                }
+                if (button != 0) return;
                 final RecipeTransfer.Result r = RecipeTransfer.transfer(container, p.view(),
                         HotkeyHelp.isCtrlDown() ? 1 : Integer.MAX_VALUE);
                 missingView = p.view();
@@ -1616,6 +1983,14 @@ public final class RecipeOverlay {
             }
         }
 
+        // buttons of other mods
+        for (ApiBtn b : cut ? List.<ApiBtn>of() : apiHits) {
+            if ((button == 0 || button == 1) && Draw.in(mx, my, b.x(), b.y(), BTN, BTN)) {
+                ApiBridge.buttonClick(b.button(), b.info(), button);
+                return;
+            }
+        }
+
         // heart: favorite recipe
         for (Heart h : cut ? List.<Heart>of() : heartHits) {
             if (button == 0 && Draw.in(mx, my, h.x(), h.y(), BTN, BTN)) {
@@ -1624,10 +1999,20 @@ public final class RecipeOverlay {
             }
         }
 
+        // the recipe's own input handler (JEI's addInputHandler), before the item under the mouse, as in JEI's window
+        final RecipeView.Drawn under = drawnAt(mx, my);
+        if (under != null && under.input(mx, my, input, true)) {
+            pressedOn = under;
+            pressedInput = input;
+            pressedX = (int) mx;
+            pressedY = (int) my;
+            return;
+        }
+
         // items: left = recipes, right = uses
         if (button == 0 || button == 1) {
             for (Hit hit : slotHits) {
-                if (hit.at(mx, my) && !(cut && hit.x() >= left)) {
+                if (hit.at(mx, my) && !(cut && hit.x() >= frameLeft)) {
                     final ItemStack target = lookupStack(hit.stack(), button == 1);
                     clickedStack = target;
                     if (anyRecipes(target, button == 1, true)) show(target.getItem(), button == 1, true);
@@ -1662,11 +2047,10 @@ public final class RecipeOverlay {
             return;
         }
         // a recipe with a scrolling list of its own (a tag page's items) takes the wheel over its layout
-        for (RecipeView.Drawn d : selfDrawn) {
-            if (d.contains((int) mx, (int) my) && d.scrolled(mx, my, scrollY)) return;
-        }
-        if (infinite() && inArea(mx, my) && maxScroll() > 0) {
-            scrollPx = Math.max(0, Math.min(scrollPx + dir * 18, maxScroll()));
+        final RecipeView.Drawn under = drawnAt(mx, my);
+        if (under != null && under.scrolled(mx, my, scrollY)) return;
+        if (scrolls() && Draw.in(mx, my, frameLeft, areaTop, trackX() + TRACK_W - frameLeft, trackH())) { // GTNH's ScrollContainer: 16 px a notch
+            scrollPx = Math.max(0, Math.min(scrollPx + dir * 16, maxScroll()));
             return;
         }
         if (HotkeyHelp.isShiftDown() || Draw.in(mx, my, left, top + 3, W, NAV_H)) {
@@ -1689,7 +2073,7 @@ public final class RecipeOverlay {
         if (history.isEmpty()) return false;
         final Nav nav = history.pop();
         if (nav.fixed() != null) {
-            showAll(nav.fixed(), false);
+            showAll(nav.fixed(), nav.pageStack(), nav.pageUses(), false);
             return true;
         }
         pendingFocus = nav.focus();

@@ -26,8 +26,9 @@ import java.util.Set;
  * Items of a group are
  *   - plain items (type 0): what the player already has, used up before anything is crafted,
  *   - recipe results (type 1) and recipe ingredients (type 2).
- * An ingredient is "supplied" by the result of another recipe in the group that makes it (its preferred item). The
- * recipes nothing else needs are the output recipes; their multiplier is what the player set. Everything below is
+ * An ingredient is "supplied" by the result of another recipe in the group that makes it, or that makes another item
+ * the slot accepts (its preferred item). The recipes nothing else needs are the output recipes; their multiplier is
+ * what the player set. Everything below is
  * derived: how many times each sub recipe must run so the output recipes get what they need.
  * </pre>
  */
@@ -57,7 +58,7 @@ public class ChainMath {
         }
 
         public long amount() {
-            return item.chanced ? 0 : item.factor * multiplier;
+            return item.chanced ? 0 : item.amountFor(multiplier);
         }
     }
 
@@ -72,6 +73,8 @@ public class ChainMath {
         final long factor;
         /** A chanced result: no amount, never a producer (see {@link BookmarkGrid.Item#chanced}). */
         final boolean chanced;
+        /** An ingredient a craft does not use up: needed once per recipe, not once per run (see {@link BookmarkGrid.Item#catalyst}). */
+        final boolean catalyst;
         long multiplier;
 
         Node(BookmarkGrid.Item src, long multiplier) {
@@ -82,6 +85,7 @@ public class ChainMath {
             this.type = src.type;
             this.factor = src.factor;
             this.chanced = src.chanced && src.type == 1;
+            this.catalyst = src.catalyst && src.type == 2;
             this.multiplier = multiplier;
         }
 
@@ -90,11 +94,11 @@ public class ChainMath {
         }
 
         long amount() {
-            return chanced ? 0 : factor * multiplier;
+            return amount(multiplier);
         }
 
         long amount(long mult) {
-            return chanced ? 0 : factor * mult;
+            return chanced ? 0 : catalyst ? (mult > 0 ? factor : 0) : factor * mult;
         }
 
         long multiplierFromAmount(long amount) {
@@ -134,6 +138,8 @@ public class ChainMath {
 
     /** Uses asked of each tool so far in this calculation (NEI's containerItemsCrafting, counted in uses). */
     protected final Map<String, Long> toolUses = new HashMap<>();
+    /** The catalysts (recipe and item) already asked for in this walk. */
+    private final Set<String> catalystTaken = new HashSet<>();
 
     protected final Map<String, Long> outputMultipliers = new HashMap<>();
     protected final List<Node> initialItems = new ArrayList<>();
@@ -379,23 +385,23 @@ public class ChainMath {
 
         for (Node ingr : ingredientsByRecipe.getOrDefault(recipeId, Collections.emptyList())) {
             if (!ingr.emptyFactor() && !prefs.containsKey(ingr)) {
-                Node active = null;
-                Node pref = null;
+                // NEI: a result that is the shown item goes first; failing that, a result that is another item the slot
+                // accepts (birch planks for a chest shown with oak planks). The largest wins, the first on a tie.
+                Node same = null;
+                Node other = null;
 
                 final BitSet matches = matchingResults(ingr);
                 for (int i = matches.nextSetBit(0); i >= 0; i = matches.nextSetBit(i + 1)) {
                     final Node item = recipeResults.get(i);
-                    if (!item.chanced && !item.emptyFactor() && !visited.contains(item.recipe)) {
-                        if ((active == null || item.amount(1) > active.amount(1)) && item.id.equals(ingr.id)) {
-                            active = item;
-                        } else if (pref == null || item.amount(1) > pref.amount(1)) {
-                            pref = item;
-                        }
+                    if (item.chanced || item.emptyFactor() || visited.contains(item.recipe)) continue;
+                    if (item.id.equals(ingr.id)) {
+                        if (same == null || item.amount(1) > same.amount(1)) same = item;
+                    } else if (other == null || item.amount(1) > other.amount(1)) {
+                        other = item;
                     }
                 }
 
-                if (active != null) pref = active;
-
+                final Node pref = same != null ? same : other;
                 if (pref != null) {
                     prefs.put(ingr, pref);
                     collectPreferred(pref.recipe, prefs, visited);
@@ -526,6 +532,7 @@ public class ChainMath {
         preferred.clear();
         required.clear();
         toolUses.clear();
+        catalystTaken.clear();
 
         for (String recipeId : outputMultipliers.keySet()) {
             collectPreferred(recipeId, preferred, new HashSet<>());
@@ -578,17 +585,19 @@ public class ChainMath {
     /** One item of the walk: the player's stock is used first, the rest is required of the recipe that makes it. */
     private void takeStep(Node ingr, Node pref, long ingrMultiplier) {
         long ingrAmount = ingr.amount(ingrMultiplier);
+        // a catalyst is needed once for the recipe, however many ways the walk comes to it
+        if (ingr.catalyst && ingrAmount > 0 && !catalystTaken.add(ingr.recipe + '\0' + ingr.id)) ingrAmount = 0;
         final long requested = ingrAmount;
         long inventoryAmount = 0;
 
         // a tool that stays in the grid and that a recipe of the chain makes: these uses join the ones already asked of
         // it, and the recipe makes only the tools the new total needs on top of the old one. (A tool nothing in the chain
         // makes stays in uses: the panel shows it as the durability it takes.)
-        final long perTool = ingrAmount > 0 && pref != null && ingr.type != 1 ? usesPerTool.applyAsLong(ingr.id) : 0;
+        final long perTool = ingrAmount > 0 && pref != null && ingr.type != 1 ? usesPerTool.applyAsLong(pref.id) : 0;
         if (perTool > 0) {
-            final long before = toolUses.getOrDefault(ingr.id, 0L);
+            final long before = toolUses.getOrDefault(pref.id, 0L);
             final long after = before + ingrAmount;
-            toolUses.put(ingr.id, after);
+            toolUses.put(pref.id, after);
             ingrAmount = tools(after, perTool) - tools(before, perTool);
         }
 
@@ -822,6 +831,7 @@ public class ChainMath {
                     stand.recipeId = recipe;
                     stand.factor = it.factor;
                     stand.chanced = it.chanced;
+                    stand.catalyst = it.catalyst;
                     stand.options = it.options;
                     shown1 = new Calc(stand, c.multiplier, c.shiftAmount, c.type);
                     calc.put(stand, shown1);
@@ -840,6 +850,7 @@ public class ChainMath {
                 copy.recipeId = item.recipeId;
                 copy.factor = item.factor;
                 copy.chanced = item.chanced;
+                copy.catalyst = item.catalyst;
                 copy.options = item.options;
                 sub.add(copy);
             }

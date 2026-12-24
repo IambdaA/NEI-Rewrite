@@ -47,4 +47,11 @@ public final class FabricClientPlatform implements ClientPlatform {
             return 0xFFFFFFFF; // a handler that needs a world: draw the sprite untinted
         }
     }
+
+    @Override
+    public void fillCreativeSearch(net.minecraft.client.multiplayer.SessionSearchTrees trees, net.minecraft.core.HolderLookup.Provider holders) {
+        final var stacks = java.util.List.copyOf(net.minecraft.world.item.CreativeModeTabs.searchTab().getDisplayItems());
+        trees.updateCreativeTooltips(holders, stacks);
+        trees.updateCreativeTags(stacks);
+    }
 }

@@ -33,7 +33,7 @@ public final class NEIClientEvents {
 
     static final int GLFW_KEY_ESCAPE = GLFW.GLFW_KEY_ESCAPE;
 
-    static final ItemPanel ITEMS = new ItemPanel(ItemList::getFiltered, false).withCollapsible();
+    static final ItemPanel ITEMS = new ItemPanel(ItemList::getFiltered, false).withCollapsible().withLoadingBar();
     static final BookmarkPanel BOOKMARKS = new BookmarkPanel("nei.bookmarks.hint_1", "nei.bookmarks.hint_2", "nei.bookmarks.hint_3", "nei.bookmarks.hint_4");
 
     /** NEI's item history: the items whose recipes or uses were looked up, newest first (max 50). */
@@ -89,6 +89,10 @@ public final class NEIClientEvents {
 
     private NEIClientEvents() {}
 
+    static {
+        codechicken.nei.bookmark.TreeState.loadToggles = CraftingTreeOverlay::loadToggles;
+    }
+
     /** NEI's {@code gui.hide}: while set, NEI draws and handles nothing except the key that brings it back. */
     // shortcut: not saved between sessions (NEI keeps inventory.hidden in its config), upgrade if that is missed
     static boolean hidden;
@@ -122,6 +126,11 @@ public final class NEIClientEvents {
             overlay = null;
         }
         return tree;
+    }
+
+    /** The open crafting tree window of this screen, or null. Drops nothing, so it can be asked while another screen is open. */
+    static CraftingTreeOverlay peekTree(Screen screen) {
+        return tree != null && tree.screen() == screen && tree.alive() ? tree : null;
     }
 
     static void openTree(Screen screen, int groupId) {
@@ -176,10 +185,10 @@ public final class NEIClientEvents {
     }
 
     /** Opens the recipe window on these recipes, one tab per recipe type (NEI's {@code openRecipeGui(handlerId)}). */
-    static void openViews(Screen screen, List<RecipeView> views) {
+    static void openViews(Screen screen, List<RecipeView> views, ItemStack about, boolean uses) {
         final RecipeOverlay open = overlayFor(screen);
-        if (open != null) open.showAll(views, true);
-        else overlay = new RecipeOverlay(screen, views);
+        if (open != null) open.showAll(views, about, uses, true);
+        else overlay = new RecipeOverlay(screen, views, about, uses);
         final CraftingTreeOverlay treeWindow = treeFor(screen);
         overlay.setPicker(treeWindow != null ? treeWindow::addRecipe : null);
     }
@@ -192,7 +201,7 @@ public final class NEIClientEvents {
         HotkeyHelp.reset();
         ItemZoom.reset();
         QUANTITY.blur();
-        if (!ItemList.isLoaded()) ItemList.load();
+        ItemList.hurry(); // a loading bar shows over the item panel while it goes on
         loadHistory();
         layoutKey = 0;
         SubsetMenu.close();

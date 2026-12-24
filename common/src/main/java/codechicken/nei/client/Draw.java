@@ -69,11 +69,17 @@ final class Draw {
     }
 
     /**
-     * The slate button of the NTNH pack, approximated with plain fills (no texture is included): a black edge that turns
+     * The slate button, drawn from our own {@code button_slate.png} (a resource pack may replace it) and, when that file is
+     * missing, approximated with plain fills: a black edge that turns
      * white under the mouse, a slate face, a lighter line on the top and left and a darker one on the bottom and right.
      * Disabled (a switched-off option) is the same pattern darker.
      */
     private static void ntnhButton(GuiGraphicsExtractor g, int x, int y, int w, int h, int state) {
+        if (Tex.slateAvailable()) {
+            // button_slate.png: 12 x 36, frames disabled, normal, mouse over (borders 2); a resource pack can replace it
+            Tex.nine(g, Tex.BUTTON_SLATE, 12, 36, x, y, w, h, 0, state * 12, 12, 12, 2, 2, 2, 2);
+            return;
+        }
         if (state == 0) bevel(g, x, y, w, h, 0xFF000000, 0xFF1C2228, 0xFF272D33, 0xFF2F363C, 0xFF11161B);
         else bevel(g, x, y, w, h, state == 2 ? 0xFFFFFFFF : 0xFF000000, 0xFF262E35, 0xFF40474D, 0xFF4F5962, 0xFF161D23);
     }
@@ -136,11 +142,11 @@ final class Draw {
         }
     }
 
-    /** A right-pointing grey arrow. {@code x} is its left end, {@code cy} its vertical centre. */
+    /** The grey arrow of the vanilla crafting screen, 22 x 15. {@code x} is its left end, {@code cy} its middle row. */
     static void arrow(GuiGraphicsExtractor g, int x, int cy) {
-        g.fill(x, cy - 2, x + 16, cy + 2, 0xFF8B8B8B);
-        for (int i = 0; i < 6; i++) {
-            g.fill(x + 16 + i, cy - 5 + i, x + 17 + i, cy + 5 - i, 0xFF8B8B8B);
+        g.fill(x, cy - 1, x + 14, cy + 2, 0xFF8B8B8B);
+        for (int i = 0; i < 8; i++) {
+            g.fill(x + 14 + i, cy - 7 + i, x + 15 + i, cy + 8 - i, 0xFF8B8B8B);
         }
     }
 
@@ -151,13 +157,13 @@ final class Draw {
 
     /**
      * NEI's furnace arrow ({@code drawProgressBar(74, 23, 176, 14, 24, 16, 48, 0)}): the empty arrow fills from left to
-     * right. {@code x} is its left end, {@code cy} its vertical centre; {@code fraction} is 0-1.
+     * right. {@code x} is its left end, {@code cy} its middle row; {@code fraction} is 0-1.
      */
     static void progressArrow(GuiGraphicsExtractor g, int x, int cy, float fraction) {
         final int filled = (int) (fraction * 22);
         for (int i = 0; i < 22; i++) {
-            final int top = i < 16 ? cy - 2 : cy - 5 + (i - 16);
-            final int bottom = i < 16 ? cy + 2 : cy + 5 - (i - 16);
+            final int top = i < 14 ? cy - 1 : cy - 7 + (i - 14);
+            final int bottom = i < 14 ? cy + 2 : cy + 8 - (i - 14);
             g.fill(x + i, top, x + i + 1, bottom, i < filled ? 0xFFFFFFFF : 0xFF8B8B8B);
         }
     }
@@ -200,5 +206,11 @@ final class Draw {
         g.pose().scale(0.5f, 0.5f);
         g.text(font, Component.literal(text), 0, 0, 0xFF000000 | color, true);
         g.pose().popMatrix();
+    }
+
+    /** The game's own button, which NEI's GuiNEIButton draws, so a resource pack changes it. {@code state}: 0 off, 1 normal, 2 mouse over. */
+    static void mcButton(GuiGraphicsExtractor g, int x, int y, int w, int h, int state) {
+        final String sprite = state == 0 ? "widget/button_disabled" : state == 2 ? "widget/button_highlighted" : "widget/button";
+        g.blitSprite(RenderPipelines.GUI_TEXTURED, net.minecraft.resources.Identifier.withDefaultNamespace(sprite), x, y, w, h);
     }
 }

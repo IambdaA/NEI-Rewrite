@@ -6,7 +6,10 @@
   "compatibilityLevel": "JAVA_25",
   "client": [
     "IngredientSupplierBuilderMixin",
-    "GrindstoneRecipeMakerMixin"
+    "GrindstoneRecipeMakerMixin",
+    "IngredientBlacklistMixin",
+    "EditModeConfigMixin",
+    "RecipeManagerMixin"
   ],
   "injectors": {
     "defaultRequire": 0

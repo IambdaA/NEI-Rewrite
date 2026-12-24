@@ -8,6 +8,7 @@ import codechicken.nei.Bookmarks;
 import codechicken.nei.bookmark.BookmarkGrid;
 import codechicken.nei.NEIActions;
 import codechicken.nei.NEIConfig;
+import codechicken.nei.api.Hovered;
 import codechicken.nei.item.ItemEntry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -41,7 +42,7 @@ final class MouseInput {
     static void pressed(ScreenEv event) {
         final Screen screen = event.getScreen();
         if (!active(screen)) return;
-        if (SidebarMover.click(event)) { // a moved sidebar button of another mod
+        if (treeFor(screen) == null && presetsFor(screen) == null && SidebarMover.click(event)) { // a moved sidebar button of another mod
             event.setCanceled(true);
             return;
         }
@@ -59,7 +60,7 @@ final class MouseInput {
             if (recipeWindow == null) {
                 treeWindow.mouseClicked(mx, my, button);
             } else if (recipeWindow.contains(mx, my)) {
-                recipeWindow.mouseClicked(mx, my, button);
+                recipeWindow.mouseClicked(mx, my, button, recipeInput(event));
                 if (recipeWindow.wantsClose()) overlay = null; // a recipe was picked for the tree
             } else {
                 overlay = null; // click outside the recipe window closes it
@@ -81,8 +82,9 @@ final class MouseInput {
         }
 
         if (searchBox != null) {
-            if (searchBox.isMouseOver(mx, my)) {
+            if (PanelLayout.overSearch(mx, my)) {
                 QUANTITY.blur();
+                if (button == 0) InventorySearch.clicked(searchBox.isFocused());
                 if (button == 1) {
                     searchBox.setValue(""); // right click clears, as in NEI
                 } else {
@@ -106,7 +108,7 @@ final class MouseInput {
 
         // The recipe window is modal over the container, but the side panels stay usable.
         if (open != null && open.contains(mx, my)) {
-            open.mouseClicked(mx, my, button);
+            open.mouseClicked(mx, my, button, recipeInput(event));
             if (open.wantsClose()) overlay = null; // the "+" put the recipe in the grid
             event.setCanceled(true);
             return;
@@ -124,8 +126,8 @@ final class MouseInput {
             return;
         }
 
-        // NEI's delete mode: a click on a slot deletes instead of picking up
-        if (Deleting.modeOn(screen)) {
+        // NEI's delete mode: a click on a slot deletes instead of picking up (a slot under the recipe window is not shown)
+        if (overlayFor(screen) == null && Deleting.modeOn(screen)) {
             final var slot = Frame.hovered(((AbstractContainerScreen<?>) screen));
             if (slot != null) {
                 Deleting.modeClick((AbstractContainerScreen<?>) screen, slot, button);
@@ -147,17 +149,24 @@ final class MouseInput {
             return;
         }
 
+        final codechicken.nei.api.BarButton barButton = button == 0 || button == 1 ? BarButtons.at(mx, my, screen.height) : null;
+        if (barButton != null) {
+            event.setCanceled(true);
+            BarButtons.click(barButton, screen, button);
+            return;
+        }
+
         if (CRAFTABLES.contains(mx, my)) {
             event.setCanceled(true);
             if (button == 2) middleDrag(screen, CRAFTABLES.entryAt(mx, my), 0);
-            else clickEntry(screen, CRAFTABLES.entryAt(mx, my), button, shift, mx, my);
+            else clickEntry(screen, CRAFTABLES.entryAt(mx, my), Hovered.Where.CRAFTABLES, button, shift, mx, my);
             return;
         }
 
         if (HISTORY.contains(mx, my)) {
             event.setCanceled(true);
             if (button == 2) middleDrag(screen, HISTORY.entryAt(mx, my), 0);
-            else clickEntry(screen, HISTORY.entryAt(mx, my), button, shift, mx, my);
+            else clickEntry(screen, HISTORY.entryAt(mx, my), Hovered.Where.HISTORY, button, shift, mx, my);
             return;
         }
 
@@ -171,7 +180,7 @@ final class MouseInput {
                 middleDrag(screen, BOOKMARKS.entryAt(mx, my), item == null ? 0 : item.amount);
                 return;
             }
-            clickEntry(screen, BOOKMARKS.entryAt(mx, my), button, shift, mx, my);
+            clickEntry(screen, BOOKMARKS.entryAt(mx, my), Hovered.Where.BOOKMARKS, button, shift, mx, my);
             return;
         }
 
@@ -183,7 +192,7 @@ final class MouseInput {
             }
             if (ITEMS.mouseClicked(mx, my, button)) return;
             if (button == 0 && HotkeyHelp.isAltDown() && ITEMS.altClicked(mx, my)) return;
-            clickEntry(screen, ITEMS.entryAt(mx, my), button, shift, mx, my);
+            clickEntry(screen, ITEMS.entryAt(mx, my), Hovered.Where.ITEM_PANEL, button, shift, mx, my);
             return;
         }
 
@@ -209,6 +218,46 @@ final class MouseInput {
         FastTransfer.before(container.getMenu());
     }
 
+    /**
+     * Whether {@link #pressed} would take this click, without doing anything. It asks the same things in the same order,
+     * so a change there belongs here too. Left out: Shift + click on a slot (FastTransfer), a click on the container.
+     */
+    static boolean takes(Screen screen, double mx, double my, int button) {
+        if (!active(screen)) return false;
+        if (treeFor(screen) != null || presetsFor(screen) != null || SidebarMover.over(screen, mx, my) || ItemDrag.active()) return true;
+        if (overlayFor(screen) != null) return true; // a click beside the recipe window closes it
+        if (PanelLayout.overSearch(mx, my) || quantityShown && QUANTITY.contains(mx, my)) return true;
+        final var container = (AbstractContainerScreen<?>) screen;
+        if (PanelLayout.subsetsShown(container) && SubsetMenu.contains(mx, my) || Toolbar.contains(mx, my, container)) return true;
+        final boolean overSlot = Frame.hovered(container) != null;
+        if (overSlot && Deleting.modeOn(screen)) return true;
+        if (button == 0 && (PanelLayout.overWrench(mx, my, screen.height) || PanelLayout.overBook(mx, my, screen.height))) return true;
+        if ((button == 0 || button == 1) && BarButtons.at(mx, my, screen.height) != null) return true;
+        if (CRAFTABLES.contains(mx, my) || HISTORY.contains(mx, my) || bookmarksVisible() && BOOKMARKS.contains(mx, my)
+                || ITEMS.contains(mx, my)) return true;
+        return button == 0 && !overSlot && ClickAreas.at(container, mx, my) != null;
+    }
+
+    /**
+     * Whether NEI draws something of its own over this point: a panel, a button, an open menu, the recipe window, or the
+     * crafting tree and the other windows that take the whole screen. True everywhere while a stack is dragged. Unlike
+     * {@link #takes} it leaves out what a click would do to the screen below: the delete mode, a machine's recipe area, and
+     * closing the recipe window from beside it.
+     */
+    static boolean covers(Screen screen, double mx, double my) {
+        if (!active(screen)) return false;
+        if (treeFor(screen) != null || presetsFor(screen) != null || SidebarMover.over(screen, mx, my) || ItemDrag.active()) return true;
+        final RecipeOverlay open = overlayFor(screen);
+        if (open != null && open.contains(mx, my)) return true;
+        if (PanelLayout.overSearch(mx, my) || quantityShown && QUANTITY.contains(mx, my)) return true;
+        final var container = (AbstractContainerScreen<?>) screen;
+        return PanelLayout.subsetsShown(container) && SubsetMenu.contains(mx, my) || Toolbar.contains(mx, my, container)
+                || PanelLayout.overWrench(mx, my, screen.height) || PanelLayout.overBook(mx, my, screen.height)
+                || BarButtons.at(mx, my, screen.height) != null
+                || CRAFTABLES.contains(mx, my) || HISTORY.contains(mx, my) || bookmarksVisible() && BOOKMARKS.contains(mx, my)
+                || ITEMS.contains(mx, my);
+    }
+
     /** NEI's afterSlotClick: notes where the cursor stack was picked up (see FastTransfer). */
     public static void onMousePressedPost(ScreenEv event) {
         if (!active(event.getScreen())) return;
@@ -225,14 +274,24 @@ final class MouseInput {
     public static void onMouseReleased(ScreenEv event) {
         final boolean swallow = swallowRelease;
         swallowRelease = false;
+        SubsetMenu.released();
         released(event);
         if (swallow && active(event.getScreen())) event.setCanceled(true);
+    }
+
+    /** The mouse event as a recipe's own input handler gets it. */
+    private static codechicken.nei.recipe.RecipeView.Drawn.Input recipeInput(ScreenEv event) {
+        final var mouse = event.getMouseButtonEvent();
+        return new codechicken.nei.recipe.RecipeView.Drawn.Input(
+                com.mojang.blaze3d.platform.InputConstants.Type.MOUSE.getOrCreate(mouse.button()), mouse.modifiers(), mouse);
     }
 
     static void released(ScreenEv event) {
         if (!active(event.getScreen())) return;
         final CraftingTreeOverlay treeWindow = treeFor(event.getScreen());
         if (treeWindow != null) {
+            final RecipeOverlay recipeWindow = overlayFor(event.getScreen());
+            if (recipeWindow != null) recipeWindow.mouseReleased(event.getMouseX(), event.getMouseY(), recipeInput(event));
             treeWindow.mouseReleased();
             event.setCanceled(true);
             return;
@@ -244,16 +303,30 @@ final class MouseInput {
             return;
         }
         final RecipeOverlay recipeOpen = overlayFor(event.getScreen());
-        if (recipeOpen != null) recipeOpen.mouseReleased(); // a dragged scroll bar of the recipe window stops
+        if (recipeOpen != null && recipeOpen.mouseReleased(event.getMouseX(), event.getMouseY(), recipeInput(event))) {
+            event.setCanceled(true); // the press was the recipe's own
+            return;
+        }
         if (BOOKMARKS.released(event.getMouseX(), event.getMouseY(), event.getButton(), HotkeyHelp.isAltDown())) {
             event.setCanceled(true);
             // a Shift + click on a bookmark that did not turn into a sorting drag is a click after all
             final ItemEntry deferred = BOOKMARKS.takeDeferredClick();
-            if (deferred != null) clickEntry(event.getScreen(), deferred, 0, true, event.getMouseX(), event.getMouseY());
+            if (deferred != null) clickEntry(event.getScreen(), deferred, Hovered.Where.BOOKMARKS, 0, true, event.getMouseX(), event.getMouseY());
         }
     }
 
+    /** The wheel moved an item of a container slot, which is no scrolling of NEI's. */
+    private static boolean slotWheel;
+
     public static void onMouseScrolled(ScreenEv event) {
+        slotWheel = false;
+        scrolled(event);
+        if (event.isCanceled() && !slotWheel) ApiHooks.did(codechicken.nei.api.PanelAction.SCROLL);
+        // the wheel must not reach the slots the recipe window hides
+        if (active(event.getScreen()) && overlayFor(event.getScreen()) != null) event.setCanceled(true);
+    }
+
+    private static void scrolled(ScreenEv event) {
         final Screen screen = event.getScreen();
         if (!active(screen)) return;
         AutoFocus.cancel();
@@ -303,6 +376,7 @@ final class MouseInput {
         if (!ITEMS.contains(mx, my) && !HISTORY.contains(mx, my) && !CRAFTABLES.contains(mx, my)
                 && !(bookmarksVisible() && BOOKMARKS.contains(mx, my)) && open == null
                 && FastTransfer.wheel((AbstractContainerScreen<?>) screen, dy)) {
+            slotWheel = true;
             event.setCanceled(true);
             return;
         }
@@ -321,12 +395,13 @@ final class MouseInput {
     /**
      * Left / right click on a panel item. As in NEI ({@code PanelWidget#mouseUp}): while cheating, a plain click gives
      * the item and Shift + click opens recipes / uses; otherwise (cheats off, or the recipe window is open) a click
-     * opens recipes (left) / uses (right).
+     * opens recipes (left) / uses (right). Mods are asked first ({@code API.addItemClick}).
      */
-    private static void clickEntry(Screen screen, ItemEntry entry, int button, boolean shift, double mx, double my) {
+    private static void clickEntry(Screen screen, ItemEntry entry, Hovered.Where where, int button, boolean shift, double mx, double my) {
         if (button != 0 && button != 1) return;
         if (heldClick(screen, button, mx, my)) return;
         if (entry == null) return;
+        if (ApiBridge.itemClicked(screen, entry.stack, where, button)) return;
         if (!shift && overlayFor(screen) == null && NEIConfig.CHEAT_ENABLED.getAsBoolean()
                 && !codechicken.nei.item.IngredientCarrier.is(entry.stack)
                 && !(codechicken.nei.item.FluidDisplay.is(entry.stack) && NEIActions.bucketOf(entry.stack).isEmpty())) {
@@ -346,6 +421,7 @@ final class MouseInput {
         if (entry == null || entry.stack.isEmpty()) return;
         final int count = amount > 0 ? amount : Math.max(1, QuantityBar.multiplier(entry.stack.getMaxStackSize()));
         ItemDrag.start(screen, entry.stack.copyWithCount(count));
+        if (ItemDrag.active()) ApiHooks.did(codechicken.nei.api.ItemAction.Type.COPY, ItemDrag.dragged());
     }
 
     /**
@@ -364,12 +440,12 @@ final class MouseInput {
         }
         final RecipeOverlay open = overlayFor(screen);
         if (open != null && open.contains(mx, my)) return;
-        if (GhostTargets.drop(screen, mx, my, held)) return;
-        if (searchBox != null && searchBox.isMouseOver(mx, my)) {
+        if (open == null && GhostTargets.drop(screen, mx, my, held)) return;
+        if (PanelLayout.overSearch(mx, my)) {
             searchBox.setValue(codechicken.nei.search.SearchParser.escapedText(held.getHoverName().getString()));
             return;
         }
-        if (screen instanceof AbstractContainerScreen<?> container && inWindow(container, mx, my)) {
+        if (open == null && screen instanceof AbstractContainerScreen<?> container && inWindow(container, mx, my)) {
             final var slot = Frame.hovered(container);
             if (slot != null && !ItemDrag.dropInto(container, slot, button)) ItemDrag.end();
             return;
@@ -425,6 +501,7 @@ final class MouseInput {
         if (heldDeletes(screen)) {
             if (button == 1) Deleting.decreaseHeld(container);
             else Deleting.deleteHeld(container);
+            Deleting.tell();
         } else if (creative) {
             final var player = Minecraft.getInstance().player; // as the creative screen drops a stack clicked outside
             final ItemStack drop = button == 1 ? held.split(1) : held.copyAndClear();
