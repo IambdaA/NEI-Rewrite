@@ -5,6 +5,7 @@
   "compatibilityLevel": "JAVA_25",
   "client": [
     "ContainerScreenMixin",
+    "CreativeModeTabMixin",
     "GuiGraphicsExtractorMixin",
     "GuiMixin",
     "KeyMappingMixin",

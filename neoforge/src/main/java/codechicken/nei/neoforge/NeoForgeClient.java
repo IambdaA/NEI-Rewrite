@@ -67,6 +67,7 @@ public final class NeoForgeClient {
             }
         });
         bus.addListener((ScreenEvent.Render.Background e) -> ClientHooks.renderBackground(e.getScreen(), e.getGuiGraphics()));
+        bus.addListener((ScreenEvent.Render.Foreground e) -> ClientHooks.renderSlots(e.getScreen(), e.getGuiGraphics()));
         // one tooltip, as in NEI: while the Alt hotkey box is up it replaces vanilla's tooltip for the slot (as JEI does for its own)
         bus.addListener(EventPriority.HIGHEST, (RenderTooltipEvent.GatherComponents e) -> {
             if (ClientHooks.suppressVanillaTooltip()) e.setCanceled(true);
@@ -99,4 +100,5 @@ public final class NeoForgeClient {
         bus.addListener((RenderGuiEvent.Post e) -> ClientHooks.hud(e.getGuiGraphics()));
         bus.addListener((RenderFrameEvent.Post e) -> ClientHooks.frameDone());
     }
+
 }

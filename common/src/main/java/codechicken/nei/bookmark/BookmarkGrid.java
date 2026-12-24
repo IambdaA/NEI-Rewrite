@@ -3,6 +3,7 @@ package codechicken.nei.bookmark;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -42,6 +43,16 @@ public final class BookmarkGrid {
         public String data;
         /** A result that drops only with a chance below 100%: listed, but never planned, never a producer or leftover. */
         public boolean chanced;
+        /**
+         * An ingredient a craft does not use up (a programmed circuit, a mold, a lens): the recipe needs one set of it,
+         * however often it runs, so its amount stays {@link #factor} and the chain counts it once.
+         */
+        public boolean catalyst;
+
+        /** The amount for this many runs of the recipe: {@link #factor} times it, or just {@link #factor} for a catalyst. */
+        public long amountFor(long multiplier) {
+            return catalyst ? (multiplier > 0 ? factor : 0) : factor * multiplier;
+        }
 
         public java.util.Set<String> optionSet() {
             final java.util.Set<String> set = new HashSet<>();
@@ -62,15 +73,54 @@ public final class BookmarkGrid {
     }
 
     /** One item of a recipe handed to {@link #addRecipe}. */
-    public record RecipeItem(String id, int count, List<String> options, boolean chanced) {
+    public record RecipeItem(String id, int count, List<String> options, boolean chanced, boolean catalyst) {
+
+        public RecipeItem(String id, int count, List<String> options, boolean chanced) {
+            this(id, count, options, chanced, false);
+        }
 
         public RecipeItem(String id, int count, List<String> options) {
-            this(id, count, options, false);
+            this(id, count, options, false, false);
         }
 
         public RecipeItem(String id, int count) {
-            this(id, count, null, false);
+            this(id, count, null, false, false);
         }
+    }
+
+    /**
+     * One ingredient slot of a recipe.
+     *
+     * @param pick    the item the slot shows, or the one chosen for it
+     * @param accepts every item the slot takes, in the slot's order, with how many of it
+     */
+    public record SlotUse(String pick, Map<String, Integer> accepts, boolean consumed) {}
+
+    /**
+     * The ingredients of a recipe: the slots with the same shown item as one entry. It accepts only what every one of
+     * those slots takes, so a recipe in the chain cannot supply a slot that does not take what it makes. A slot a craft
+     * does not use up asks for its count once; used up and kept slots of one item add as used up.
+     */
+    public static List<RecipeItem> mergeSlots(List<SlotUse> slots) {
+        final Map<String, List<String>> accepted = new LinkedHashMap<>();
+        final Map<String, Integer> used = new HashMap<>();
+        final Map<String, Integer> kept = new HashMap<>();
+
+        for (SlotUse slot : slots) {
+            final List<String> ids = accepted.get(slot.pick());
+            if (ids == null) accepted.put(slot.pick(), new ArrayList<>(slot.accepts().keySet()));
+            else ids.retainAll(slot.accepts().keySet());
+            if (slot.consumed()) used.merge(slot.pick(), slot.accepts().get(slot.pick()), Integer::sum);
+            else kept.merge(slot.pick(), slot.accepts().get(slot.pick()), Math::max);
+        }
+
+        final List<RecipeItem> out = new ArrayList<>(accepted.size());
+        for (Map.Entry<String, List<String>> e : accepted.entrySet()) {
+            final Integer sum = used.get(e.getKey());
+            out.add(sum != null ? new RecipeItem(e.getKey(), sum, e.getValue())
+                    : new RecipeItem(e.getKey(), kept.get(e.getKey()), e.getValue(), false, true));
+        }
+        return out;
     }
 
     /** A group's settings. */
@@ -199,12 +249,12 @@ public final class BookmarkGrid {
         final int min = isMiddleRecipe(groupId, recipeId) ? 1 : 0;
         long multiplier = Integer.MAX_VALUE;
         for (Item i : items) {
-            if (i.inRecipe(recipeId, groupId) && i.factor > 0 && !i.chanced) {
+            if (i.inRecipe(recipeId, groupId) && i.factor > 0 && !i.chanced && !i.catalyst) {
                 multiplier = Math.min(shiftMultiplier(Math.max(min, multiplierOf(i)), shift, min), multiplier);
             }
         }
         for (Item i : items) {
-            if (i.inRecipe(recipeId, groupId) && i.factor > 0 && !i.chanced) i.amount = clampAmount(i.factor * multiplier);
+            if (i.inRecipe(recipeId, groupId) && i.factor > 0 && !i.chanced) i.amount = clampAmount(i.amountFor(multiplier));
         }
         changed();
     }
@@ -259,6 +309,8 @@ public final class BookmarkGrid {
                 item.type = pass == 0 ? 1 : 2;
                 item.recipeId = recipeId;
                 item.factor = r.count();
+                item.catalyst = pass == 1 && r.catalyst();
+                if (item.catalyst) item.amount = clampAmount(item.amountFor(multiplier));
                 if (pass == 1 && r.options() != null && r.options().size() > 1) item.options = r.options();
                 items.add(item);
                 pop(item);
@@ -367,6 +419,7 @@ public final class BookmarkGrid {
             copy.options = it.options;
             copy.data = it.data;
             copy.chanced = it.chanced;
+            copy.catalyst = it.catalyst;
             items.set(i, copy);
             replaced.put(it, copy);
         }

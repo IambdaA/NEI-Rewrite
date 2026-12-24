@@ -1,26 +1,21 @@
 package codechicken.nei.jei;
 
-import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import codechicken.nei.NotEnoughItems;
-import codechicken.nei.item.FluidDisplay;
 import mezz.jei.api.gui.ingredient.IRecipeSlotDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotView;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
-import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.item.crafting.Ingredient;
-import net.minecraft.world.level.material.Fluid;
 
 /**
  * Which recipe outputs drop only sometimes. A slot is chanced when one of its tooltip lines is a chance line (the
  * addon's rule: Create, Farmer's Delight, GregTech's boosted lines, Thermal, or any "chance" key whose first number is
- * below 100), and a GregTech recipe is read exactly through {@code Content.isChanced()} by reflection (GregTech draws its
- * chance with its own widgets, so its tooltips often show nothing).
+ * below 100). The chance itself is the first number of a listed key, as a percentage; any other chance line says "chanced"
+ * without a number. GregTech's and Create's recipes are read exactly by {@link codechicken.nei.recipe.Facts} before this
+ * runs (GregTech draws its chance with its own widgets, so its tooltips often show nothing).
  */
 final class ChanceDetect {
 
@@ -30,53 +25,82 @@ final class ChanceDetect {
     /** Keys with "chance" in them that are not a drop chance: a miner's weight. */
     private static final Set<String> NOT_DROP = Set.of("occultism.jei.miner.chance");
 
-    private static final String GT_RECIPE = "com.gregtechceu.gtceu.api.recipe.GTRecipe";
-    private static final String GT_WRAPPER = "com.gregtechceu.gtceu.integration.jei.recipe.GTRecipeWrapper";
-    private static final AtomicBoolean WARNED = new AtomicBoolean();
-
     private ChanceDetect() {}
 
-    /** One GregTech output stack: the NEI id of its item or fluid, its amount, and whether it drops only sometimes. */
-    record Entry(String id, long amount, boolean chanced) {}
-
     /**
-     * Whether the slot's tooltip has a chance line. Chance lines come from the tooltip callbacks the recipe category put on
+     * The chance the slot's tooltip says: 1 for none, a number below 1 for a chance line with a percentage, NaN for a chance
+     * line without one. Chance lines come from the tooltip callbacks the recipe category put on
      * the slot, so only those run, on an empty tooltip ({@link #callbackLines}). The item's own tooltip, with every mod's
      * tooltip event and JEI's tag lookup, was half of NEI's recipe reading time in All the Mods 9 Expert. When the
      * callbacks can't be used that way, the whole tooltip is read as before. A problem reading it counts the slot as certain.
      */
     @SuppressWarnings("deprecation")
-    static boolean tooltipChanced(IRecipeSlotView slot) {
-        if (!(slot instanceof IRecipeSlotDrawable drawable)) return false;
+    static float tooltipRate(IRecipeSlotView slot) {
+        if (!(slot instanceof IRecipeSlotDrawable drawable)) return 1f;
         final List<Component> extra = callbackLines(slot);
-        if (extra != null) {
-            for (Component line : extra) if (chanceLine(line)) return true;
-            return false;
-        }
+        if (extra != null) return rateIn(extra);
         try {
-            for (Component line : codechicken.nei.client.Tooltips.offThread(drawable::getTooltip)) if (chanceLine(line)) return true;
+            return rateIn(codechicken.nei.client.Tooltips.offThread(drawable::getTooltip));
         } catch (RuntimeException | LinkageError e) {
             NotEnoughItems.LOGGER.debug("Could not read the tooltip of a recipe slot; its output counts as certain", e);
         }
-        return false;
+        return 1f;
+    }
+
+    /**
+     * The lines these tooltip callbacks add to an empty tooltip, or null when one of them fails or isn't a callback type
+     * this JEI has. For the light read ({@link LightRead}), whose slots keep the callbacks they were given.
+     */
+    static List<Component> linesOf(List<?> callbacks, IRecipeSlotView view) {
+        try {
+            final List<Component> lines = new java.util.ArrayList<>();
+            final mezz.jei.api.gui.builder.ITooltipBuilder builder = tooltipBuilder(lines);
+            for (Object callback : callbacks) {
+                if (callback instanceof mezz.jei.api.gui.ingredient.IRecipeSlotRichTooltipCallback rich) {
+                    rich.onRichTooltip(view, builder);
+                } else {
+                    return null;
+                }
+            }
+            return lines;
+        } catch (RuntimeException | LinkageError e) {
+            return null;
+        }
+    }
+
+    /** The chance these tooltip lines say: 1 for no chance line, else as {@link #tooltipRate}. */
+    static float rateIn(List<Component> lines) {
+        for (Component line : lines) {
+            final float rate = lineRate(line);
+            if (rate < 1f || Float.isNaN(rate)) return rate;
+        }
+        return 1f;
     }
 
     /** JEI's recipe slot fields: its tooltip callbacks, and its own renderers (null when the slot class has none). */
     private record SlotFields(java.lang.reflect.Field callbacks, java.lang.reflect.Field renderers) {}
 
     private static final Map<Class<?>, java.util.Optional<SlotFields>> SLOT_FIELDS = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<Class<?>, java.util.Optional<java.lang.reflect.Field>> OVERRIDES_MAP_FIELD = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final Map<Class<?>, java.util.Optional<java.lang.reflect.Field>> DELEGATE_FIELD = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final String JEI_FLUID_TANK_RENDERER = "mezz.jei.library.render.FluidTankRenderer";
+    private static final String JEI_DECORATING_RENDERER = "mezz.jei.common.ingredients.DecoratingIngredientRenderer";
 
     /**
      * The lines the slot's tooltip callbacks add to an empty tooltip, or null to read the whole tooltip instead: when the
      * slot isn't JEI's own kind (its callback list is found by type, so JEI versions that rename it still work), when
-     * the category gave the slot its own renderer (that renderer's tooltip could carry the chance), or when a callback
-     * fails without the item's lines in front of it.
+     * the category gave the slot its own custom renderer (JEI's built-in FluidTankRenderer never adds drop-chance lines,
+     * so standard fluid slots stay on the fast callback path instead of serializing on Tooltips.offThread), or when a
+     * callback fails without the item's lines in front of it.
      */
     private static List<Component> callbackLines(IRecipeSlotView slot) {
         final SlotFields fields = SLOT_FIELDS.computeIfAbsent(slot.getClass(), ChanceDetect::slotFields).orElse(null);
         if (fields == null) return null;
         try {
-            if (fields.renderers() != null && fields.renderers().get(slot) != null) return null;
+            if (fields.renderers() != null) {
+                final Object ro = fields.renderers().get(slot);
+                if (ro != null && !onlyBuiltInFluidRenderers(ro)) return null;
+            }
             final List<?> callbacks = (List<?>) fields.callbacks().get(slot);
             if (callbacks == null) return null;
             final List<Component> lines = new java.util.ArrayList<>();
@@ -89,6 +113,65 @@ final class ChanceDetect {
         } catch (RuntimeException | LinkageError | IllegalAccessException e) {
             return null;
         }
+    }
+
+    /** True if RendererOverrides holds only JEI's exact built-in FluidTankRenderer (which never emits drop-chance lines). */
+    private static boolean onlyBuiltInFluidRenderers(Object rendererOverrides) {
+        final java.lang.reflect.Field mapField = OVERRIDES_MAP_FIELD
+                .computeIfAbsent(rendererOverrides.getClass(), ChanceDetect::findMapField).orElse(null);
+        if (mapField == null) return false;
+        try {
+            final Map<?, ?> overrides = (Map<?, ?>) mapField.get(rendererOverrides);
+            if (overrides == null) return false;
+            for (Object renderer : overrides.values()) {
+                if (renderer == null) continue;
+                Object actual = renderer;
+                if (JEI_DECORATING_RENDERER.equals(actual.getClass().getName())) {
+                    final java.lang.reflect.Field del = DELEGATE_FIELD
+                            .computeIfAbsent(actual.getClass(), ChanceDetect::findDelegateField).orElse(null);
+                    if (del == null) return false;
+                    actual = del.get(actual);
+                    if (actual == null) return false;
+                }
+                if (!JEI_FLUID_TANK_RENDERER.equals(actual.getClass().getName())) return false;
+            }
+            return true;
+        } catch (RuntimeException | IllegalAccessException e) {
+            return false;
+        }
+    }
+
+    private static java.util.Optional<java.lang.reflect.Field> findMapField(Class<?> type) {
+        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers()) && Map.class.isAssignableFrom(field.getType())) {
+                    try {
+                        field.setAccessible(true);
+                        return java.util.Optional.of(field);
+                    } catch (RuntimeException e) {
+                        return java.util.Optional.empty();
+                    }
+                }
+            }
+        }
+        return java.util.Optional.empty();
+    }
+
+    private static java.util.Optional<java.lang.reflect.Field> findDelegateField(Class<?> type) {
+        for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
+            for (java.lang.reflect.Field field : c.getDeclaredFields()) {
+                if (!java.lang.reflect.Modifier.isStatic(field.getModifiers())
+                        && mezz.jei.api.ingredients.IIngredientRenderer.class.isAssignableFrom(field.getType())) {
+                    try {
+                        field.setAccessible(true);
+                        return java.util.Optional.of(field);
+                    } catch (RuntimeException e) {
+                        return java.util.Optional.empty();
+                    }
+                }
+            }
+        }
+        return java.util.Optional.empty();
     }
 
     private static java.util.Optional<SlotFields> slotFields(Class<?> type) {
@@ -116,67 +199,100 @@ final class ChanceDetect {
         return java.util.Optional.of(new SlotFields(callbacks, renderers));
     }
 
+    private static final java.lang.reflect.Constructor<?> TOOLTIP_BUILDER_CTOR = initTooltipBuilderCtor();
+
+    private static java.lang.reflect.Constructor<?> initTooltipBuilderCtor() {
+        try {
+            final Object sample = java.lang.reflect.Proxy.newProxyInstance(
+                    mezz.jei.api.gui.builder.ITooltipBuilder.class.getClassLoader(),
+                    new Class<?>[] { mezz.jei.api.gui.builder.ITooltipBuilder.class },
+                    (p, m, a) -> null);
+            return sample.getClass().getConstructor(java.lang.reflect.InvocationHandler.class);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return null;
+        }
+    }
+
     /**
      * A tooltip builder that keeps the text lines added to it. A proxy, so that it fits the builder of every JEI version;
      * the old-style callbacks JEI wraps read the lines back through toLegacyToComponents and swap them with removeAll.
      */
     private static mezz.jei.api.gui.builder.ITooltipBuilder tooltipBuilder(List<Component> lines) {
+        final java.lang.reflect.InvocationHandler handler = (proxy, method, args) -> {
+            switch (method.getName()) {
+                case "add" -> {
+                    if (args[0] instanceof Component line) lines.add(line);
+                    return null;
+                }
+                case "addAll" -> {
+                    for (Object o : (java.util.Collection<?>) args[0]) if (o instanceof Component line) lines.add(line);
+                    return null;
+                }
+                case "toLegacyToComponents" -> {
+                    return new java.util.ArrayList<>(lines);
+                }
+                case "removeAll" -> {
+                    lines.removeAll((java.util.Collection<?>) args[0]);
+                    return null;
+                }
+                case "clear" -> {
+                    lines.clear();
+                    return null;
+                }
+                case "getLines" -> {
+                    return new java.util.ArrayList<>();
+                }
+                case "equals" -> {
+                    return proxy == args[0];
+                }
+                case "hashCode" -> {
+                    return System.identityHashCode(proxy);
+                }
+                case "toString" -> {
+                    return "NEI chance check tooltip";
+                }
+                default -> {
+                    final Class<?> type = method.getReturnType();
+                    if (type == boolean.class) return false;
+                    if (type.isPrimitive() && type != void.class) return java.lang.reflect.Array.get(java.lang.reflect.Array.newInstance(type, 1), 0);
+                    return null;
+                }
+            }
+        };
+        if (TOOLTIP_BUILDER_CTOR != null) {
+            try {
+                return (mezz.jei.api.gui.builder.ITooltipBuilder) TOOLTIP_BUILDER_CTOR.newInstance(handler);
+            } catch (ReflectiveOperationException e) {
+                // fall back to Proxy.newProxyInstance
+            }
+        }
         return (mezz.jei.api.gui.builder.ITooltipBuilder) java.lang.reflect.Proxy.newProxyInstance(
                 mezz.jei.api.gui.builder.ITooltipBuilder.class.getClassLoader(),
-                new Class<?>[] { mezz.jei.api.gui.builder.ITooltipBuilder.class }, (proxy, method, args) -> {
-                    switch (method.getName()) {
-                        case "add" -> {
-                            if (args[0] instanceof Component line) lines.add(line);
-                            return null;
-                        }
-                        case "addAll" -> {
-                            for (Object o : (java.util.Collection<?>) args[0]) if (o instanceof Component line) lines.add(line);
-                            return null;
-                        }
-                        case "toLegacyToComponents" -> {
-                            return new java.util.ArrayList<>(lines);
-                        }
-                        case "removeAll" -> {
-                            lines.removeAll((java.util.Collection<?>) args[0]);
-                            return null;
-                        }
-                        case "clear" -> {
-                            lines.clear();
-                            return null;
-                        }
-                        case "getLines" -> {
-                            return new java.util.ArrayList<>();
-                        }
-                        case "equals" -> {
-                            return proxy == args[0];
-                        }
-                        case "hashCode" -> {
-                            return System.identityHashCode(proxy);
-                        }
-                        case "toString" -> {
-                            return "NEI chance check tooltip";
-                        }
-                        default -> {
-                            final Class<?> type = method.getReturnType();
-                            if (type == boolean.class) return false;
-                            if (type.isPrimitive() && type != void.class) return java.lang.reflect.Array.get(java.lang.reflect.Array.newInstance(type, 1), 0);
-                            return null;
-                        }
-                    }
-                });
+                new Class<?>[] { mezz.jei.api.gui.builder.ITooltipBuilder.class }, handler);
     }
 
-    private static boolean chanceLine(Component line) {
-        if (line == null) return false;
-        if (line.getContents() instanceof TranslatableContents text && chanceKey(text)) return true;
-        for (Component sibling : line.getSiblings()) if (chanceLine(sibling)) return true;
-        return false;
+    /** The chance a line says (see {@link #tooltipRate}); 1 when the line, with its siblings, has no chance in it. */
+    private static float lineRate(Component line) {
+        if (line == null) return 1f;
+        if (line.getContents() instanceof TranslatableContents text) {
+            final float rate = chanceRate(text);
+            if (rate < 1f || Float.isNaN(rate)) return rate;
+        }
+        for (Component sibling : line.getSiblings()) {
+            final float rate = lineRate(sibling);
+            if (rate < 1f || Float.isNaN(rate)) return rate;
+        }
+        return 1f;
     }
 
-    static boolean chanceKey(TranslatableContents text) {
+    /**
+     * The chance of a chance line: 1 when it is none, the first number as a fraction for a listed key, NaN when a chance
+     * line has no usable number (or a key not listed, whose number's unit is not known).
+     */
+    static float chanceRate(TranslatableContents text) {
         final String key = text.getKey();
         final boolean listed = CHANCE_KEYS.contains(key) || key.startsWith("gtceu.gui.content.chance_boosted");
-        if (!listed && (!key.contains("chance") || key.endsWith("_nc") || NOT_DROP.contains(key))) return false;
+        if (!listed && (!key.contains("chance") || key.endsWith("_nc") || NOT_DROP.contains(key))) return 1f;
         Double number = null;
         for (Object arg : text.getArgs()) {
             if (arg instanceof Number n) number = n.doubleValue();
@@ -196,90 +312,8 @@ final class ChanceDetect {
             if (number != null) break;
         }
         // a listed key means a drop below 100% unless its number says 100; any other key needs a number below 100
-        return listed ? number == null || number < 100 : number != null && number < 100;
-    }
-
-    /**
-     * The flag of one output with this id and amount, from GregTech's own outputs: all with that id the same flag gives it;
-     * mixed, the one output with this amount gives it, else chanced (over-crafting is the safe side). Null when GregTech
-     * lists no output of that id.
-     */
-    static Boolean resolve(List<Entry> gt, String id, long amount) {
-        boolean any = false;
-        boolean anyChanced = false;
-        boolean anyCertain = false;
-        Boolean byAmount = null;
-        int sameAmount = 0;
-        for (Entry e : gt) {
-            if (!e.id().equals(id)) continue;
-            any = true;
-            if (e.chanced()) anyChanced = true;
-            else anyCertain = true;
-            if (e.amount() == amount) {
-                byAmount = e.chanced();
-                sameAmount++;
-            }
-        }
-        if (!any) return null;
-        if (!(anyChanced && anyCertain)) return anyChanced;
-        return sameAmount == 1 ? byAmount : Boolean.TRUE;
-    }
-
-    /** GregTech's outputs of the recipe object behind a JEI layout; empty for any other recipe or when reading fails. */
-    static List<Entry> gregTech(Object recipe) {
-        if (recipe == null) return List.of();
-        try {
-            Object gt = recipe;
-            final String name = recipe.getClass().getName();
-            if (name.equals(GT_WRAPPER)) gt = recipe.getClass().getField("recipe").get(recipe);
-            else if (!name.equals(GT_RECIPE)) return List.of();
-            final List<Entry> result = new java.util.ArrayList<>();
-            final Map<?, ?> outputs = (Map<?, ?>) gt.getClass().getField("outputs").get(gt);
-            for (Map.Entry<?, ?> entry : outputs.entrySet()) {
-                final String cap = entry.getKey().getClass().getSimpleName();
-                if (!cap.equals("ItemRecipeCapability") && !cap.equals("FluidRecipeCapability")) continue;
-                for (Object content : (Iterable<?>) entry.getValue()) {
-                    final boolean chanced = (Boolean) content.getClass().getMethod("isChanced").invoke(content);
-                    final Object value = content.getClass().getField("content").get(content);
-                    if (value == null) continue;
-                    if ((value instanceof Ingredient ingredient ? itemsOf(ingredient) : call(value, "getItems")) instanceof ItemStack[] stacks) {
-                        for (ItemStack stack : stacks) {
-                            if (!stack.isEmpty()) result.add(new Entry(FluidDisplay.idOf(stack), stack.getCount(), chanced));
-                        }
-                    } else if (call(value, "getStacks") instanceof Object[] fluidStacks) {
-                        for (Object fluidStack : fluidStacks) {
-                            final Fluid fluid = (Fluid) call(fluidStack, "getFluid");
-                            final Object count = call(fluidStack, "getAmount");
-                            final long amount = count instanceof Number n ? n.longValue() : 0;
-                            if (fluid == null || amount <= 0) continue;
-                            final ItemStack carrier = FluidDisplay.stackOf(fluid, amount);
-                            if (!carrier.isEmpty()) result.add(new Entry(FluidDisplay.idOf(carrier), amount, chanced));
-                        }
-                    }
-                }
-            }
-            return result;
-        } catch (ReflectiveOperationException | RuntimeException | LinkageError e) {
-            if (WARNED.compareAndSet(false, true)) {
-                NotEnoughItems.LOGGER.warn("Could not read GregTech's chanced outputs; their slots use the tooltip lines", e);
-            }
-            return List.of();
-        }
-    }
-
-    /** A vanilla ingredient's stacks (this version has no getItems: its items are holders). */
-    private static ItemStack[] itemsOf(Ingredient ingredient) {
-        return ingredient.items().map(ItemStack::new).toArray(ItemStack[]::new);
-    }
-
-    /** The result of the public no-argument method, or null when the object has no such method. */
-    private static Object call(Object target, String name) throws ReflectiveOperationException {
-        final Method m;
-        try {
-            m = target.getClass().getMethod(name);
-        } catch (NoSuchMethodException e) {
-            return null;
-        }
-        return m.invoke(target);
+        if (listed ? number != null && number >= 100 : number == null || number >= 100) return 1f;
+        if (!listed || number == null || number <= 0) return Float.NaN;
+        return (float) (number / 100);
     }
 }

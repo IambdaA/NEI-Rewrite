@@ -27,7 +27,7 @@ public final class HistoryFile {
     private static long keyAt;
 
     /** {@link #worldKey()}, at most four times a second (callers ask every frame). */
-    static String currentWorld() {
+    public static String currentWorld() {
         final long now = System.currentTimeMillis();
         if (now - keyAt > 250) {
             keyAt = now;
@@ -45,7 +45,7 @@ public final class HistoryFile {
         return perWorld ? NotEnoughItems.platform().configDir().resolve("notenoughitems-" + base + "-" + currentWorld() + ".txt") : plain;
     }
 
-    static Path plainFile(String base) {
+    public static Path plainFile(String base) {
         return NotEnoughItems.platform().configDir().resolve("notenoughitems-" + base + ".txt");
     }
 

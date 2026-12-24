@@ -36,4 +36,15 @@ public final class NeoClientPlatform implements ClientPlatform {
         final FluidTintSource tint = model.fluidTintSource();
         return tint == null ? 0xFFFFFFFF : tint.colorAsStack(new FluidStack(fluid, 1000));
     }
+
+
+    @Override
+    public void fillCreativeSearch(net.minecraft.client.multiplayer.SessionSearchTrees trees, net.minecraft.core.HolderLookup.Provider holders) {
+        for (var tab : net.minecraft.world.item.CreativeModeTabs.allTabs()) {
+            if (!tab.hasSearchBar()) continue;
+            final var stacks = java.util.List.copyOf(tab.getDisplayItems());
+            trees.updateCreativeTooltips(holders, stacks, net.neoforged.neoforge.client.CreativeModeTabSearchRegistry.getNameSearchKey(tab));
+            trees.updateCreativeTags(stacks, net.neoforged.neoforge.client.CreativeModeTabSearchRegistry.getTagSearchKey(tab));
+        }
+    }
 }

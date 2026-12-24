@@ -52,8 +52,8 @@ final class MobOverlay {
     private static final int RED = 0xFFFF0000;
     private static final int YELLOW = 0xFFFFFF00;
 
-    /** One spawn spot: its block, the level height of its top (a snow layer lifts it) and which colour. */
-    private record Cell(int bx, int by, int bz, double y, boolean night) {
+    /** One spawn spot: its block, the level height of its top (a snow layer lifts it), colour, and Connected-style edge mask (1=W, 2=E, 4=N, 8=S). */
+    private record Cell(int bx, int by, int bz, double y, boolean night, byte edges) {
 
         double x() {
             return bx;
@@ -73,6 +73,7 @@ final class MobOverlay {
     /** The blocks of {@link #CELLS} by position, true where mobs spawn only at night: the Connected style looks up neighbours here. */
     private static final Map<Long, Boolean> BY_POS = new HashMap<>();
     private static long builtAt = -1000L;
+    private static int cellsVersion;
     // a scan in progress: it fills scanOut a few columns per tick, and replaces CELLS when it is done
     private static int scanIndex = -1;
     private static int scanReach, scanVert;
@@ -157,6 +158,7 @@ final class MobOverlay {
     private static void clear() {
         CELLS.clear();
         BY_POS.clear();
+        cellsVersion++;
         scanIndex = -1;
         scanOut = null;
         scanCenter = null;
@@ -186,12 +188,12 @@ final class MobOverlay {
             } else {
                 sink.quad(x, z, x + 1, z + 1, c.y(), withAlpha(rgb, TINT_ALPHA));
                 final int mark = withAlpha(rgb, MARK_ALPHA);
-                final Boolean mode = c.night();
-                // an outline strip along each side where the next block is not part of the same area
-                if (!mode.equals(BY_POS.get(key(c.bx() - 1, c.by(), c.bz())))) sink.quad(x, z, x + OUTLINE, z + 1, c.y(), mark);
-                if (!mode.equals(BY_POS.get(key(c.bx() + 1, c.by(), c.bz())))) sink.quad(x + 1 - OUTLINE, z, x + 1, z + 1, c.y(), mark);
-                if (!mode.equals(BY_POS.get(key(c.bx(), c.by(), c.bz() - 1)))) sink.quad(x, z, x + 1, z + OUTLINE, c.y(), mark);
-                if (!mode.equals(BY_POS.get(key(c.bx(), c.by(), c.bz() + 1)))) sink.quad(x, z + 1 - OUTLINE, x + 1, z + 1, c.y(), mark);
+                final byte edges = c.edges();
+                // an outline strip along each side where the next block is not part of the same area (precomputed at scan end)
+                if ((edges & 1) != 0) sink.quad(x, z, x + OUTLINE, z + 1, c.y(), mark);
+                if ((edges & 2) != 0) sink.quad(x + 1 - OUTLINE, z, x + 1, z + 1, c.y(), mark);
+                if ((edges & 4) != 0) sink.quad(x, z, x + 1, z + OUTLINE, c.y(), mark);
+                if ((edges & 8) != 0) sink.quad(x, z + 1 - OUTLINE, x + 1, z + 1, c.y(), mark);
             }
         }
     }
@@ -230,13 +232,27 @@ final class MobOverlay {
                 pos.set(x, y, z);
                 final int mode = spawnMode(level, pos, blockLimit);
                 if (mode == 0) continue;
-                scanOut.add(new Cell(x, y, z, y + yOffset(level, pos), mode == 1));
+                scanOut.add(new Cell(x, y, z, y + yOffset(level, pos), mode == 1, (byte) 0));
             }
         }
-        if (scanIndex >= side * side) { // done: show it
-            CELLS = scanOut;
+        if (scanIndex >= side * side) { // done: precompute Connected-style neighbour edges once, then swap
             BY_POS.clear();
-            for (Cell c : CELLS) BY_POS.put(key(c.bx(), c.by(), c.bz()), c.night());
+            for (int i = 0, n = scanOut.size(); i < n; i++) {
+                final Cell c = scanOut.get(i);
+                BY_POS.put(key(c.bx(), c.by(), c.bz()), c.night());
+            }
+            for (int i = 0, n = scanOut.size(); i < n; i++) {
+                final Cell c = scanOut.get(i);
+                final Boolean mode = c.night();
+                int edges = 0;
+                if (!mode.equals(BY_POS.get(key(c.bx() - 1, c.by(), c.bz())))) edges |= 1;
+                if (!mode.equals(BY_POS.get(key(c.bx() + 1, c.by(), c.bz())))) edges |= 2;
+                if (!mode.equals(BY_POS.get(key(c.bx(), c.by(), c.bz() - 1)))) edges |= 4;
+                if (!mode.equals(BY_POS.get(key(c.bx(), c.by(), c.bz() + 1)))) edges |= 8;
+                scanOut.set(i, new Cell(c.bx(), c.by(), c.bz(), c.y(), c.night(), (byte) edges));
+            }
+            CELLS = scanOut;
+            cellsVersion++;
             scanOut = null;
             scanIndex = -1;
         }

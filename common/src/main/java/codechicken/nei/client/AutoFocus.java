@@ -36,9 +36,13 @@ final class AutoFocus {
 
     private AutoFocus() {}
 
-    /** NEI's {@code isAllowedGuiAutoSearchFocus}: its default list holds the vanilla screens ({@code net.minecraft.client.gui.}). */
+    /**
+     * NEI's {@code isAllowedGuiAutoSearchFocus}: its default list holds the vanilla screens ({@code net.minecraft.client.gui.}).
+     * On Fabric before 26.1 the game's classes are named {@code net.minecraft.class_490} instead.
+     */
     private static boolean allowed(Screen screen) {
-        return screen.getClass().getName().startsWith("net.minecraft.client.gui.");
+        final String name = screen.getClass().getName();
+        return name.startsWith("net.minecraft.client.gui.") || name.startsWith("net.minecraft.class_");
     }
 
     /** A screen was opened (or resized). */

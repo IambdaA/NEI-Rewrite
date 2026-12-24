@@ -22,6 +22,7 @@ public final class ClientHooks {
     /** Reads the config and registers what NEI itself adds to the API; the loader then lets other mods register. */
     public static void setup() {
         NEIConfig.SPEC.load(NotEnoughItems.platform().configDir().resolve("notenoughitems-client.json"));
+        NEIConfig.GAME_LANGUAGE = () -> net.minecraft.client.Minecraft.getInstance().getLanguageManager().getSelected();
         // the fluid display items (JEI bridge) get a subset of their own
         API.addSubset("Fluids", entry -> FluidDisplay.is(entry.stack));
     }
@@ -33,12 +34,17 @@ public final class ClientHooks {
         ReleaseNotice.onTick();
         TerminalSearchSync.onTick();
         AutoCraft.onTick();
+        NetworkPull.onTick();
         Magnet.onTick();
         VillagerTrades.onTick();
         MobOverlay.onTick();
         CreativePlus.onTick();
         HighlightTips.onTick();
+        codechicken.nei.ItemList.preload();
         codechicken.nei.ItemList.prepareTooltips();
+        codechicken.nei.ApiEvents.onTick(ViewerCalls::hovered);
+        codechicken.nei.ApiEvents.treeTick(ApiHooks::treeGroup);
+        InventorySearch.onTick();
         // a language change or resource reload makes a new Language: names and tooltip text are made again
         final Object language = net.minecraft.locale.Language.getInstance();
         if (lastLanguage != null && language != lastLanguage) codechicken.nei.ItemList.refresh();
@@ -89,6 +95,15 @@ public final class ClientHooks {
         } finally {
             pose.popMatrix();
         }
+    }
+
+    /** Right after the screen drew its slots, before the carried item and the tooltips. The pose may be at the window's corner. */
+    public static void renderSlots(Screen screen, GuiGraphicsExtractor g) {
+        final org.joml.Matrix3x2fStack pose = g.pose();
+        pose.pushMatrix();
+        pose.identity();
+        InventorySearch.drawSlots(g, screen);
+        pose.popMatrix();
     }
 
     /** True while the Alt hotkey box stands in for vanilla's slot tooltip; the loader glue then drops the vanilla one. */
@@ -143,7 +158,9 @@ public final class ClientHooks {
 
     /** A screen is about to open; true cancels it (the creative inventory is replaced by the extended one). */
     public static boolean screenOpening(Screen next) {
-        return CreativePlus.onOpening(next);
+        if (CreativePlus.onOpening(next)) return true;
+        if (next instanceof net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen) codechicken.nei.item.CreativeTabs.fillSearch();
+        return false;
     }
 
     /** The mouse wheel turned with no screen open; true cancels it. */

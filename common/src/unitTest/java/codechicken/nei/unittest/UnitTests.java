@@ -19,6 +19,7 @@ public final class UnitTests {
     public static void main(String[] args) {
         final List<Suite> suites = List.of(
                 ChainMathTest::run,
+                ChainPropertyTest::run,
                 SearchParserTest::run,
                 BookmarkPayloadTest::run,
                 ReadableNumberTest::run,
@@ -36,13 +37,22 @@ public final class UnitTests {
                 SafeFileTest::run,
                 VariantIndexTest::run,
                 InternerTest::run,
+                PartsInOrderTest::run,
                 I18nTest::run,
                 CgGroupsTest::run,
                 BookmarkInvalidSlotsTest::run,
                 SettingsCodeTest::run,
-                RecipeQueryTest::run);
+                RecipeQueryTest::run,
+                ApiTest::run,
+                ModCallsTest::run,
+                codechicken.nei.search.PinyinTest::run,
+                codechicken.nei.client.PolymorphBridgeTest::run,
+                FactsTest::run,
+                codechicken.nei.jei.ChanceRateTest::run,
+                MachinePlanTest::run);
         final List<String> names = List.of(
                 "ChainMathTest",
+                "ChainPropertyTest",
                 "SearchParserTest",
                 "BookmarkPayloadTest",
                 "ReadableNumberTest",
@@ -60,11 +70,19 @@ public final class UnitTests {
                 "SafeFileTest",
                 "VariantIndexTest",
                 "InternerTest",
+                "PartsInOrderTest",
                 "I18nTest",
                 "CgGroupsTest",
                 "BookmarkInvalidSlotsTest",
                 "SettingsCodeTest",
-                "RecipeQueryTest");
+                "RecipeQueryTest",
+                "ApiTest",
+                "ModCallsTest",
+                "PinyinTest",
+                "PolymorphBridgeTest",
+                "FactsTest",
+                "ChanceRateTest",
+                "MachinePlanTest");
 
         int passes = 0;
         int fails = 0;

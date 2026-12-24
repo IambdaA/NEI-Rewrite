@@ -23,6 +23,9 @@ public interface ClientPlatform {
     /** The ARGB tint a fluid's still sprite is drawn with. */
     int fluidColor(Fluid fluid, FluidModel model);
 
+    /** Fills the creative inventory's search from the tabs as they are built now (NeoForge gives every tab with a search bar its own). */
+    void fillCreativeSearch(net.minecraft.client.multiplayer.SessionSearchTrees trees, net.minecraft.core.HolderLookup.Provider holders);
+
     Holder HOLDER = new Holder();
 
     /** Static holder, set by the loader's client entry point before any NEI class that needs it loads. */

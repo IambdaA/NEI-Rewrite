@@ -15,7 +15,8 @@ import net.minecraft.network.chat.Component;
 
 /**
  * JEI's key mappings when NEI runs JEI's library itself: NEI has its own keys, so every JEI key is unbound and never
- * matches. Nothing is registered with Minecraft, so no JEI keys show in the Controls screen.
+ * matches. The recipe and uses keys are objects of their own, because NEI's recipe window answers for those two with
+ * NEI's keys ({@code JeiInput}). Nothing is registered with Minecraft, so no JEI keys show in the Controls screen.
  */
 public final class NoKeyMappings {
 
@@ -23,12 +24,22 @@ public final class NoKeyMappings {
 
     public static IInternalKeyMappings create() {
         final ClassLoader loader = NoKeyMappings.class.getClassLoader();
-        final Object[] unbound = new Object[1];
-        unbound[0] = Proxy.newProxyInstance(loader,
-                new Class<?>[] { IJeiKeyMapping.class, IJeiKeyMappingWithExtraModifiers.class, IJeiKeyMappingInternal.class },
-                (proxy, method, args) -> answer(proxy, method, args, unbound[0]));
+        final Object unbound = key(loader);
+        final Object recipe = key(loader);
+        final Object uses = key(loader);
         return (IInternalKeyMappings) Proxy.newProxyInstance(loader, new Class<?>[] { IInternalKeyMappings.class },
-                (proxy, method, args) -> answer(proxy, method, args, unbound[0]));
+                (proxy, method, args) -> switch (method.getName()) {
+                    case "getShowRecipe" -> recipe;
+                    case "getShowUses" -> uses;
+                    default -> answer(proxy, method, args, unbound);
+                });
+    }
+
+    /** An unbound key; a method that returns a key gives the same one back. */
+    private static Object key(ClassLoader loader) {
+        return Proxy.newProxyInstance(loader,
+                new Class<?>[] { IJeiKeyMapping.class, IJeiKeyMappingWithExtraModifiers.class, IJeiKeyMappingInternal.class },
+                (proxy, method, args) -> answer(proxy, method, args, proxy));
     }
 
     /** The answer of an unbound key (or of the set of keys) to any method: no, nothing, the unbound key itself. */
