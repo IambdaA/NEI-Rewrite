@@ -239,7 +239,7 @@ final class Toolbar {
         final List<B> buttons = buttons(screen);
         for (int i = 0; i < buttons.size(); i++) {
             final B b = buttons.get(i);
-            final int[] p = pos(i, screen.width, screen.imageWidth);
+            final int[] p = pos(i, screen.width, PanelLayout.windowWidth(screen));
             final boolean over = Draw.in(mx, my, p[0], p[1], W, H);
             Draw.button(g, p[0], p[1], W, H, over || b.active());
             if (b.active()) { // NEI marks a switched-on button with a white outline
@@ -261,7 +261,7 @@ final class Toolbar {
     static boolean contains(double mx, double my, AbstractContainerScreen<?> screen) {
         if (!visible()) return false;
         for (int i = 0; i < count(); i++) {
-            final int[] p = pos(i, screen.width, screen.imageWidth);
+            final int[] p = pos(i, screen.width, PanelLayout.windowWidth(screen));
             if (Draw.in(mx, my, p[0], p[1], W, H)) return true;
         }
         return false;
@@ -273,7 +273,7 @@ final class Toolbar {
         if (button != 0 && button != 1) return true;
         final List<B> buttons = buttons(screen);
         for (int i = 0; i < buttons.size(); i++) {
-            final int[] p = pos(i, screen.width, screen.imageWidth);
+            final int[] p = pos(i, screen.width, PanelLayout.windowWidth(screen));
             if (Draw.in(mx, my, p[0], p[1], W, H)) {
                 if (buttons.get(i).name().equals("delete")) Deleting.button(screen, button == 1); // NEI: the delete button also takes a right click
                 else if (button == 0) buttons.get(i).action().run();

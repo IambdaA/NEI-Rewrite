@@ -202,14 +202,18 @@ final class IngredientCarriers {
         return manager.getIngredientHelper(ref.type()).getTagStream(ref.value()).map(Object::toString).toList();
     }
 
+    private static boolean isOddName(String name) {
+        return name == null || name.isBlank() || name.contains("translation{") || name.contains("literal{")
+                || name.contains("empty[");
+    }
+
     /** How many of a type's ingredients have a name a mod made wrongly ("translation{key=...}"). */
     static <V> int oddNames(IJeiRuntime rt, IIngredientType<V> type) {
         final IIngredientHelper<V> helper = rt.getIngredientManager().getIngredientHelper(type);
         int odd = 0;
         for (V value : rt.getIngredientManager().getAllIngredients(type)) {
             try {
-                final String name = helper.getDisplayName(value);
-                if (name == null || name.isBlank() || name.contains("translation{") || name.contains("literal{")) odd++;
+                if (isOddName(helper.getDisplayName(value))) odd++;
             } catch (RuntimeException | LinkageError e) {
                 odd++;
             }
@@ -284,9 +288,15 @@ final class IngredientCarriers {
         if (ref == null) return null;
         final String known = NAMES.get(id);
         if (known != null) return known;
-        final IJeiRuntime rt = runtime;
-        if (rt == null || !net.minecraft.client.Minecraft.getInstance().isSameThread()) return ref.name();
         String name = ref.name();
+        // Fast path: when JEI's helper already returns a clean display name, skip invoking full renderer tooltips
+        // synchronously on the client thread (which took 40+ seconds on packs with thousands of non-item ingredients).
+        if (!isOddName(name)) {
+            NAMES.put(id, name);
+            return name;
+        }
+        final IJeiRuntime rt = runtime;
+        if (rt == null || !net.minecraft.client.Minecraft.getInstance().isSameThread()) return name;
         try {
             final List<Component> lines = tooltipOf(rt.getIngredientManager(), ref, 1);
             if (!lines.isEmpty() && !lines.get(0).getString().isBlank()) name = lines.get(0).getString();

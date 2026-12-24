@@ -15,14 +15,13 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 
 /**
- * NEI's own item tooltip, drawn by hand so it can add the "Hold ALT for hotkeys" hint and the mod name:
+ * NEI's own item tooltip, drawn by hand so it can add the "Hold ALT for hotkeys" hint:
  *
  * <pre>
  * Stone
  * Hold ALT for hotkeys
  *
  * (the item's normal tooltip lines, e.g. enchantments)
- * Minecraft
  * </pre>
  *
  * Panels and the recipe window only {@link #request} a tooltip while they draw; the tooltip is drawn once, last, by
@@ -39,6 +38,8 @@ final class ItemTooltip {
     private static HotkeyHelp.Where pendingWhere = HotkeyHelp.Where.LIST;
     /** Extra lines right under the item's name (the crafting tree's "Still needed: 4" and the like). */
     private static List<Component> pendingState = List.of();
+    /** What the recipe under the mouse does to the item's name and own lines (JEI's slot tooltip callbacks), or null. */
+    private static java.util.function.Function<List<Component>, codechicken.nei.recipe.RecipeView.Drawn.SlotLines> pendingEdit;
     /** A plain text box (toolbar buttons). */
     private static List<Component> pendingPlain = List.of();
     /** Name of the subset row under the mouse, or null. */
@@ -53,13 +54,31 @@ final class ItemTooltip {
 
     private ItemTooltip() {}
 
+    /** The lines of the last item tooltip drawn (the test driver reads them). */
+    private static List<Component> lastLines = List.of();
+
+    /** The item the last frame's tooltip was for, and where it was, whether or not Alt showed its hotkeys. */
+    private static ItemStack shown = ItemStack.EMPTY;
+    private static HotkeyHelp.Where shownWhere = HotkeyHelp.Where.LIST;
+
+    static ItemStack shown() {
+        return shown;
+    }
+
+    static HotkeyHelp.Where shownWhere() {
+        return shownWhere;
+    }
+
     /** Call at the start of a frame. */
     static void begin() {
         pending = ItemStack.EMPTY;
         pendingStrip = 0;
         pendingHeart = false;
+        pendingOverlay = null;
         pendingState = List.of();
+        pendingEdit = null;
         pendingPlain = List.of();
+        pendingPage = null;
         pendingSubset = null;
         pendingAccepts = List.of();
         pendingRecipe = null;
@@ -104,6 +123,20 @@ final class ItemTooltip {
         pending = ItemStack.EMPTY;
     }
 
+    /**
+     * A recipe's "+" button: whether it can be used, what is missing, whether a click moves items, whether it needs Shift to,
+     * and whether it is a crafting grid NEI fills itself.
+     */
+    record Overlay(boolean usable, boolean blocked, List<ItemStack> missing, boolean fill, boolean requireShift, boolean grid) {}
+
+    private static Overlay pendingOverlay;
+
+    /** Asks for GTNH's "Recipe Overlay" tooltip of a recipe's "+" (Alt lists what the clicks and keys do). */
+    static void requestOverlay(Overlay overlay) {
+        pendingOverlay = overlay;
+        pending = ItemStack.EMPTY;
+    }
+
     /** Asks for the "Bookmarks Group" tooltip of the strip beside the bookmarks. */
     static void requestStrip(boolean inGroup, boolean crafting) {
         pendingStrip = !inGroup ? 1 : crafting ? 3 : 2;
@@ -127,51 +160,91 @@ final class ItemTooltip {
         pending = stack;
         pendingWhere = where;
         pendingState = stateLines;
+        pendingEdit = null;
+    }
+
+    /** Lets the recipe under the mouse change the lines of the item tooltip just requested. */
+    static void requestEdit(java.util.function.Function<List<Component>, codechicken.nei.recipe.RecipeView.Drawn.SlotLines> edit) {
+        pendingEdit = edit;
+    }
+
+    /** The recipe page under the mouse, which draws its own tooltip (a JEI category's text over an arrow). */
+    private static codechicken.nei.recipe.RecipeView.Drawn pendingPage;
+    private static boolean drawingPage;
+
+    /** The recipe page under the mouse draws its own tooltip when nothing of NEI's asks for one. */
+    static void requestPage(codechicken.nei.recipe.RecipeView.Drawn page) {
+        pendingPage = page;
+    }
+
+    /** True while a recipe page draws its tooltip through the game: the loader glue lets that one pass. */
+    static boolean drawingPage() {
+        return drawingPage;
+    }
+
+    private static void drawPage(GuiGraphics g, int mx, int my) {
+        drawingPage = true;
+        try {
+            pendingPage.overlays(g, mx, my);
+        } finally {
+            drawingPage = false;
+        }
+        // from 26.1 on the game keeps a tooltip for the end of the screen's own drawing, which is over by now
     }
 
     /** Call at the end of a frame, after everything else is drawn. */
     static void flush(GuiGraphics g, int mx, int my, int sw, int sh) {
+        shown = pendingSubset == null && !pendingHeart && pendingOverlay == null && pendingStrip == 0 && pendingPlain.isEmpty() ? pending : ItemStack.EMPTY;
+        shownWhere = pendingWhere;
+        // with Alt held, NEI adds the hotkey lines under the tooltip's name and drops the "Hold ALT" line
+        final boolean help = HotkeyHelp.helpDown();
         if (pendingSubset != null) {
-            if (HotkeyHelp.helpDown()) {
-                HotkeyHelp.drawSubset(g, mx, my, sw, sh, pendingSubset);
-            } else {
-                box(g, mx, my, sw, sh, hinted(Component.literal(pendingSubset)), 0, 0);
-            }
+            final List<Component> lines = help ? titled(Component.literal(pendingSubset), HotkeyHelp.subsetTips())
+                    : hinted(Component.literal(pendingSubset));
+            box(g, mx, my, sw, sh, lines, help ? 2 : 0);
             return;
         }
         if (pendingHeart) {
-            if (HotkeyHelp.helpDown()) {
-                HotkeyHelp.drawHeart(g, mx, my, sw, sh, pendingHeartMulti);
-            } else {
-                final List<Component> heartLines = new java.util.ArrayList<>();
-                heartLines.add(Lang.of("nei.hotkeys.title_favorite"));
-                heartLines.addAll(pendingHeartState);
-                if (hintShown()) heartLines.add(hintLine());
-                box(g, mx, my, sw, sh, heartLines, 0, 0);
-            }
+            final List<Component> lines = new java.util.ArrayList<>();
+            lines.add(Lang.of("nei.hotkeys.title_favorite"));
+            final List<Component> tips = help ? HotkeyHelp.heartTips(pendingHeartMulti) : List.of();
+            lines.addAll(tips);
+            lines.addAll(pendingHeartState);
+            if (!help && hintShown()) lines.add(hintLine());
+            box(g, mx, my, sw, sh, lines, help ? 2 : 0, tips.isEmpty() ? -1 : tips.size(), null);
+            return;
+        }
+        if (pendingOverlay != null) {
+            drawOverlayButton(g, mx, my, sw, sh, pendingOverlay);
             return;
         }
         if (pendingStrip != 0) {
-            if (HotkeyHelp.helpDown()) {
-                HotkeyHelp.drawStrip(g, mx, my, sw, sh, pendingStrip >= 2, pendingStrip == 3 || pendingStrip == 5, pendingStrip >= 4);
-            } else {
-                box(g, mx, my, sw, sh, hinted(Lang.of("nei.hotkeys.title_group")), 0, 0,
-                        pendingChain.isEmpty() ? null : new Stack(new ArrayList<>(pendingChain)));
-            }
+            final Component title = Lang.of("nei.hotkeys.title_group");
+            final List<Component> lines = help
+                    ? titled(title, HotkeyHelp.stripTips(mx, my, pendingStrip >= 2, pendingStrip == 3 || pendingStrip == 5, pendingStrip >= 4))
+                    : hinted(title);
+            box(g, mx, my, sw, sh, lines, help ? 2 : 0, help && lines.size() > 1 ? lines.size() - 1 : -1,
+                    pendingChain.isEmpty() ? null : new Stack(new ArrayList<>(pendingChain)));
             return;
         }
         if (!pendingPlain.isEmpty()) {
-            box(g, mx, my, sw, sh, pendingPlain, 0, 0);
+            box(g, mx, my, sw, sh, pendingPlain, 0);
             return;
         }
-        if (pending.isEmpty()) return;
-
-        if (HotkeyHelp.helpDown()) {
-            HotkeyHelp.draw(g, mx, my, sw, sh, pending, pendingWhere);
-        } else if (pendingWhere != HotkeyHelp.Where.SLOT) {
-            // slots of the container screen already get vanilla's own tooltip
-            draw(g, mx, my, sw, sh, pending);
+        if (pending.isEmpty()) {
+            if (pendingPage != null) drawPage(g, mx, my);
+            return;
         }
+
+        // slots of the container screen already get vanilla's own tooltip, except while Alt is held
+        if (help || pendingWhere != HotkeyHelp.Where.SLOT) draw(g, mx, my, sw, sh, pending);
+    }
+
+    private static List<Component> titled(Component title, List<Component> tips) {
+        final List<Component> lines = new ArrayList<>();
+        lines.add(title);
+        lines.addAll(tips);
+        return lines;
     }
 
     /** The display name of the mod that owns the item, e.g. "Minecraft". */
@@ -180,18 +253,35 @@ final class ItemTooltip {
         return NotEnoughItems.platform().modName(namespace);
     }
 
-    /** The item's own tooltip lines after its name (enchantments, lore ...), for the Alt help box. */
-    static List<Component> extraLines(ItemStack stack) {
-        final List<Component> lines = normalLines(stack);
-        return lines.size() > 1 ? lines.subList(1, lines.size()) : List.of();
-    }
+    private static final long TOOLTIP_CACHE_MS = 100L;
+    private static ItemStack cachedStack = ItemStack.EMPTY;
+    private static int cachedCount;
+    private static boolean cachedAdvanced;
+    private static Object cachedLevel;
+    private static long cachedAt;
+    private static List<Component> cachedLines = List.of();
 
     private static List<Component> normalLines(ItemStack stack) {
         final List<Component> carried = CarrierRenderer.tooltip(stack); // a JEI ingredient that is no item: JEI's own lines
         if (carried != null) return carried;
+        final long now = System.currentTimeMillis();
+        final boolean adv = Tooltips.advanced();
+        final Object level = Minecraft.getInstance().level;
+        final boolean same = !cachedStack.isEmpty() && cachedCount == stack.getCount()
+                && ItemStack.isSameItemSameComponents(cachedStack, stack);
+        if (same && cachedAdvanced == adv && cachedLevel == level && now - cachedAt < TOOLTIP_CACHE_MS) {
+            return cachedLines;
+        }
         try {
             // as vanilla's slots: the level's context, and the advanced lines with F3+H
-            return SpawnerLook.recolored(stack, withoutOpWarning(stack, Tooltips.lines(stack)));
+            final List<Component> lines = SpawnerLook.recolored(stack, withoutOpWarning(stack, Tooltips.lines(stack)));
+            cachedStack = stack.copy();
+            cachedCount = stack.getCount();
+            cachedAdvanced = adv;
+            cachedLevel = level;
+            cachedAt = now;
+            cachedLines = lines;
+            return lines;
         } catch (RuntimeException e) {
             return List.of(stack.getHoverName()); // a broken third-party tooltip must not break the panel
         }
@@ -244,7 +334,7 @@ final class ItemTooltip {
 
     /** "Hold ALT for hotkeys" with ALT highlighted. */
     static Component hintLine() {
-        return Lang.of("nei.tooltip.hold_alt", Lang.of("nei.tooltip.alt").withStyle(s -> s.withColor(0xFFFF55)))
+        return Lang.of("nei.tooltip.hold_alt", Lang.of("nei.tooltip.alt").withStyle(s -> s.withColor(0xFFAA00)))
                 .withStyle(s -> s.withColor(0xAAAAAA));
     }
 
@@ -289,24 +379,43 @@ final class ItemTooltip {
             }
         }
 
-        // another mod (or JEI) may have put the mod name in already: it is shown once, last, as in NEI
-        final String modText = modName(stack);
-        extra.removeIf(line -> net.minecraft.ChatFormatting.stripFormatting(line.getString()).trim().equals(modText));
+        // what the recipe's category adds to its slot, then what other mods add to every tooltip of NEI's
+        if (pendingEdit != null) {
+            final List<Component> all = new ArrayList<>(extra.size() + 1);
+            all.add(name);
+            all.addAll(extra);
+            final var slot = pendingEdit.apply(all);
+            final List<Component> edited = slot.lines();
+            if (slot.only()) { // the category cleared the tooltip: its own lines and nothing of NEI's, as in JEI
+                lastLines = edited;
+                if (edited.isEmpty()) return;
+                final List<Component> own = new ArrayList<>(edited);
+                if (HotkeyHelp.helpDown()) own.addAll(1, HotkeyHelp.itemTips(stack, pendingWhere));
+                box(g, mx, my, sw, sh, own, own.size() > 1 ? 2 : 0);
+                return;
+            }
+            extra.clear();
+            if (!edited.isEmpty()) {
+                name = edited.get(0);
+                extra.addAll(edited.subList(1, edited.size()));
+            }
+        }
+        extra.addAll(ApiBridge.tooltipLines(stack, fluid));
+
+        // no mod name line of our own: NEI adds none
         final Component hint = hintLine();
-        final Component mod = Component.literal(modText).withStyle(s -> s.withColor(0x5555FF).withItalic(true));
 
-        final List<Component> lines = new ArrayList<>();
-        lines.add(name);
+        final boolean help = HotkeyHelp.helpDown();
+        final List<Component> tips = help ? HotkeyHelp.itemTips(stack, pendingWhere) : List.of();
+        final List<Component> lines = titled(name, tips);
         lines.addAll(pendingState);
-        if (hintShown()) lines.add(hint);
+        if (!help && hintShown()) lines.add(hint);
         lines.addAll(extra);
-        // a result of a recipe: the key that favorites the recipe for it, in the same box just above the mod name
-        final boolean favoriteHint = pendingWhere == HotkeyHelp.Where.RECIPE && HotkeyHelp.recipeResult;
-        if (favoriteHint) lines.add(favoriteLine());
-        lines.add(mod);
+        // a result of a recipe: the key that favorites the recipe for it, last in the same box
+        if (pendingWhere == HotkeyHelp.Where.RECIPE && HotkeyHelp.recipeResult) lines.add(favoriteLine());
 
-        final int gapAfterName = 2;
-        final int gapBeforeMod = extra.isEmpty() && !favoriteHint ? 0 : 4;
+        lastLines = lines;
+
         final List<Block> blocks = new ArrayList<>();
         if (pendingAccepts.size() > 1) {
             // NEI shows 4 rows (the rest as "+n"); with Shift held, as many rows as fit on the screen, so a big tag can be
@@ -316,12 +425,12 @@ final class ItemTooltip {
                     pendingActive, all, 0, true));
             final int fits = 4 * ItemLine.MAX_COLUMNS;
             if (!HotkeyHelp.isShiftDown() && pendingAccepts.size() > fits) {
-                lines.add(lines.size() - 1, Lang.of("nei.tooltip.shift_all_accepted", pendingAccepts.size())
+                lines.add(Lang.of("nei.tooltip.shift_all_accepted", pendingAccepts.size())
                         .withStyle(net.minecraft.ChatFormatting.DARK_GRAY));
             }
         }
         if (pendingRecipe != null) blocks.add(new RecipeBlock(pendingRecipe));
-        box(g, mx, my, sw, sh, lines, gapAfterName, gapBeforeMod, blocks.isEmpty() ? null : new Stack(blocks));
+        box(g, mx, my, sw, sh, lines, lines.size() > 1 ? 2 : 0, tips.isEmpty() ? -1 : tips.size(), blocks.isEmpty() ? null : new Stack(blocks));
     }
 
     /** Something drawn inside a tooltip box under its text lines (NEI's ITooltipLineHandler). */
@@ -523,23 +632,51 @@ final class ItemTooltip {
 
     /** A plain tooltip drawn now (for screens that are not a container screen, such as the settings screen). */
     static void drawPlain(GuiGraphics g, int mx, int my, int sw, int sh, List<Component> lines) {
-        box(g, mx, my, sw, sh, lines, 0, 0);
+        box(g, mx, my, sw, sh, lines, 0);
     }
 
-    /** Draws vanilla's purple tooltip box around the lines; {@code gapAfterName} / {@code gapBeforeMod} add spacing. */
+    /** GTNH's {@code GuiOverlayButton#handleTooltip}: the title, why it is greyed, and what is missing. */
+    private static void drawOverlayButton(GuiGraphics g, int mx, int my, int sw, int sh, Overlay overlay) {
+        final List<Component> lines = new ArrayList<>();
+        lines.add(Lang.of("nei.recipe.overlay"));
+        final List<Component> tips = HotkeyHelp.helpDown() ? HotkeyHelp.overlayTips(overlay) : List.of();
+        lines.addAll(tips);
+        if (!HotkeyHelp.helpDown() && hintShown()) lines.add(hintLine());
+        if (!overlay.usable()) lines.add(Lang.of("nei.recipe.overlay.mismatch").withStyle(net.minecraft.ChatFormatting.RED));
+        // as in NEI: one of each missing item, with how many of it
+        final java.util.Map<String, ItemStack> kinds = new java.util.LinkedHashMap<>();
+        final java.util.Map<String, Long> counts = new java.util.HashMap<>();
+        for (ItemStack stack : overlay.missing()) {
+            final String id = codechicken.nei.item.FluidDisplay.idOf(stack);
+            kinds.putIfAbsent(id, stack);
+            counts.merge(id, (long) stack.getCount(), Long::sum);
+        }
+        final List<Long> amounts = new ArrayList<>();
+        for (String id : kinds.keySet()) amounts.add(counts.get(id));
+        final Block missing = kinds.isEmpty() ? null
+                : new ItemLine(Lang.get("nei.recipe.overlay.missing"),
+                        overlay.fill() ? net.minecraft.ChatFormatting.RED : net.minecraft.ChatFormatting.GRAY,
+                        new ArrayList<>(kinds.values()), amounts, ItemStack.EMPTY, 4, 0, false);
+        box(g, mx, my, sw, sh, lines, lines.size() > 1 ? 2 : 0, tips.isEmpty() ? -1 : tips.size(), missing);
+    }
+
+    /** Draws vanilla's purple tooltip box around the lines; {@code gapAfterName} adds space under the first one. */
     private static void box(GuiGraphics g, int mx, int my, int sw, int sh, List<Component> lines,
-            int gapAfterName, int gapBeforeMod) {
-        box(g, mx, my, sw, sh, lines, gapAfterName, gapBeforeMod, null);
+            int gapAfterName) {
+        box(g, mx, my, sw, sh, lines, gapAfterName, -1, null);
     }
 
     private static void box(GuiGraphics g, int mx, int my, int sw, int sh, List<Component> lines,
-            int gapAfterName, int gapBeforeMod, Block accepts) {
+            int gapAfterName, int gapAfterTips, Block accepts) {
         final Font font = Minecraft.getInstance().font;
+        if (HotkeyHelp.helpDown()) HotkeyHelp.lastBox = String.join("|", lines.stream().map(Component::getString).toList());
 
         int width = 0;
         for (Component c : lines) width = Math.max(width, font.width(c));
         if (accepts != null) width = Math.max(width, accepts.width());
-        final int textHeight = lines.size() * 10 + gapAfterName + gapBeforeMod;
+        // NEI leaves a gap under the last hotkey line when something follows it
+        if (gapAfterTips >= lines.size() - 1 && accepts == null) gapAfterTips = -1;
+        final int textHeight = lines.size() * 10 + gapAfterName + (gapAfterTips > 0 ? 2 : 0);
         final int height = textHeight + (accepts != null ? accepts.height() : 0);
 
         int x = mx + 12;
@@ -549,6 +686,7 @@ final class ItemTooltip {
         if (y < 4) y = 4;
 
         // vanilla's dark purple box
+        Gfx.layer(g); // clear any high-Z widgets rendered earlier on screen so tooltip text is never depth-culled
         Gfx.fill(g, x - 3, y - 3, x + width + 3, y + height + 3, 0xF0100010);
         Gfx.fill(g, x - 3, y - 3, x + width + 3, y - 2, 0xFF5000FF);
         Gfx.fill(g, x - 3, y + height + 2, x + width + 3, y + height + 3, 0xFF28007F);
@@ -560,7 +698,7 @@ final class ItemTooltip {
             Gfx.text(g, font, lines.get(i), x, ty, 0xFFFFFFFF, true);
             ty += 10;
             if (i == 0) ty += gapAfterName;
-            if (i == lines.size() - 2) ty += gapBeforeMod;
+            if (i > 0 && i == gapAfterTips) ty += 2;
         }
         if (accepts != null) {
             Gfx.layer(g); // 1.21.1: the block's items must not hide behind the panel items under the tooltip

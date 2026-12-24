@@ -29,12 +29,38 @@ final class SubsetMenu {
     private static final int BAR_W = 150;
     private static final int BAR_H = 16;
     private static final int ROW = 18;
+    private static final int SCROLL_W = 5; // NEI's scroll bar (CodeChickenCore's GuiScrollPane)
     private static final long DOUBLE_CLICK_MS = 500;
 
-    private record Panel(int x, int y, int w, int h, Subsets.Tag owner, int offset) {
+    /** One menu. {@code right}: it opened to the right, which puts a scroll bar on its right side; else on its left. */
+    private record Panel(int x, int y, int w, int h, Subsets.Tag owner, int offset, boolean right) {
 
         boolean at(double mx, double my) {
             return Draw.in(mx, my, x, y, w, h);
+        }
+
+        boolean scrolls() {
+            return rows() > h / ROW;
+        }
+
+        int barX() {
+            return right ? x + w - SCROLL_W : x;
+        }
+
+        int rowX() {
+            return scrolls() && !right ? x + SCROLL_W : x;
+        }
+
+        int rowW() {
+            return scrolls() ? w - SCROLL_W : w;
+        }
+
+        boolean onBar(double mx, double my) {
+            return scrolls() && Draw.in(mx, my, barX(), y, SCROLL_W, h);
+        }
+
+        int barHeight() {
+            return Math.max(h / 15, Math.min(h, h * h / (rows() * ROW)));
         }
 
         int rows() {
@@ -65,6 +91,11 @@ final class SubsetMenu {
     }
 
     private static boolean open;
+
+    static boolean isOpen() {
+        return open;
+    }
+
     private static long lastInside;
     private static long lastClick;
     private static Subsets.Tag lastClickTag;
@@ -72,6 +103,7 @@ final class SubsetMenu {
     private static final List<Subsets.Tag> CHAIN = new ArrayList<>();
     private static final Map<Subsets.Tag, Integer> SCROLL = new HashMap<>();
     private static List<Panel> panels = List.of();
+    private static Subsets.Tag dragged; // the menu whose scroll bar is held
     private static int barX;
     private static int barY = 2;
     private static int barW = BAR_W;
@@ -84,6 +116,22 @@ final class SubsetMenu {
         open = false;
         CHAIN.clear();
         panels = List.of();
+        dragged = null;
+    }
+
+    static void released() {
+        dragged = null;
+    }
+
+    /** Scrolls a menu to where its bar is held. */
+    private static void drag(double my) {
+        for (Panel p : panels) {
+            if (p.owner() != dragged) continue;
+            final int travel = p.h() - p.barHeight();
+            if (travel <= 0) return;
+            final double at = Math.max(0, Math.min(1, (my - p.y() - p.barHeight() / 2.0) / travel));
+            SCROLL.put(dragged, (int) Math.round(at * (p.rows() - p.h() / ROW)));
+        }
     }
 
     private static boolean overBar(double mx, double my) {
@@ -115,39 +163,51 @@ final class SubsetMenu {
         Gfx.text(g, font, Component.literal(label), barX + (barW - font.width(label)) / 2, barY + (barH - 8) / 2,
                 0xFFE0E0E0, true);
         if (!open) return;
+        if (dragged != null) drag(my);
 
         // panels, left to right: each one sits beside the row of the previous panel that opened it
         final List<Panel> list = new ArrayList<>();
         Subsets.Tag owner = Subsets.root();
-        int x = barX;
-        int y = barY + barH;
+        // NEI: a menu takes what fits in whole rows, and moves up from its row when it would run past the bottom
+        final int room = (up ? barY - 2 : sh - 2 - (barY + barH)) / ROW * ROW;
+        final int roomBottom = up ? barY : barY + barH + room;
+        int y = up ? barY : barY + barH; // the row the menu opens beside
         int depth = 0;
         Subsets.Tag hovered = null;
         ItemEntry hoveredItem = null;
 
         while (owner != null) {
+            // NEI's widths: the longest name and 6 pixels, at least 20 for items, and the scroll bar
             int width = 0;
-            for (Subsets.Tag t : owner.children) width = Math.max(width, font.width(t.name) + 8);
-            width = Math.max(width, 30);
+            for (Subsets.Tag t : owner.children) width = Math.max(width, font.width(t.name) + 4);
+            width = Math.max(width + 2, owner.own.isEmpty() ? 0 : 20);
             final int totalRows = owner.children.size() + owner.own.size();
-            final boolean first = depth == 0 && up;
-            final int space = first ? barY - 2 : sh - 2 - y;
-            final int visibleRows = Math.max(1, Math.min(totalRows, space / ROW));
+            final int visibleRows = Math.max(1, Math.min(totalRows, room / ROW));
             final int offset = Math.max(0, Math.min(SCROLL.getOrDefault(owner, 0), totalRows - visibleRows));
             SCROLL.put(owner, offset);
 
-            int px = x;
-            if (depth > 0) {
+            if (totalRows > visibleRows) width += SCROLL_W;
+
+            // NEI: menus keep going the way the first one opened (towards the screen's middle), and turn at an edge
+            boolean right;
+            int px;
+            if (depth == 0) {
+                right = barX < sw / 2;
+                px = right ? barX : barX + barW - width;
+            } else {
                 final Panel prev = list.get(depth - 1);
-                px = prev.x() + prev.w();
-                if (px + width > sw - 2) px = prev.x() - width; // no room on the right: open to the left
+                right = prev.right();
+                if (right && prev.x() + prev.w() + width >= sw - 2) right = false;
+                else if (!right && prev.x() - width <= 2) right = true;
+                px = right ? prev.x() + prev.w() : prev.x() - width;
             }
-            final Panel panel = new Panel(px, first ? barY - visibleRows * ROW : y, width, visibleRows * ROW, owner, offset);
+            final Panel panel = new Panel(px, y + Math.min(0, (roomBottom - y - visibleRows * ROW) / ROW * ROW), width,
+                    visibleRows * ROW, owner, offset, right);
             list.add(panel);
 
             // hover: opens the menu of the row under the mouse and closes the ones deeper than this panel
             Subsets.Tag next = null;
-            if (panel.at(mx, my)) {
+            if (dragged == null && panel.at(mx, my) && !panel.onBar(mx, my)) {
                 final Subsets.Tag t = panel.rowAt(my);
                 if (t != null) {
                     hovered = t;
@@ -162,7 +222,6 @@ final class SubsetMenu {
                 next = CHAIN.get(depth);
                 final int row = owner.children.indexOf(next) - offset;
                 y = panel.y() + Math.max(0, row) * ROW;
-                x = panel.x();
             }
             owner = next;
             depth++;
@@ -170,40 +229,53 @@ final class SubsetMenu {
         panels = list;
 
         for (Panel p : list) {
+            g.fill(p.x(), p.y(), p.x() + p.w(), p.y() + p.h(), 0xFF202020);
+            final int rx = p.rowX();
+            final int rw = p.rowW();
             for (int i = 0; i < p.h() / ROW; i++) {
                 final int ry = p.y() + i * ROW;
-                final boolean over = Draw.in(mx, my, p.x(), ry, p.w(), ROW);
+                final boolean over = Draw.in(mx, my, rx, ry, rw, ROW);
                 final int index = p.offset() + i;
                 if (index >= p.owner().children.size()) { // an icon row: the item, dark when hidden
                     final ItemEntry item = p.owner().own.get(index - p.owner().children.size());
-                    if (Subsets.isHidden(item)) {
-                        Draw.neiButton(g, p.x(), ry, p.w(), ROW, 0);
-                    } else {
-                        Draw.button(g, p.x(), ry, p.w(), ROW, over);
-                    }
-                    Draw.stack(g, item.stack, p.x() + p.w() / 2 - 8, ry + 1);
+                    rowButton(g, rx, ry, rw, Subsets.isHidden(item) ? 0 : 1);
+                    Draw.stack(g, item.stack, rx + rw / 2 - 8, ry + 1);
                     continue;
                 }
                 final Subsets.Tag t = p.owner().children.get(index);
                 final int state = Subsets.state(t);
-                if (state == 0) {
-                    Draw.neiButton(g, p.x(), ry, p.w(), ROW, 0);
-                } else {
-                    Draw.button(g, p.x(), ry, p.w(), ROW, over || CHAIN.contains(t));
-                }
+                rowButton(g, rx, ry, rw, state == 0 ? 0 : 1);
+                if (state == 1) g.fill(rx, ry, rx + rw, ry + ROW, 0x59000000); // NEI: a partly hidden subset at 0.65
                 final int color = over ? 0xFFFFFFA0 : state == 2 ? 0xFFE0E0E0 : 0xFFA0A0A0;
-                Gfx.text(g, font, Component.literal(t.name), p.x() + 4, ry + (ROW - 8) / 2, color, true);
-                if (!t.children.isEmpty()) {
-                    Gfx.text(g, font, Component.literal(">"), p.x() + p.w() - 8, ry + (ROW - 8) / 2, 0xFF909090, false);
-                }
+                Gfx.text(g, font, Component.literal(t.name), rx + (rw - font.width(t.name)) / 2, ry + (ROW - 8) / 2, color, true);
             }
+            if (p.scrolls()) scrollBar(g, p);
         }
 
-        if (overBar || hovered != null || hoveredItem != null || contains(mx, my)) lastInside = now;
+        if (dragged != null || overBar || hovered != null || hoveredItem != null || contains(mx, my)) lastInside = now;
         else if (now - lastInside > DOUBLE_CLICK_MS) close();
 
         if (hoveredItem != null) ItemTooltip.request(hoveredItem.stack, HotkeyHelp.Where.SUBSET);
         else if (hovered != null) ItemTooltip.requestSubset(hovered.name);
+    }
+
+    /** A row's button without its outline, as NEI draws it: one pixel larger each way and cut to the row. */
+    private static void rowButton(GuiGraphics g, int x, int y, int w, int state) {
+        g.enableScissor(x, y, x + w, y + ROW);
+        Draw.neiButton(g, x - 1, y - 1, w + 2, ROW + 2, state);
+        g.disableScissor();
+    }
+
+    /** NEI's scroll bar: a raised grey block that moves down the menu's side. */
+    private static void scrollBar(GuiGraphics g, Panel p) {
+        final int h = p.barHeight();
+        final int hidden = p.rows() - p.h() / ROW;
+        final int x = p.barX();
+        final int y = p.y() + (int) ((p.h() - h) * (p.offset() / (float) hidden) + 0.4999f);
+        g.fill(x, y, x + SCROLL_W, y + h, 0xFF8B8B8B);
+        g.fill(x, y, x + SCROLL_W - 1, y + h - 1, 0xFFF0F0F0);
+        g.fill(x + 1, y + 1, x + SCROLL_W, y + h, 0xFF555555);
+        g.fill(x + 1, y + 1, x + SCROLL_W - 1, y + h - 1, 0xFFC6C6C6);
     }
 
     /** Returns true if the click was on the widget. A click anywhere else closes the menu and is not consumed. */
@@ -226,6 +298,10 @@ final class SubsetMenu {
         if (open) {
             for (Panel p : panels) {
                 if (!p.at(mx, my)) continue;
+                if (p.onBar(mx, my)) {
+                    if (button == 0) dragged = p.owner();
+                    return true;
+                }
                 final Subsets.Tag t = p.rowAt(my);
                 if (t == null && p.itemAt(my) != null) {
                     clickItem(p.itemAt(my), button);
@@ -267,7 +343,7 @@ final class SubsetMenu {
         if (!open) return false;
         for (Panel p : panels) {
             if (p.at(mx, my)) {
-                if (p.rows() > p.h() / ROW) {
+                if (p.scrolls()) {
                     SCROLL.put(p.owner(), p.offset() + (dy > 0 ? -1 : 1));
                 }
                 return true;

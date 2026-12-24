@@ -13,10 +13,11 @@ import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
  * recipe book, the potion effect boxes, the buttons other mods add beside the inventory. The item panels and the bookmark
  * panel leave the slots under them empty.
  *
- * Three sources, merged once per frame by {@link #refresh}:
+ * Four sources, merged once per frame by {@link #refresh}:
  * <ul>
  * <li>the exclusion areas that mods register with JEI (the way JEI's own overlay keeps away from them), read through
  * {@link #setProvider} from the JEI plugin;</li>
+ * <li>the game's recipe book ({@link RecipeBookArea}), when JEI did not report it;</li>
  * <li>the potion effect boxes ({@link EffectAreas}, which the option "Ignore potion effect overlap" switches off);</li>
  * <li>visible widgets of the screen that lie (partly) outside the inventory window, for mods that add buttons but register
  * no area.</li>
@@ -30,43 +31,92 @@ public final class GuiAreas {
     private static volatile Function<Screen, List<int[]>> provider = screen -> List.of();
     private static List<int[]> areas = List.of();
     private static boolean warned;
+    private static Object lastScreen;
+    private static int lastW, lastH, lastLeft, lastTop;
+    private static Object lastOverlay;
+    private static boolean lastIgnoreEffects;
+    private static List<int[]> lastEffects;
+    private static long lastTick = Long.MIN_VALUE;
 
     /** Source of the areas that mods register with JEI; set when JEI's runtime is available. */
     public static void setProvider(Function<Screen, List<int[]>> source) {
         provider = source;
+        lastScreen = null;
     }
 
     public static void clearProvider() {
         provider = screen -> List.of();
+        lastScreen = null;
     }
 
-    /** Collects this frame's areas. Called once per frame before the panels are laid out. */
+    /** Collects this frame's areas (cached per client tick when screen, bounds, overlay, and effects are unchanged). */
     static void refresh(AbstractContainerScreen<?> screen) {
-        final List<int[]> out = new ArrayList<>(EffectAreas.current());
+        final int guiLeft = screen.leftPos;
+        final int guiTop = screen.topPos;
+        final RecipeOverlay recipes = NEIClientEvents.overlayFor(screen);
+        final boolean ignoreEffects = codechicken.nei.NEIConfig.IGNORE_POTION_OVERLAP.getAsBoolean();
+        final List<int[]> curEffects = EffectAreas.current();
+        final var level = net.minecraft.client.Minecraft.getInstance().level;
+        final long tick = level != null ? level.getGameTime() : Long.MIN_VALUE + 1;
+        if (tick == lastTick && screen == lastScreen && screen.width == lastW && screen.height == lastH
+                && guiLeft == lastLeft && guiTop == lastTop && recipes == lastOverlay
+                && ignoreEffects == lastIgnoreEffects && curEffects == lastEffects) {
+            return;
+        }
+        lastTick = tick;
+        lastScreen = screen;
+        lastW = screen.width;
+        lastH = screen.height;
+        lastLeft = guiLeft;
+        lastTop = guiTop;
+        lastOverlay = recipes;
+        lastIgnoreEffects = ignoreEffects;
+        lastEffects = curEffects;
+
+        final List<int[]> out = new ArrayList<>(curEffects);
         try {
-            final boolean ignoreEffects = codechicken.nei.NEIConfig.IGNORE_POTION_OVERLAP.getAsBoolean();
             final List<int[]> effects = ignoreEffects ? EffectAreas.boxes() : List.of();
-            for (int[] a : provider.apply(screen)) {
+            for (int[] a : reported(screen)) {
                 // JEI draws the potion boxes itself; with the option on they are not an obstacle for NEI's panels either
                 if (ignoreEffects && isEffectBox(effects, a)) continue;
                 add(out, a);
             }
+            recipeBook(screen, out);
             widgets(screen, out);
             // as NEI's hideItemPanelSlot: the item panel's slots under the recipe window's sort buttons are left out
-            final RecipeOverlay recipes = NEIClientEvents.overlayFor(screen);
             if (recipes != null) add(out, recipes.optionsArea());
             // FTB Library's sidebar buttons go beside the inventory when there is room (SidebarMover)
             SidebarMover.relocate(screen, out);
         } catch (RuntimeException | LinkageError e) {
-            // a faulty handler of some mod must not take the panels down with it
-            if (!warned) {
-                warned = true;
-                codechicken.nei.NotEnoughItems.LOGGER.warn("NEI could not read the GUI areas of other mods: {}", e.toString());
-            }
+            warn(e); // the panels must stay up
         }
         if (!same(areas, out)) {
             areas = out;
         }
+    }
+
+    /** The areas registered with JEI; none when a mod's handler fails, so that the other sources still count. */
+    private static List<int[]> reported(Screen screen) {
+        try {
+            return provider.apply(screen);
+        } catch (RuntimeException | LinkageError e) {
+            warn(e);
+            return List.of();
+        }
+    }
+
+    private static void warn(Throwable e) {
+        if (warned) return;
+        warned = true;
+        codechicken.nei.NotEnoughItems.LOGGER.warn("NEI could not read the GUI areas of other mods: {}", e.toString());
+    }
+
+    /** Adds the open recipe book. JEI reports it with exactly the tabs that show, so its answer is kept when there is one. */
+    private static void recipeBook(Screen screen, List<int[]> out) {
+        final List<int[]> book = RecipeBookArea.of(screen);
+        if (book.isEmpty()) return;
+        for (int[] a : out) if (java.util.Arrays.equals(a, book.get(0))) return;
+        for (int[] a : book) add(out, a);
     }
 
     private static boolean same(List<int[]> a, List<int[]> b) {

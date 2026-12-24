@@ -2,6 +2,7 @@ package codechicken.nei.client;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -129,11 +130,14 @@ public final class CraftingTreeOverlay {
     private int menuX;
     private int menuY;
     private int menuW;
+    private OptionMenu optionMenu;
 
     CraftingTreeOverlay(Screen screen, BookmarkGrid grid, int groupId, Opener opener) {
         this.screen = screen;
         this.opener = opener;
         this.view = new TreeView(grid, groupId);
+        final TreeState.CollapseMode before = view.state.collapseMode;
+        loadToggles(view.state);
         search = new EditBox(Minecraft.getInstance().font, 0, 0, 140, 14, Component.empty());
         search.setMaxLength(256);
         search.setResponder(this::searchChanged);
@@ -142,12 +146,44 @@ public final class CraftingTreeOverlay {
         refreshInventory();
         final boolean firstOpen = !view.state.initialized;
         view.rebuild(null);
+        if (!firstOpen && view.state.collapseMode != before) view.updateCollapsedItems(); // changed in another group's tree since
         updateStats();
         if (firstOpen) view.layout.fitToView(view.graph, view.camera()); // fit into the room the panel leaves
     }
 
+    /** NEI's {@code CraftingTreeState.load}: every tree opens with the toolbar as it was last left, in any group. */
+    static void loadToggles(TreeState state) {
+        state.useInventorySnapshot = NEIConfig.TREE_INVENTORY_SNAPSHOT.getAsBoolean();
+        state.collapseMode = TreeState.CollapseMode.values()[NEIConfig.TREE_COLLAPSE_MODE.getAsInt()];
+        state.statsVisible = NEIConfig.TREE_STATS_VISIBLE.getAsBoolean();
+        state.setStatsMask(NEIConfig.TREE_STATS_SECTIONS.getAsInt());
+    }
+
+    private void saveToggles() {
+        NEIConfig.TREE_INVENTORY_SNAPSHOT.set(view.state.useInventorySnapshot);
+        NEIConfig.TREE_COLLAPSE_MODE.set(view.state.collapseMode.ordinal());
+        NEIConfig.TREE_STATS_VISIBLE.set(view.state.statsVisible);
+        NEIConfig.TREE_STATS_SECTIONS.set(view.state.statsMask());
+        NEIConfig.changed();
+    }
+
     Screen screen() {
         return screen;
+    }
+
+    BookmarkGrid grid() {
+        return view.grid;
+    }
+
+    int groupId() {
+        return view.groupId;
+    }
+
+    /** Works the tree out again from what the player holds now ({@code API.refreshTree}). */
+    void refresh() {
+        refreshInventory();
+        view.rebuild(null);
+        updateStats();
     }
 
     /** False once the group is gone (the window closes then). */
@@ -323,25 +359,36 @@ public final class CraftingTreeOverlay {
 
     /**
      * NEI's inventory snapshot: everything in the open container's slots the player can take, except crafting results,
-     * counted per item. Taken again before every rebuild.
+     * counted per item. A filled bucket counts as 1000 mB of its fluid, as in NEI. A bucket that a recipe of the tree takes
+     * as an item stays an item (NEI has one id for both). Taken again before every rebuild.
      */
     private void refreshInventory() {
         final List<BookmarkGrid.Item> items = new ArrayList<>();
 
         if (view.state.useInventorySnapshot && screen instanceof AbstractContainerScreen<?> container) {
             final Player player = Minecraft.getInstance().player;
-            final Map<String, Integer> counts = new LinkedHashMap<>();
+            final Map<String, Long> counts = new LinkedHashMap<>();
+            final Set<String> ids = new HashSet<>();
+            for (BookmarkGrid.Item item : view.grid.groupItems(view.groupId)) ids.addAll(item.optionSet());
+            final Map<Item, String> buckets = BookmarkPanel.bucketsOf(ids);
 
             for (Slot slot : container.getMenu().slots) {
                 final ItemStack stack = slot.getItem();
                 if (stack.isEmpty() || slot instanceof ResultSlot || player != null && !slot.mayPickup(player)) continue;
-                counts.merge(codechicken.nei.item.FluidDisplay.idOf(stack), stack.getCount(), Integer::sum);
+                count(counts, stack, ids, buckets);
             }
+            for (ItemStack stack : ApiHooks.available()) count(counts, stack, ids, buckets);
 
-            counts.forEach((id, count) -> items.add(new BookmarkGrid.Item(id, count, BookmarkGrid.DEFAULT_GROUP_ID)));
+            counts.forEach((id, count) -> items.add(new BookmarkGrid.Item(id, (int) Math.min(Integer.MAX_VALUE, count), BookmarkGrid.DEFAULT_GROUP_ID)));
         }
 
         view.setInventory(items);
+    }
+
+    private static void count(Map<String, Long> counts, ItemStack stack, Set<String> ids, Map<Item, String> buckets) {
+        final String id = codechicken.nei.item.FluidDisplay.idOf(stack);
+        final String fluid = ids.contains(id) ? null : buckets.get(stack.getItem());
+        counts.merge(fluid == null ? id : fluid, (fluid == null ? 1L : 1000L) * stack.getCount(), Long::sum);
     }
 
     // ---- drawing ----
@@ -353,6 +400,7 @@ public final class CraftingTreeOverlay {
 
         if (shot != null && TreeShot.active() != shot) shot = null; // finished or cancelled
         if (shot != null) {
+            optionMenu = null;
             updateStats();
             hoveredNode = null;
             hoveredBadge = null;
@@ -372,7 +420,8 @@ public final class CraftingTreeOverlay {
         refreshMatches();
         updateStats();
         final boolean empty = view.isEmpty();
-        final boolean canHover = !blocked && !camera.isDragging() && camera.isInWidget(mx, my);
+        final boolean menuBlocked = blocked || optionMenu != null;
+        final boolean canHover = !menuBlocked && !camera.isDragging() && camera.isInWidget(mx, my);
 
         if (empty) {
             final String text = Lang.get("nei.tree.empty");
@@ -380,22 +429,23 @@ public final class CraftingTreeOverlay {
                     MARGIN + PADDING_TOP + (sh - MARGIN * 2 - PADDING_TOP) / 2, 0xFFAAAAAA, true);
         } else {
             if (camera.isDragging()) camera.drag(mx, my);
-            drawTree(g, font, mx, my, blocked, canHover);
+            drawTree(g, font, mx, my, menuBlocked, canHover);
         }
 
         final String title = Lang.get("nei.tree.title");
         Gfx.text(g, font, Component.literal(title), sw / 2 - font.width(title) / 2, MARGIN + PADDING_TOP / 2 - 9 / 2 + 1,
                 0xFFFFFFFF, true);
 
-        hoveredCell = blocked ? null : stats.cellAt(mx, my);
-        stats.draw(g, font, mx, my, !blocked, statsKey, lookup);
-        drawToolbar(g, mx, my, blocked);
+        hoveredCell = menuBlocked ? null : stats.cellAt(mx, my);
+        stats.draw(g, font, mx, my, !menuBlocked, statsKey, lookup);
+        drawToolbar(g, mx, my, menuBlocked);
         drawMenu(g, font, mx, my);
         search.setWidth(Math.min(140, (sw - MARGIN * 2 - PADDING * 2) / 3));
         search.setX(sw - MARGIN - search.getWidth() - PADDING);
         search.setY(MARGIN + 5);
         search.render(g, mx, my, 0f);
-        requestTooltip(mx, my, blocked);
+        requestTooltip(mx, my, menuBlocked);
+        if (optionMenu != null) optionMenu.draw(g, mx, my, !blocked);
     }
 
     private void drawTree(GuiGraphics g, Font font, int mx, int my, boolean blocked, boolean canHover) {
@@ -632,14 +682,8 @@ public final class CraftingTreeOverlay {
             final int x = buttonX(i);
             final int y = buttonY();
 
-            // vanilla's button look: dark when "on", blue-grey when hovered
-            final int body = buttonOn(i) ? 0xFF4A4A4A : i == over ? 0xFF7381B5 : 0xFF6F6F6F;
-            Gfx.fill(g, x, y, x + BTN, y + BTN, 0xFF000000);
-            Gfx.fill(g, x + 1, y + 1, x + BTN - 1, y + BTN - 1, body);
-            if (!buttonOn(i)) {
-                Gfx.fill(g, x + 1, y + 1, x + BTN - 1, y + 2, 0xFFA0A0A0);
-                Gfx.fill(g, x + 1, y + BTN - 2, x + BTN - 1, y + BTN - 1, 0xFF3C3C3C);
-            }
+            // as in NEI: the game's button, shown disabled while it is switched on
+            Draw.mcButton(g, x, y, BTN, BTN, buttonOn(i) ? 0 : i == over ? 2 : 1);
 
             // the 16 x 16 icon is drawn at half size, centred
             g.pose().pushPose();
@@ -727,6 +771,24 @@ public final class CraftingTreeOverlay {
 
     /** A mouse press anywhere while the window is open. The caller always consumes it. */
     void mouseClicked(double mx, double my, int button) {
+        if (optionMenu != null) {
+            if (optionMenu.contains(mx, my)) {
+                if (button == 0) {
+                    final int idx = optionMenu.indexAt(mx, my);
+                    if (idx >= 0) {
+                        // the highlighted item is what the box shows already: clicking it only closes the menu
+                        final String id = optionMenu.options.get(idx);
+                        if (!id.equals(optionMenu.shownId)) applyOption(optionMenu.slot, id);
+                        optionMenu = null;
+                    }
+                } else if (button == 1) {
+                    optionMenu = null;
+                }
+                return;
+            }
+            optionMenu = null;
+            if (button != 2) return;
+        }
         // NEI: a click on the field focuses it (right click clears it), a click elsewhere leaves it
         final boolean overField = Draw.in(mx, my, search.getX(), search.getY(), search.getWidth(), search.getHeight());
         search.setFocused(overField);
@@ -738,6 +800,7 @@ public final class CraftingTreeOverlay {
 
         final StatsPanel.Cell cell = stats.cellAt(mx, my);
         if (cell != null) {
+            if (button == 2 && openStatsOptionMenu(cell, mx, my)) return;
             statsClicked(cell, button);
             return;
         }
@@ -760,7 +823,7 @@ public final class CraftingTreeOverlay {
         final TreeSlot badge = layout.badgeAt(wx, wy, camera);
         final TreeSlot node = badge != null ? null : layout.nodeAt(wx, wy, camera);
 
-        if (node != null && button == 2 && pickNextOption(node, shiftDown())) return;
+        if (node != null && button == 2 && openOptionMenu(node.ingrItem, node.itemId, mx, my)) return;
 
         if (node != null) {
             // As in NEI, a left click on a box with a recipe below it marks the box the next picked recipe replaces.
@@ -800,16 +863,21 @@ public final class CraftingTreeOverlay {
         switch (button) {
             case BTN_INV -> {
                 view.state.toggleUseInventorySnapshot();
+                saveToggles();
                 refreshInventory();
                 view.rebuild(null);
             }
             case BTN_FIT -> view.layout.fitToView(view.graph, view.camera());
             case BTN_COLLAPSE -> {
                 view.state.cycleCollapseMode();
+                saveToggles();
                 view.updateCollapsedItems();
                 view.layout.fitToView(view.graph, view.camera());
             }
-            case BTN_STATS -> view.state.statsVisible = !view.state.statsVisible;
+            case BTN_STATS -> {
+                view.state.statsVisible = !view.state.statsVisible;
+                saveToggles();
+            }
             case BTN_LINK -> ChatLinks.sendGroup(view.groupId);
             case BTN_SHOT -> {
                 if (!view.isEmpty()) shot = TreeShot.begin(view.camera(), view.layout, stats.contentArea());
@@ -874,40 +942,76 @@ public final class CraftingTreeOverlay {
 
         if (Draw.in(mx, my, menuX, menuY, menuW, MENU_TOP + sections.length * MENU_ROW)) {
             final int index = (int) (rel / MENU_ROW);
-            if (rel >= 0 && index < sections.length) view.state.toggleStatsSection(sections[index]);
+            if (rel >= 0 && index < sections.length) {
+                view.state.toggleStatsSection(sections[index]);
+                saveToggles();
+            }
             return true;
         }
         if (buttonAt(mx, my) != BTN_SECTIONS) menuOpen = false;
         return false;
     }
 
-    /**
-     * Middle click on a box that is a tag (an ingredient that accepts several items): the next of its items (Shift: the
-     * one before) is used for every slot of that tag in the group, and the tree is worked out again.
-     */
-    private boolean pickNextOption(TreeSlot node, boolean back) {
-        final BookmarkGrid.Item slot = node.ingrItem;
-        if (slot == null || slot.options == null || slot.options.size() < 2) return false;
-        final int at = Math.max(0, slot.options.indexOf(slot.id));
-        final int size = slot.options.size();
-        final String next = slot.options.get(((back ? at - 1 : at + 1) % size + size) % size);
-        final java.util.Map<BookmarkGrid.Item, BookmarkGrid.Item> replaced = view.grid.pickOption(view.groupId, slot, next);
-        if (replaced.isEmpty()) return false;
-        // a box the player folded stays folded: the folded set holds the slots themselves
-        for (var e : replaced.entrySet()) {
-            if (view.state.collapsedItems.remove(e.getKey())) view.state.collapsedItems.add(e.getValue());
+    /** Closes any open popup menu first (Escape). Returns true if one was open. */
+    boolean closePopup() {
+        if (optionMenu != null) {
+            optionMenu = null;
+            return true;
         }
+        if (menuOpen) {
+            menuOpen = false;
+            return true;
+        }
+        return false;
+    }
+
+    /**
+     * Replaces every slot of the tag with {@code id}, keeps folded boxes folded, and rebuilds the tree.
+     */
+    private boolean applyOption(BookmarkGrid.Item slot, String id) {
+        if (!view.pickOption(slot, id)) return false;
         Bookmarks.save();
-        view.rebuild(null);
         return true;
     }
 
-    private static boolean shiftDown() {
-        return HotkeyHelp.isShiftDown();
+    private boolean openStatsOptionMenu(StatsPanel.Cell cell, double mx, double my) {
+        if (cell.entry() == null) return false;
+        final String itemId = cell.entry().itemId();
+        final String recipeId = cell.entry().recipeId();
+        BookmarkGrid.Item match = null;
+        for (TreeSlot node : view.graph.items) {
+            if (node.itemId.equals(itemId) && node.ingrItem != null
+                    && node.ingrItem.options != null && node.ingrItem.options.size() >= 2) {
+                match = node.ingrItem;
+                if (recipeId != null && recipeId.equals(node.ingrItem.recipeId)) break;
+            }
+        }
+        if (match == null) {
+            for (BookmarkGrid.Item it : view.grid.groupItems(view.groupId)) {
+                if (it.id.equals(itemId) && it.options != null && it.options.size() >= 2) {
+                    match = it;
+                    if (recipeId != null && recipeId.equals(it.recipeId)) break;
+                }
+            }
+        }
+        return match != null && openOptionMenu(match, itemId, mx, my);
+    }
+
+    private boolean openOptionMenu(BookmarkGrid.Item slot, String shownId, double mx, double my) {
+        if (slot == null || slot.options == null || slot.options.size() < 2) return false;
+        final List<String> opts = new ArrayList<>(slot.options.size());
+        for (String id : slot.options) {
+            if (id != null && !id.isEmpty()) opts.add(id);
+        }
+        if (opts.size() < 2) return false;
+        optionMenu = new OptionMenu(slot, shownId, opts, (int) mx + 4, (int) my + 4);
+        menuOpen = false;
+        return true;
     }
 
     /** The wheel. Outside the tree area it does nothing (the window swallows it). */
     void scrolled(double mx, double my, double dy, boolean ctrl, boolean shift, boolean alt) {
+        if (optionMenu != null && optionMenu.scrolled(mx, my, dy)) return;
         if (stats.scrolled(mx, my, dy)) return;
 
         final TreeCamera camera = view.camera();
@@ -940,5 +1044,114 @@ public final class CraftingTreeOverlay {
 
         refreshInventory();
         if (view.addRecipe(RecipeBookmarks.spec(recipe, null, null), replace)) Bookmarks.save();
+    }
+
+    private static void fill(GuiGraphics g, int x1, int y1, int x2, int y2, int color) {
+        Gfx.fill(g, x1, y1, x2, y2, color);
+    }
+
+    /**
+     * Popup grid shown when middle-clicking a tag slot in the crafting tree or stats panel so the user can choose
+     * which accepted item replaces that tag across the crafting chain.
+     */
+    private final class OptionMenu {
+
+        private static final int SLOT = 18;
+        private static final int PAD = 5;
+        private static final int MAX_COLS = 9;
+        private static final int MAX_ROWS = 6;
+        private static final int SELECTED_COLOR = 0x5555FF55;
+
+        final BookmarkGrid.Item slot;
+        /** The item the clicked box shows: what a recipe makes for the slot, which may differ from the slot's own. */
+        final String shownId;
+        final List<String> options;
+        final int cols;
+        final int rows;
+        final int visRows;
+        final boolean hasScroll;
+        final int w;
+        final int h;
+        int x;
+        int y;
+        int scrollRow;
+
+        OptionMenu(BookmarkGrid.Item slot, String shownId, List<String> options, int x, int y) {
+            this.slot = slot;
+            this.shownId = shownId;
+            this.options = options;
+            this.cols = Math.max(1, Math.min(options.size(), MAX_COLS));
+            this.rows = (options.size() + cols - 1) / cols;
+            this.visRows = Math.min(rows, MAX_ROWS);
+            this.hasScroll = rows > visRows;
+            this.w = PAD * 2 + cols * SLOT + (hasScroll ? 6 : 0);
+            this.h = PAD * 2 + visRows * SLOT;
+            this.x = x;
+            this.y = y;
+            final int selected = options.indexOf(shownId);
+            final int selRow = selected >= 0 ? selected / cols : 0;
+            this.scrollRow = Math.max(0, Math.min(selRow, rows - visRows));
+            clamp();
+        }
+
+        private void clamp() {
+            if (lastW > 0) x = Math.max(MARGIN + 2, Math.min(x, lastW - w - MARGIN - 2));
+            if (lastH > 0) y = Math.max(MARGIN + 2, Math.min(y, lastH - h - MARGIN - 2));
+        }
+
+        boolean contains(double mx, double my) {
+            return Draw.in(mx, my, x, y, w, h);
+        }
+
+        int indexAt(double mx, double my) {
+            if (!Draw.in(mx, my, x + PAD, y + PAD, cols * SLOT, visRows * SLOT)) return -1;
+            final int col = (int) ((mx - x - PAD) / SLOT);
+            final int row = scrollRow + (int) ((my - y - PAD) / SLOT);
+            final int idx = row * cols + col;
+            return idx >= 0 && idx < options.size() ? idx : -1;
+        }
+
+        boolean scrolled(double mx, double my, double dy) {
+            if (!contains(mx, my)) return false;
+            if (hasScroll) scrollRow = Math.max(0, Math.min(scrollRow - (dy > 0 ? 1 : -1), rows - visRows));
+            return true;
+        }
+
+        void draw(GuiGraphics g, int mx, int my, boolean canHover) {
+            clamp();
+            Gfx.layer(g); // render popup and its stacks cleanly above tree nodes and badges
+            Draw.panel(g, x, y, w, h);
+            final int hover = canHover ? indexAt(mx, my) : -1;
+
+            for (int r = scrollRow; r < Math.min(rows, scrollRow + visRows); r++) {
+                final int sy = y + PAD + (r - scrollRow) * SLOT;
+                for (int c = 0; c < cols; c++) {
+                    final int idx = r * cols + c;
+                    if (idx >= options.size()) break;
+                    final int sx = x + PAD + c * SLOT;
+                    final String id = options.get(idx);
+                    Draw.slot(g, sx, sy, SLOT);
+                    if (id.equals(shownId)) fill(g, sx + 1, sy + 1, sx + SLOT - 1, sy + SLOT - 1, SELECTED_COLOR);
+                    if (idx == hover) fill(g, sx + 1, sy + 1, sx + SLOT - 1, sy + SLOT - 1, HOVER_COLOR);
+                    final ItemStack stack = stackOf(id);
+                    if (!stack.isEmpty()) Draw.stack(g, stack, sx + 1, sy + 1);
+                }
+            }
+
+            if (hasScroll) {
+                final int barX = x + PAD + cols * SLOT + 2;
+                final int barY = y + PAD;
+                final int barH = visRows * SLOT;
+                final int thumbH = Math.max(8, barH * visRows / rows);
+                final int thumbY = barY + (barH - thumbH) * scrollRow / (rows - visRows);
+                fill(g, barX, barY, barX + 4, barY + barH, 0xFF555555);
+                fill(g, barX, thumbY, barX + 4, thumbY + thumbH, 0xFFCCCCCC);
+            }
+
+            if (hover >= 0) {
+                final ItemStack hovered = stackOf(options.get(hover));
+                if (!hovered.isEmpty()) ItemTooltip.request(hovered, HotkeyHelp.Where.TREE, List.of());
+            }
+        }
     }
 }

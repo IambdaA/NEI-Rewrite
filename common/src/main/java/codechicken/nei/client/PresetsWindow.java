@@ -23,7 +23,8 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /**
- * NEI's presets editor ({@code GuiPresetList} and {@code GuiPresetSettings}) as a window over the inventory.
+ * NEI's presets screens ({@code GuiPresetList} and {@code GuiPresetSettings}), drawn over the whole screen in place of
+ * the inventory.
  *
  * List: every preset with an enabled tick, its mode letter and name, and a delete cross; click a name to edit it,
  * Shift + click moves it up. Editor: name, mode, enabled, the items of the preset (click to remove) beside a searchable
@@ -37,6 +38,7 @@ final class PresetsWindow implements ModalWindow {
 
     private static final int ROW = 24;
     private static final int BTN = 20;
+    private static final int AREA_Y = 20; // the dirt bands of NEI's OptionScrollPane
 
     private final Screen screen;
     private boolean list = true;
@@ -57,33 +59,33 @@ final class PresetsWindow implements ModalWindow {
     private boolean shownHideUsed;
     private int shownGeneration = -1;
     private int generation;
-    private final ItemPanel mine = new ItemPanel(this::editItems, false, Lang.get("nei.presets.no_items_yet"));
-    private final ItemPanel all = new ItemPanel(this::shownItems, false, Lang.get("nei.presets.no_items")).withSelected(
+    private final ItemPanel mine = new ItemPanel(this::editItems, false, Lang.get("nei.presets.no_items_yet")).withLiveArrows();
+    private final ItemPanel all = new ItemPanel(this::shownItems, false, Lang.get("nei.presets.no_items")).withLiveArrows().withSelected(
             e -> edit != null && edit.items.contains(e.registryId));
     private List<ItemEntry> editEntries = List.of();
     private int editEntriesGeneration = -1;
 
-    // geometry
-    private int wx;
-    private int wy;
-    private int ww;
-    private int wh;
+    // geometry: the list's rows, then the editor's two panels
+    private int rowX;
+    private int rowW;
     private int colLeftX;
     private int colRightX;
     private int colW;
+    private int cellW;
     private int contentTop;
+    private int panelBottom;
 
     PresetsWindow(Screen screen) {
         this.screen = screen;
         final Font font = Minecraft.getInstance().font;
-        name = new EditBox(font, 0, 0, 100, 18, Component.empty());
+        name = new EditBox(font, 0, 0, 100, BTN - 2 * PanelLayout.SEARCH_INSET, Component.empty());
         name.setMaxLength(40);
         name.setResponder(t -> {
             if (edit != null) edit.name = t;
         });
-        search = new EditBox(font, 0, 0, 100, 18, Component.empty());
+        search = new EditBox(font, 0, 0, 100, BTN - 2 * PanelLayout.SEARCH_INSET, Component.empty());
         search.setMaxLength(100);
-        search.setHint(Component.translatable("nei.search.hint"));
+        search.setHint(Component.translatable("nei.search.hint").withStyle(style -> style.withColor(0x303030)));
         SearchHighlight.apply(search);
         search.setResponder(t -> {
             generation++;
@@ -142,41 +144,49 @@ final class PresetsWindow implements ModalWindow {
     private void layout(int sw, int sh) {
         this.sw = sw;
         this.sh = sh;
-        ww = list ? Math.min(300, sw - 12) : Math.min(440, sw - 12);
-        wx = (sw - ww) / 2;
-        wy = 14;
-        wh = sh - 28;
-        contentTop = wy + 22;
-        colW = (ww - 18) / 2;
-        colLeftX = wx + 6;
-        colRightX = wx + ww - 6 - colW;
+        // GuiPresetList: NEI's option pane, at most 320 wide, with the rows 24 in from its left and 20 from its right
+        final int paneW = Math.min(sw - 80, 320);
+        rowX = (sw - paneW) / 2 + 24;
+        rowW = paneW - 44;
+
+        // GuiPresetSettings: two panels, each two fifths of the width inside margins of 6
+        final int width = sw - 12;
+        colW = width * 2 / 5;
+        colLeftX = 6;
+        colRightX = 6 + width - colW;
+        contentTop = AREA_Y + 4;
+        panelBottom = contentTop + sh - 56;
+        cellW = (colW - 12) / 4;
 
         if (!list) {
-            name.setX(colLeftX);
-            name.setY(contentTop + 10);
-            name.setWidth(colW);
-            search.setX(colRightX);
-            search.setY(contentTop);
-            search.setWidth(colW);
-            mine.layout(colLeftX, colLeftX + colW, contentTop + 104, wy + wh - 30);
-            all.layout(colRightX, colRightX + colW, contentTop + 36, wy + wh - 30);
+            final int in = PanelLayout.SEARCH_INSET;
+            name.setX(colLeftX + in);
+            name.setY(contentTop + 14 + in);
+            name.setWidth(colW - cellW - 6 - 2 * in);
+            search.setX(colRightX + BTN + 3 + in);
+            search.setY(searchTop() + in);
+            search.setWidth(colW - BTN - 3 - 2 * in);
+            // NEI's left grid takes the panel's height as if it started at the screen's top, so it ends 26 pixels higher
+            mine.layout(colLeftX + 1, colLeftX + colW - 1, contentTop + 72, sh - 58);
+            all.layout(colRightX, colRightX + colW, contentTop, searchTop() - 2);
         }
     }
 
-    boolean contains(double mx, double my) {
-        return Draw.in(mx, my, wx, wy, ww, wh);
+    private int searchTop() {
+        return panelBottom - 2 - BTN;
     }
 
     private int listTop() {
-        return wy + 46;
-    }
-
-    private int listBottom() {
-        return wy + wh - 30;
+        return AREA_Y + 4;
     }
 
     private int visibleRows() {
-        return Math.max(1, (listBottom() - listTop()) / ROW);
+        return Math.max(1, (sh - 58) / ROW);
+    }
+
+    /** Left edge of the bottom buttons: Back alone on the list, Back and Save in the editor. */
+    private int bottomWidth() {
+        return Math.min(200, sw - 40);
     }
 
     // ---- list data ----
@@ -243,7 +253,7 @@ final class PresetsWindow implements ModalWindow {
     }
 
     private boolean canSave() {
-        return !edit.name.isEmpty() && !edit.items.isEmpty();
+        return !edit.name.isEmpty() && edit.mode != null && !edit.items.isEmpty();
     }
 
     private static String modeKey(Preset.Mode m) {
@@ -264,6 +274,8 @@ final class PresetsWindow implements ModalWindow {
         };
     }
 
+    private static final Preset.Mode[] MODES = { Preset.Mode.HIDE, Preset.Mode.SUBSET, Preset.Mode.REMOVE, Preset.Mode.GROUP };
+
     private static Component modeChar(Preset.Mode m) {
         return switch (m) {
             case HIDE -> Component.literal("H").withStyle(ChatFormatting.GOLD);
@@ -275,93 +287,143 @@ final class PresetsWindow implements ModalWindow {
 
     // ---- drawing ----
 
-    private void checkbox(GuiGraphics g, Font font, int x, int y, boolean checked, String label, boolean over) {
-        Draw.slot(g, x, y, 10);
-        if (checked) Gfx.fill(g, x + 2, y + 2, x + 8, y + 8, 0xFF2A7A2A);
-        Gfx.text(g, font, Component.literal(label), x + 14, y + 1, over ? 0xFF000000 : 0xFF404040, false);
+    /** One of NEI's own buttons. {@code state}: 0 switched off or checked, 1 normal, 2 mouse over. */
+    private static void button(GuiGraphics g, Font font, int x, int y, int w, String label, int state, boolean over) {
+        Draw.neiButton(g, x, y, w, BTN, state);
+        text(g, font, label, x + (w - font.width(label)) / 2, y + (BTN - 8) / 2, over ? 0xFFFFFFA0 : 0xFFE0E0E0);
     }
 
-    private void button(GuiGraphics g, Font font, int x, int y, int w, String label, boolean over, boolean enabled) {
-        Draw.button(g, x, y, w, BTN, over && enabled);
-        Gfx.text(g, font, Component.literal(label), x + (w - font.width(label)) / 2, y + 6, enabled ? 0xFFFFFFFF : 0xFF777777, true);
+    /** The game's button, as CodeChickenCore's {@code GuiCCButton} draws it. */
+    private static void gameButton(GuiGraphics g, Font font, int x, int y, int w, int h, String label, boolean over) {
+        Draw.mcButton(g, x, y, w, h, over ? 2 : 1);
+        text(g, font, label, x + (w - font.width(label)) / 2, y + (h - 8) / 2, over ? 0xFFFFFFA0 : 0xFFE0E0E0);
+    }
+
+    private static void text(GuiGraphics g, Font font, String text, int x, int y, int color) {
+        Gfx.text(g, font, Component.literal(text), x, y, color, true);
     }
 
     @Override
     public void render(GuiGraphics g, int mx, int my, int sw, int sh) {
         layout(sw, sh);
         final Font font = Minecraft.getInstance().font;
-        Gfx.fill(g, 0, 0, sw, sh, 0x90000000);
-        Draw.panel(g, wx, wy, ww, wh);
+
+        // NEI's OptionScrollPane.drawOverlay: dirt above and below, each ending in a 4 pixel fade to black
+        final int low = sh - 30;
+        Draw.dirt(g, 0, 0, sw, AREA_Y);
+        Draw.dirt(g, 0, low, sw, sh - low);
+        Gfx.fillGradient(g, 0, AREA_Y, sw, AREA_Y + 4, 0xFF000000, 0x00000000);
+        Gfx.fillGradient(g, 0, low - 4, sw, low, 0x00000000, 0xFF000000);
 
         final String title = Lang.get(list ? "nei.presets.title_list" : editIndex < 0 ? "nei.presets.title_create" : "nei.presets.title_update");
-        Gfx.text(g, font, Component.literal(title), wx + (ww - font.width(title)) / 2, wy + 7, 0xFF404040, false);
+        // centred as in NEI; on a narrow screen it moves left of the two buttons at the top right
+        final int buttonsLeft = list ? sw - createWidth(font) - toggleWidth(font) - 25 : sw;
+        text(g, font, title, Math.max(4, Math.min((sw - font.width(title)) / 2, buttonsLeft - font.width(title) - 4)), 6, 0xFFFFFFFF);
 
         if (list) renderList(g, font, mx, my);
         else renderEditor(g, font, mx, my);
     }
 
+    private int createWidth(Font font) {
+        return font.width(Lang.get("nei.presets.btn_new")) + 15;
+    }
+
+    private int toggleWidth(Font font) {
+        return font.width(Lang.get("nei.presets.btn_toggle")) + 15;
+    }
+
     private void renderList(GuiGraphics g, Font font, int mx, int my) {
         final List<Preset> presets = Presets.list();
-        final int by = wy + 20;
-        button(g, font, wx + 6, by, 100, Lang.get("nei.presets.btn_new"), Draw.in(mx, my, wx + 6, by, 100, BTN), true);
-        button(g, font, wx + 110, by, 100, Lang.get("nei.presets.btn_toggle"), Draw.in(mx, my, wx + 110, by, 100, BTN), true);
+        final int createX = sw - createWidth(font) - 15;
+        final int toggleX = createX - toggleWidth(font) - 10;
+        gameButton(g, font, createX, 2, createWidth(font), 16, Lang.get("nei.presets.btn_new"), Draw.in(mx, my, createX, 2, createWidth(font), 16));
+        gameButton(g, font, toggleX, 2, toggleWidth(font), 16, Lang.get("nei.presets.btn_toggle"), Draw.in(mx, my, toggleX, 2, toggleWidth(font), 16));
 
         final int rows = visibleRows();
         scroll = Math.max(0, Math.min(scroll, Math.max(0, presets.size() - rows)));
-        if (presets.isEmpty()) Gfx.text(g, font, Lang.of("nei.presets.none"), wx + 8, listTop() + 4, 0xFF606060, false);
+        if (presets.isEmpty()) text(g, font, Lang.get("nei.presets.none"), rowX, listTop() + 6, 0xFFA0A0A0);
 
         for (int i = 0; i < rows && scroll + i < presets.size(); i++) {
             final Preset p = presets.get(scroll + i);
             final int y = listTop() + i * ROW;
-            final boolean overOn = Draw.in(mx, my, wx + 6, y, BTN, BTN);
-            final boolean overName = Draw.in(mx, my, wx + 32, y, ww - 64, BTN);
-            final boolean overDel = Draw.in(mx, my, wx + ww - 6 - BTN, y, BTN, BTN);
+            final boolean overOn = Draw.in(mx, my, rowX, y, BTN, BTN);
+            final boolean overName = Draw.in(mx, my, rowX + 26, y, rowW - 52, BTN);
+            final boolean overDel = Draw.in(mx, my, rowX + rowW - BTN, y, BTN, BTN);
 
-            Draw.button(g, wx + 6, y, BTN, BTN, overOn || p.enabled);
-            Gfx.text(g, font, Component.literal("✔"), wx + 13, y + 6, p.enabled ? 0xFFFFFFA0 : 0xFF707070, false);
-            Draw.button(g, wx + 32, y, ww - 64, BTN, overName);
-            Gfx.text(g, font, Component.empty().append(modeChar(p.mode)).append(Component.literal(" " + p.name)), wx + 38, y + 6,
-                    overName ? 0xFFFFFFA0 : 0xFFE0E0E0, false);
-            Draw.button(g, wx + ww - 6 - BTN, y, BTN, BTN, overDel);
-            Gfx.text(g, font, Component.literal("✕"), wx + ww - 6 - BTN + 7, y + 6, overDel ? 0xFFFFFFA0 : 0xFFE0E0E0, false);
+            Draw.neiButton(g, rowX, y, BTN, BTN, p.enabled ? 0 : overOn ? 2 : 1);
+            text(g, font, "\u2714", rowX + 7, y + 6, overOn ? 0xFFFFFFA0 : 0xFFE0E0E0);
+            Draw.neiButton(g, rowX + 26, y, rowW - 52, BTN, overName ? 2 : 1);
+            final Component label = Component.empty().append(modeChar(p.mode))
+                    .append(Component.literal(" " + font.plainSubstrByWidth(p.name, rowW - 52 - 16 - 10)));
+            Gfx.text(g, font, label, rowX + 36, y + 6, overName ? 0xFFFFFFA0 : 0xFFE0E0E0, true);
+            Draw.neiButton(g, rowX + rowW - BTN, y, BTN, BTN, overDel ? 2 : 1);
+            text(g, font, "\u2715", rowX + rowW - BTN + 7, y + 6, overDel ? 0xFFFFFFA0 : 0xFFE0E0E0);
 
             if (overOn) ItemTooltip.requestPlain(List.of(Lang.of("nei.presets.enabled")));
             if (overName) ItemTooltip.requestPlain(List.of(Lang.of("nei.presets.mode_count", modeKey(p.mode), p.items.size()),
                     Lang.of("nei.presets.move_up")));
         }
+        if (presets.size() > rows) scrollBar(g, presets.size(), rows);
 
-        final int cy = wy + wh - 26;
-        button(g, font, wx + (ww - 100) / 2, cy, 100, Lang.get("nei.presets.btn_close"), Draw.in(mx, my, wx + (ww - 100) / 2, cy, 100, BTN), true);
+        final int w = bottomWidth();
+        gameButton(g, font, (sw - w) / 2, sh - 25, w, BTN, Lang.get("nei.presets.btn_back"), Draw.in(mx, my, (sw - w) / 2, sh - 25, w, BTN));
+    }
+
+    /** NEI's OptionScrollPane scroll bar: a black column at the pane's right edge with a grey block in it. */
+    private void scrollBar(GuiGraphics g, int count, int rows) {
+        final int area = sh - 50;
+        final int h = Math.max(area / 15, Math.min(area, area * (area - 8) / (count * ROW)));
+        final int x = rowX + rowW + 20 - 6;
+        final int y = AREA_Y + (int) ((area - h) * (scroll / (float) (count - rows)) + 0.4999f);
+        g.fill(x, AREA_Y, x + 6, AREA_Y + area, 0xFF000000);
+        g.fill(x, y, x + 6, y + h, 0xFF8B8B8B);
+        g.fill(x, y, x + 5, y + h - 1, 0xFFF0F0F0);
+        g.fill(x + 1, y + 1, x + 6, y + h, 0xFF555555);
+        g.fill(x + 1, y + 1, x + 5, y + h - 1, 0xFFC6C6C6);
+    }
+
+    /** Where the mode button {@code i} starts; the four of them and Enabled are a quarter of the panel wide. */
+    private int modeX(int i) {
+        return colLeftX + 1 + i * (cellW + 6);
     }
 
     private void renderEditor(GuiGraphics g, Font font, int mx, int my) {
-        Gfx.text(g, font, Lang.of("nei.presets.name"), colLeftX, contentTop, 0xFF404040, false);
+        text(g, font, Lang.get("nei.presets.name"), colLeftX + 2, contentTop + 4, 0xFFFFFFFF);
         name.render(g, mx, my, 0f);
+        PanelRender.fieldBorder(g, name);
 
-        Gfx.text(g, font, Lang.of("nei.presets.mode"), colLeftX, contentTop + 34, 0xFF404040, false);
-        final Preset.Mode[] modes = { Preset.Mode.HIDE, Preset.Mode.SUBSET, Preset.Mode.REMOVE, Preset.Mode.GROUP };
-        for (int i = 0; i < 4; i++) {
-            final int x = colLeftX + (i % 2) * (colW / 2);
-            final int y = contentTop + 46 + (i / 2) * 14;
-            final boolean over = Draw.in(mx, my, x, y, colW / 2, 12);
-            checkbox(g, font, x, y, edit.mode == modes[i], modeKey(modes[i]), over);
-            if (over) ItemTooltip.requestPlain(List.of(Component.literal(modeTip(modes[i]))));
+        final int enabledX = colLeftX + colW - cellW;
+        final boolean overEnabled = Draw.in(mx, my, enabledX, contentTop + 14, cellW, BTN);
+        button(g, font, enabledX, contentTop + 14, cellW, Lang.get("nei.presets.enabled"),
+                edit.enabled ? 0 : overEnabled ? 2 : 1, overEnabled);
+
+        text(g, font, Lang.get("nei.presets.mode"), colLeftX + 2, contentTop + 40, 0xFFFFFFFF);
+        for (int i = 0; i < MODES.length; i++) {
+            final boolean over = Draw.in(mx, my, modeX(i), contentTop + 50, cellW, BTN);
+            button(g, font, modeX(i), contentTop + 50, cellW, font.plainSubstrByWidth(modeKey(MODES[i]), cellW - 2),
+                    edit.mode == MODES[i] ? 0 : over ? 2 : 1, over);
+            if (over) ItemTooltip.requestPlain(List.of(Component.literal(modeTip(MODES[i]))));
         }
-        checkbox(g, font, colLeftX, contentTop + 76, edit.enabled, Lang.get("nei.presets.enabled"), Draw.in(mx, my, colLeftX, contentTop + 76, colW, 12));
-        Gfx.text(g, font, Lang.of("nei.presets.items", edit.items.size()), colLeftX, contentTop + 92, 0xFF404040, false);
 
         mine.render(g, mx, my, sw, sh);
 
+        // NEI's preset search field: red as soon as something is typed
+        search.setTextColor(search.getValue().isEmpty() ? search.isFocused() ? 0xFFE0E0E0 : 0xFF909090
+                : search.isFocused() ? 0xFFCC3300 : 0xFF993300);
         search.render(g, mx, my, 0f);
-        final boolean overF = Draw.in(mx, my, colRightX, contentTop + 22, 40, 12);
-        checkbox(g, font, colRightX, contentTop + 22, hideUsed, "F", overF);
+        PanelRender.fieldBorder(g, search);
+        final boolean overF = Draw.in(mx, my, colRightX, searchTop(), BTN, BTN);
+        button(g, font, colRightX, searchTop(), BTN, "F", hideUsed ? 0 : overF ? 2 : 1, overF);
         if (overF) ItemTooltip.requestPlain(List.of(Lang.of("nei.presets.hide_used")));
         all.render(g, mx, my, sw, sh);
 
-        final int by = wy + wh - 26;
-        final int bx = wx + ww / 2;
-        button(g, font, bx - 100, by, 98, Lang.get("nei.presets.btn_back"), Draw.in(mx, my, bx - 100, by, 98, BTN), true);
-        button(g, font, bx + 2, by, 98, Lang.get("nei.presets.btn_save"), Draw.in(mx, my, bx + 2, by, 98, BTN), canSave());
+        final int w = bottomWidth();
+        final boolean overBack = Draw.in(mx, my, (sw - w) / 2, sh - 25, w / 2 - 3, BTN);
+        final boolean overSave = canSave() && Draw.in(mx, my, sw / 2 + 3, sh - 25, w / 2 - 3, BTN);
+        button(g, font, (sw - w) / 2, sh - 25, w / 2 - 3, Lang.get("nei.presets.btn_back"), overBack ? 2 : 1, overBack);
+        Draw.neiButton(g, sw / 2 + 3, sh - 25, w / 2 - 3, BTN, !canSave() ? 0 : overSave ? 2 : 1);
+        final String save = Lang.get("nei.presets.btn_save");
+        text(g, font, save, sw / 2 + 3 + (w / 2 - 3 - font.width(save)) / 2, sh - 19, !canSave() ? 0xFF601010 : overSave ? 0xFFFFFFA0 : 0xFFE0E0E0);
     }
 
     // ---- input ----
@@ -369,69 +431,68 @@ final class PresetsWindow implements ModalWindow {
     @Override
     public void click(double mx, double my, int button, boolean ctrl, boolean shift) {
         layout(sw, sh);
-        if (!contains(mx, my)) {
-            if (list) close = true; // a click outside closes the list; the editor keeps unsaved work
-            return;
-        }
         if (list) clickList(mx, my, button, shift);
         else clickEditor(mx, my, button, ctrl, shift);
     }
 
     private void clickList(double mx, double my, int button, boolean shift) {
         if (button != 0) return;
+        final Font font = Minecraft.getInstance().font;
         final List<Preset> presets = Presets.list();
-        final int by = wy + 20;
-        if (Draw.in(mx, my, wx + 6, by, 100, BTN)) {
+        final int createX = sw - createWidth(font) - 15;
+        if (Draw.in(mx, my, createX, 2, createWidth(font), 16)) {
             openEditor(-1);
             return;
         }
-        if (Draw.in(mx, my, wx + 110, by, 100, BTN)) {
+        if (Draw.in(mx, my, createX - toggleWidth(font) - 10, 2, toggleWidth(font), 16)) {
             final boolean enable = presets.stream().noneMatch(p -> p.enabled);
             for (Preset p : presets) p.enabled = enable;
             Presets.save();
             return;
         }
-        if (Draw.in(mx, my, wx + (ww - 100) / 2, wy + wh - 26, 100, BTN)) {
+        final int w = bottomWidth();
+        if (Draw.in(mx, my, (sw - w) / 2, sh - 25, w, BTN)) {
             close = true;
             return;
         }
         for (int i = 0; i < visibleRows() && scroll + i < presets.size(); i++) {
             final int index = scroll + i;
             final int y = listTop() + i * ROW;
-            if (Draw.in(mx, my, wx + 6, y, BTN, BTN)) {
+            if (Draw.in(mx, my, rowX, y, BTN, BTN)) {
                 presets.get(index).enabled = !presets.get(index).enabled;
                 Presets.save();
-            } else if (Draw.in(mx, my, wx + 32, y, ww - 64, BTN)) {
+            } else if (Draw.in(mx, my, rowX + 26, y, rowW - 52, BTN)) {
                 if (shift && index > 0) {
                     presets.add(index - 1, presets.remove(index));
                     Presets.save();
                 } else {
                     openEditor(index);
                 }
-            } else if (Draw.in(mx, my, wx + ww - 6 - BTN, y, BTN, BTN)) {
+            } else if (Draw.in(mx, my, rowX + rowW - BTN, y, BTN, BTN)) {
                 presets.remove(index);
                 Presets.save();
+            } else {
+                continue;
             }
             return;
         }
     }
 
     private void clickEditor(double mx, double my, int button, boolean ctrl, boolean shift) {
-        // text boxes
-        final boolean overName = Draw.in(mx, my, name.getX(), name.getY(), name.getWidth(), name.getHeight());
-        final boolean overSearch = Draw.in(mx, my, search.getX(), search.getY(), search.getWidth(), search.getHeight());
+        // text boxes, their borders included
+        final boolean overName = Draw.in(mx, my, colLeftX, contentTop + 14, colW - cellW - 6, BTN);
+        final boolean overSearch = Draw.in(mx, my, colRightX + BTN + 3, searchTop(), colW - BTN - 3, BTN);
         name.setFocused(overName);
         focusSearch(overSearch);
         if (overSearch && button == 1) search.setValue(""); // right click clears, as in the search field
         if (overName || overSearch) return;
 
-        final int by = wy + wh - 26;
-        final int bx = wx + ww / 2;
-        if (Draw.in(mx, my, bx - 100, by, 98, BTN)) {
+        final int w = bottomWidth();
+        if (Draw.in(mx, my, (sw - w) / 2, sh - 25, w / 2 - 3, BTN)) {
             list = true;
             return;
         }
-        if (Draw.in(mx, my, bx + 2, by, 98, BTN)) {
+        if (Draw.in(mx, my, sw / 2 + 3, sh - 25, w / 2 - 3, BTN)) {
             if (canSave()) {
                 if (editIndex < 0) Presets.list().add(edit);
                 else Presets.list().set(editIndex, edit);
@@ -441,15 +502,13 @@ final class PresetsWindow implements ModalWindow {
             return;
         }
 
-        if (button == 0) {
-            final Preset.Mode[] modes = { Preset.Mode.HIDE, Preset.Mode.SUBSET, Preset.Mode.REMOVE, Preset.Mode.GROUP };
-            for (int i = 0; i < 4; i++) {
-                final int x = colLeftX + (i % 2) * (colW / 2);
-                final int y = contentTop + 46 + (i / 2) * 14;
-                if (Draw.in(mx, my, x, y, colW / 2, 12)) edit.mode = modes[i];
+        if (button == 0 || button == 1) { // NEI's checkboxes take both buttons
+            for (int i = 0; i < MODES.length; i++) {
+                // NEI's checkboxes: a click on the ticked one leaves no mode, and then there is nothing to save
+                if (Draw.in(mx, my, modeX(i), contentTop + 50, cellW, BTN)) edit.mode = edit.mode == MODES[i] ? null : MODES[i];
             }
-            if (Draw.in(mx, my, colLeftX, contentTop + 76, colW, 12)) edit.enabled = !edit.enabled;
-            if (Draw.in(mx, my, colRightX, contentTop + 22, 40, 12)) {
+            if (Draw.in(mx, my, colLeftX + colW - cellW, contentTop + 14, cellW, BTN)) edit.enabled = !edit.enabled;
+            if (Draw.in(mx, my, colRightX, searchTop(), BTN, BTN)) {
                 hideUsed = !hideUsed;
                 all.resetPage();
             }

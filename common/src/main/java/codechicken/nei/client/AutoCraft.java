@@ -42,21 +42,23 @@ final class AutoCraft {
 
     private enum Phase {
         FILL, WAIT_RESULT, WAIT_ITEMS,
-        /** AE2 crafting terminal: craft one onto the cursor, wait for it, put the cursor stack into the inventory. */
-        AE2_CRAFT, AE2_WAIT, AE2_STOW,
+        /** A network's crafting terminal: craft one onto the cursor, wait for it, put the cursor stack into the inventory. */
+        TERMINAL_CRAFT, TERMINAL_WAIT, TERMINAL_STOW,
         /** The request for server-side crafting is sent: wait for the answer. */
         SERVER
     }
 
-    /** AE2's crafting terminal output slot (by name: AE2 is optional). */
-    private static final String AE2_OUTPUT = "appeng.menu.slot.CraftingTermSlot";
+    /** The output slots of AE2's crafting terminal and of Refined Storage's crafting grid (by name: both are optional). */
+    private static final List<String> TERMINAL_OUTPUTS = List.of("appeng.menu.slot.CraftingTermSlot",
+            "com.refinedmods.refinedstorage.container.slot.grid.ResultCraftingGridSlot",
+            "com.refinedmods.refinedstorage.common.grid.CraftingGridResultSlot");
 
     /** The server crafts a whole request in one tick; this is only for a slow or stuck one. */
     private static final int SERVER_TIMEOUT = 200;
     private static final int RESULT_TIMEOUT = 40; // ticks
     private static final int ITEMS_TIMEOUT = 40;
     /** A big ME network on a busy server can take seconds to answer a craft. */
-    private static final int AE2_TIMEOUT = 200;
+    private static final int TERMINAL_TIMEOUT = 200;
 
     private static Deque<Step> queue = new ArrayDeque<>();
     private static AbstractContainerScreen<?> screen;
@@ -71,13 +73,13 @@ final class AutoCraft {
     private static long itemsBefore;
     private static long itemsTarget;
     private static boolean crafted;
-    /** The open screen is an AE2 crafting terminal: ingredients come from the ME network, through AE2's own handlers. */
-    private static boolean ae2;
+    /** The open screen is a network's crafting terminal: ingredients come from the network, through the mod's own handlers. */
+    private static boolean terminal;
     private static int carriedBefore;
-    /** AE2: crafts asked for by the last batch of clicks, the cursor count they make, the last count seen, ticks unchanged. */
-    private static int ae2Batch, ae2Expected, ae2Seen, ae2Still;
-    /** Why the AE2 step stops, said once the cursor stack is put away. */
-    private static String ae2Fail;
+    /** Terminal: crafts asked for by the last batch of clicks, the cursor count they make, the last count seen, ticks unchanged. */
+    private static int terminalBatch, terminalExpected, terminalSeen, terminalStill;
+    /** Why the terminal step stops, said once the cursor stack is put away. */
+    private static String terminalFail;
 
     /** Server-side crafting: the id of the request in flight, ticks to wait before the next one, busy answers, and "use clicks". */
     private static int serverId, serverDelay, serverBusy;
@@ -132,6 +134,7 @@ final class AutoCraft {
             item.type = 2;
             item.recipeId = key;
             item.factor = r.count();
+            item.catalyst = r.catalyst();
             item.options = r.options();
             items.add(item);
         }
@@ -145,6 +148,18 @@ final class AutoCraft {
         return items;
     }
 
+    /** The server only takes clicks for the menu it has open; the inventory opened over a mod's live screen shows another one. */
+    private static boolean served(AbstractContainerScreen<?> s) {
+        final var player = Minecraft.getInstance().player;
+        return player != null && player.containerMenu == s.getMenu();
+    }
+
+    /** Whether autocrafting can work in this screen: it has a crafting grid NEI or the server can fill, and the server has it open. */
+    private static boolean crafts(net.minecraft.client.gui.screens.Screen open) {
+        return open instanceof AbstractContainerScreen<?> s && served(s) && (RecipeTransfer.canCraft(s) || terminalOutput(s.getMenu()) != null
+                || codechicken.nei.net.CraftServer.isModdedCrafting(s.getMenu()));
+    }
+
     /**
      * @param missingOnly NEI's Shift + Ctrl: only make what the inventory lacks of the wanted items
      * @param focus       only this recipe and what it needs, or null for everything in {@code items}
@@ -152,9 +167,8 @@ final class AutoCraft {
      */
     static boolean start(List<BookmarkGrid.Item> items, boolean missingOnly, String focus) {
         if (!enabled()) return false;
-        final var current = Minecraft.getInstance().screen;
-        if (!(current instanceof AbstractContainerScreen<?> s) || !RecipeTransfer.hasGrid(s) && ae2Output(s.getMenu()) == null
-                && !codechicken.nei.net.CraftServer.isModdedCrafting(s.getMenu())) {
+        if (NetworkPull.busy()) return true; // a pull from a storage network has the cursor
+        if (!(ApiHooks.firstLive(AutoCraft::crafts) instanceof AbstractContainerScreen<?> s)) {
             say(Lang.get("nei.autocraft.needs_grid"));
             return true;
         }
@@ -168,8 +182,8 @@ final class AutoCraft {
         stop(); // NEI: pressing it again restarts
         queue = new ArrayDeque<>(plan);
         screen = s;
-        ae2 = !RecipeTransfer.hasGrid(s);
-        ae2Fail = null;
+        terminal = !RecipeTransfer.canCraft(s);
+        terminalFail = null;
         crafted = false;
         serverOff = false;
         serverDelay = 0;
@@ -241,27 +255,28 @@ final class AutoCraft {
                 : Lang.get("nei.autocraft.missing_one", names.get(0));
     }
 
-    /** AE2's crafting terminal output slot in this menu, or null. */
-    private static Slot ae2Output(AbstractContainerMenu menu) {
+    /** The crafting terminal's output slot in this menu (AE2, Refined Storage), or null. */
+    private static Slot terminalOutput(AbstractContainerMenu menu) {
         for (Slot s : menu.slots) {
             for (Class<?> c = s.getClass(); c != null && c != Slot.class; c = c.getSuperclass()) {
-                if (c.getName().equals(AE2_OUTPUT)) return s;
+                if (TERMINAL_OUTPUTS.contains(c.getName())) return s;
             }
         }
         return null;
     }
 
     /**
-     * One craft in the AE2 terminal: a plain click on its output, given to the screen, so AE2 sends its own "craft one
-     * onto the cursor" action and refills the grid from the network. AE2 reads Shift from the keyboard (Shift crafts a
+     * One craft in a network's crafting terminal: a plain click on its output, given to the screen, so AE2 sends its own
+     * "craft one onto the cursor" action (Refined Storage takes it as an ordinary click) and refills the grid from the
+     * network. AE2 reads Shift from the keyboard (Shift crafts a
      * whole stack), so this waits while Shift is held.
      */
-    private static void ae2Craft(AbstractContainerMenu menu) {
-        final Slot out = ae2Output(menu);
+    private static void terminalCraft(AbstractContainerMenu menu) {
+        final Slot out = terminalOutput(menu);
         if (out == null || out.getItem().isEmpty() || !isResult(out.getItem())) {
-            // the grid is used up (AE2 refills it from the network only): put away what was made, then fill it again;
+            // the grid is used up (the terminal refills it from the network only): put away what was made, then fill it again;
             // when nothing can fill it, the wait for a result says what is missing
-            phase = menu.getCarried().isEmpty() ? Phase.FILL : Phase.AE2_STOW;
+            phase = menu.getCarried().isEmpty() ? Phase.FILL : Phase.TERMINAL_STOW;
             ticks = 0;
             return;
         }
@@ -273,7 +288,7 @@ final class AutoCraft {
         final ItemStack made = out.getItem();
         if (!carried.isEmpty() && (!ItemStack.isSameItemSameComponents(carried, made)
                 || carried.getCount() + made.getCount() > carried.getMaxStackSize())) {
-            phase = Phase.AE2_STOW;
+            phase = Phase.TERMINAL_STOW;
             ticks = 0;
             return;
         }
@@ -282,36 +297,36 @@ final class AutoCraft {
         // them), so a stack takes a few ticks instead of a round trip per craft
         final int per = Math.max(1, made.getCount());
         final int room = (carried.isEmpty() ? made.getMaxStackSize() : carried.getMaxStackSize() - carried.getCount()) / per;
-        ae2Batch = (int) Math.max(1, Math.min(left, room));
+        terminalBatch = (int) Math.max(1, Math.min(left, room));
         if (ramp != null) {
-            ae2Batch = Math.min(ae2Batch, allowed(ae2Batch));
-            if (ae2Batch == 0) return; // the ramp has not earned a craft yet: look again next tick
-            spend(ae2Batch);
+            terminalBatch = Math.min(terminalBatch, allowed(terminalBatch));
+            if (terminalBatch == 0) return; // the ramp has not earned a craft yet: look again next tick
+            spend(terminalBatch);
         }
-        ae2Expected = carriedBefore + ae2Batch * per;
-        ae2Seen = carriedBefore;
-        ae2Still = 0;
+        terminalExpected = carriedBefore + terminalBatch * per;
+        terminalSeen = carriedBefore;
+        terminalStill = 0;
         // a left click on the output, given to the screen itself (AE2's screen turns it into its own craft action)
         final double x = screen.leftPos + out.x + 8, y = screen.topPos + out.y + 8;
-        for (int i = 0; i < ae2Batch; i++) {
+        for (int i = 0; i < terminalBatch; i++) {
             screen.mouseClicked(x, y, 0);
             screen.mouseReleased(x, y, 0);
         }
-        phase = Phase.AE2_WAIT;
+        phase = Phase.TERMINAL_WAIT;
         ticks = 0;
     }
 
     /** Puts the cursor stack into the inventory (a stack of the same item with room first, then an empty slot). */
-    private static void ae2Stow(AbstractContainerMenu menu, Minecraft mc) {
+    private static void terminalStow(AbstractContainerMenu menu, Minecraft mc) {
         final ItemStack carried = menu.getCarried();
         if (carried.isEmpty()) {
-            if (ae2Fail != null) {
-                final String why = ae2Fail;
-                ae2Fail = null;
+            if (terminalFail != null) {
+                final String why = terminalFail;
+                terminalFail = null;
                 fail(why);
                 return;
             }
-            if (left > 0) phase = Phase.AE2_CRAFT;
+            if (left > 0) phase = Phase.TERMINAL_CRAFT;
             else step = null;
             ticks = 0;
             return;
@@ -423,7 +438,7 @@ final class AutoCraft {
         }
         resultName = result.options().get(0).getHoverName().getString();
         if (ramp != null) ramp.recipe(step.recipeId());
-        if (ae2 ? codechicken.nei.recipe.CraftingBridge.state(screen.getMenu(), view) == RecipeView.Drawn.Transfer.NONE && !serverCan()
+        if (terminal ? codechicken.nei.recipe.CraftingBridge.state(screen.getMenu(), view) == RecipeView.Drawn.Transfer.NONE && !serverCan()
                 : !RecipeTransfer.canTransfer(screen, view)) {
             fail(Lang.get("nei.autocraft.no_fit", resultName));
             return false;
@@ -436,7 +451,12 @@ final class AutoCraft {
     public static void onTick() {
         if (screen == null) return;
         final Minecraft mc = Minecraft.getInstance();
-        if (mc.player == null || mc.screen != screen) { // NEI: any other screen stops it
+        if (mc.player == null || !ApiHooks.live(screen)) { // NEI: any other screen stops it
+            stop();
+            return;
+        }
+        if (!served(screen)) {
+            say(Lang.get("nei.autocraft.needs_grid"));
             stop();
             return;
         }
@@ -456,13 +476,14 @@ final class AutoCraft {
                     return;
                 }
                 if (trySendToServer(menu)) return;
-                if (ae2) {
-                    // AE2's own recipe transfer fills the terminal's grid from the network and the inventory
+                if (terminal) {
+                    // the mod's own recipe transfer fills the terminal's grid from the network and the inventory
                     final String error = codechicken.nei.recipe.CraftingBridge.transfer(menu, mc.player, view, false);
                     if (error != null) {
                         fail(error);
                         return;
                     }
+                    PolymorphBridge.filled(screen, view);
                     phase = Phase.WAIT_RESULT;
                     ticks = 0;
                     stable = 0;
@@ -486,11 +507,11 @@ final class AutoCraft {
             }
             case WAIT_RESULT -> {
                 // the server computes what the grid makes; a half filled grid can show another recipe for a moment
-                final Slot outSlot = ae2 ? ae2Output(menu) : menu.getSlot(0);
+                final Slot outSlot = terminal ? terminalOutput(menu) : RecipeTransfer.resultSlot(screen);
                 final ItemStack out = outSlot == null ? ItemStack.EMPTY : outSlot.getItem();
                 if (!out.isEmpty() && isResult(out)) {
-                    if (++stable >= 2 && ae2) {
-                        phase = Phase.AE2_CRAFT;
+                    if (++stable >= 2 && terminal) {
+                        phase = Phase.TERMINAL_CRAFT;
                         ticks = 0;
                     } else if (stable >= 2) {
                         final var made = firstResult().options().get(0);
@@ -504,7 +525,7 @@ final class AutoCraft {
                     stable = 0;
                     if (++ticks > RESULT_TIMEOUT) {
                         RecipeTransfer.clearGrid(screen);
-                        fail(ae2 ? Lang.get("nei.autocraft.me_lacks", resultName)
+                        fail(terminal ? Lang.get("nei.autocraft.me_lacks", resultName)
                                 : Lang.get("nei.autocraft.grid_mismatch", resultName));
                     }
                 }
@@ -526,32 +547,32 @@ final class AutoCraft {
                     fail(Lang.get("nei.autocraft.cannot_take", resultName));
                 }
             }
-            case AE2_CRAFT -> ae2Craft(menu);
-            case AE2_WAIT -> {
+            case TERMINAL_CRAFT -> terminalCraft(menu);
+            case TERMINAL_WAIT -> {
                 final int now = menu.getCarried().getCount();
-                if (now != ae2Seen) {
-                    ae2Seen = now;
-                    ae2Still = 0;
+                if (now != terminalSeen) {
+                    terminalSeen = now;
+                    terminalStill = 0;
                 } else {
-                    ae2Still++;
+                    terminalStill++;
                 }
                 // all of the batch made, or some of it and nothing more for a while (the grid ran out: it is filled again)
-                if (now >= ae2Expected || now > carriedBefore && ae2Still >= 6) {
+                if (now >= terminalExpected || now > carriedBefore && terminalStill >= 6) {
                     final ItemStack made = firstResult().options().get(0);
-                    final int done = Math.min(ae2Batch, (now - carriedBefore) / Math.max(1, made.getCount()));
+                    final int done = Math.min(terminalBatch, (now - carriedBefore) / Math.max(1, made.getCount()));
                     crafted = true;
                     left -= Math.max(1, done);
-                    phase = left > 0 ? Phase.AE2_CRAFT : Phase.AE2_STOW;
+                    phase = left > 0 ? Phase.TERMINAL_CRAFT : Phase.TERMINAL_STOW;
                     ticks = 0;
-                } else if (++ticks > AE2_TIMEOUT) {
+                } else if (++ticks > TERMINAL_TIMEOUT) {
                     // put away what was made before saying so
-                    ae2Fail = Lang.get("nei.autocraft.terminal_failed", resultName);
+                    terminalFail = Lang.get("nei.autocraft.terminal_failed", resultName);
                     left = 0;
-                    phase = Phase.AE2_STOW;
+                    phase = Phase.TERMINAL_STOW;
                     ticks = 0;
                 }
             }
-            case AE2_STOW -> ae2Stow(menu, mc);
+            case TERMINAL_STOW -> terminalStow(menu, mc);
             case SERVER -> serverWait();
             }
         } catch (RuntimeException e) {

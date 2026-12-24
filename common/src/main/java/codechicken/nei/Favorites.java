@@ -22,10 +22,16 @@ import java.util.Map;
 public final class Favorites {
 
     private static final Map<String, String> BY_ITEM = new LinkedHashMap<>();
+    private static final Map<String, String> BY_RECIPE = new java.util.HashMap<>();
+    private static volatile int revision;
     private static boolean loaded;
     private static Path loadedFile;
 
     private Favorites() {}
+
+    public static int revision() {
+        return revision;
+    }
 
     private static Path file() {
         return HistoryFile.configFile("favorites", NEIConfig.FAVORITES_WORLD.getAsBoolean());
@@ -37,6 +43,7 @@ public final class Favorites {
         loaded = true;
         loadedFile = file;
         BY_ITEM.clear();
+        BY_RECIPE.clear();
         boolean seeded = false;
         try {
             Path f = file;
@@ -49,7 +56,10 @@ public final class Favorites {
                 for (String line : SafeFile.readLines(f)) {
                     if (line.isBlank()) continue;
                     final String[] parts = line.trim().split("\\s+");
-                    if (parts.length == 2 && !parts[0].startsWith("#")) BY_ITEM.put(parts[0], parts[1]);
+                    if (parts.length == 2 && !parts[0].startsWith("#")) {
+                        BY_ITEM.put(parts[0], parts[1]);
+                        BY_RECIPE.put(parts[1], parts[0]);
+                    }
                     else if (!parts[0].startsWith("#")) bad++;
                 }
                 if (bad > 0) SafeFile.backupUnreadable(f); // the next save drops those lines (GTNH NEI keeps a copy too)
@@ -57,6 +67,7 @@ public final class Favorites {
         } catch (IOException e) {
             NotEnoughItems.LOGGER.warn("Could not read favorites: {}", e.toString());
         }
+        revision++;
         if (seeded) save();
     }
 
@@ -77,18 +88,21 @@ public final class Favorites {
     public static synchronized String itemOf(String recipeKey) {
         if (!NEIConfig.FAVORITES_ENABLED.getAsBoolean()) return null;
         ensureLoaded();
-        for (Map.Entry<String, String> e : BY_ITEM.entrySet()) if (e.getValue().equals(recipeKey)) return e.getKey();
-        return null;
+        return BY_RECIPE.get(recipeKey);
     }
 
     /** NEI's {@code FavoriteRecipes#setFavorite}: replaces the item's and the recipe's old favorite; null removes. */
     public static synchronized void set(String itemId, String recipeKey) {
         ensureLoaded();
-        BY_ITEM.remove(itemId);
+        final String oldRecipe = BY_ITEM.remove(itemId);
+        if (oldRecipe != null) BY_RECIPE.remove(oldRecipe);
         if (recipeKey != null) {
-            BY_ITEM.values().removeIf(recipeKey::equals);
+            final String oldItem = BY_RECIPE.remove(recipeKey);
+            if (oldItem != null) BY_ITEM.remove(oldItem);
             BY_ITEM.put(itemId, recipeKey);
+            BY_RECIPE.put(recipeKey, itemId);
         }
+        revision++;
         save();
     }
 }

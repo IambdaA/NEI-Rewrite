@@ -25,8 +25,9 @@ import net.minecraft.world.item.ItemStack;
 
 /**
  * NEI's "pull bookmarked items": takes what a bookmark group needs out of the open container (chest, barrel, ender chest,
- * shulker box; other screens through {@link codechicken.nei.api.API#registerBookmarkContainerHandler}) into the
- * inventory. {@link PullMath} works out the amounts, this class does the clicks.
+ * shulker box, a storage network's terminal through {@link NetworkPull}; other screens through
+ * {@link codechicken.nei.api.API#registerBookmarkContainerHandler}) into the inventory. {@link PullMath} works out the
+ * amounts, this class and the handlers do the clicks.
  */
 public final class ContainerPull {
 
@@ -68,9 +69,33 @@ public final class ContainerPull {
         HANDLERS.put(screen, handler);
     }
 
-    /** Whether the screen is a container that can be pulled from (NEI compares the exact class too). */
+    /** The screen's handler: a registered one (NEI compares the exact class too), else a storage network's. */
+    private static IBookmarkContainerHandler handler(Screen screen) {
+        if (screen == null) return null;
+        final IBookmarkContainerHandler registered = HANDLERS.get(screen.getClass());
+        if (registered != null) return registered;
+        return screen instanceof AbstractContainerScreen<?> container && NetworkPull.of(container) != null
+                ? NetworkPull.HANDLER : null;
+    }
+
+    /** Whether the screen is a container that can be pulled from. */
     static boolean available(Screen screen) {
-        return screen != null && HANDLERS.containsKey(screen.getClass());
+        return handler(screen) != null;
+    }
+
+    /**
+     * The menu's slots that hold the player's 36 inventory slots. They are told by their container, since not every mod's
+     * menu has them last (AE2's does not); a menu that wraps the inventory gets the last 36, as NEI takes them.
+     */
+    static List<Integer> playerSlots(AbstractContainerMenu menu) {
+        final var inventory = Minecraft.getInstance().player.getInventory();
+        final List<Integer> out = new ArrayList<>(36);
+        for (int i = 0; i < menu.slots.size(); i++) {
+            final Slot slot = menu.slots.get(i);
+            if (slot.container == inventory && slot.getContainerSlot() < 36) out.add(i);
+        }
+        if (out.isEmpty()) for (int i = Math.max(0, menu.slots.size() - 36); i < menu.slots.size(); i++) out.add(i);
+        return out;
     }
 
     private static String id(ItemStack stack) {
@@ -101,13 +126,15 @@ public final class ContainerPull {
      */
     static boolean pull(List<BookmarkGrid.Item> items, Set<String> collapsed, boolean shift) {
         final Screen current = Minecraft.getInstance().screen;
-        if (!available(current) || !(current instanceof AbstractContainerScreen<?> screen)) return false;
-        final IBookmarkContainerHandler handler = HANDLERS.get(current.getClass());
+        final IBookmarkContainerHandler handler = handler(current);
+        if (handler == null || !(current instanceof AbstractContainerScreen<?> screen)) return false;
+        // a pull from a storage network takes some ticks, and autocrafting uses the same cursor
+        if (NetworkPull.busy() || handler == NetworkPull.HANDLER && AutoCraft.running()) return true;
         final AbstractContainerMenu menu = screen.getMenu();
         if (menu.slots.size() < 36) return false;
 
         final List<ItemStack> inventory = new ArrayList<>();
-        for (int i = menu.slots.size() - 36; i < menu.slots.size(); i++) inventory.add(menu.slots.get(i).getItem());
+        for (int i : playerSlots(menu)) inventory.add(menu.slots.get(i).getItem());
 
         final Map<String, Long> need = PullMath.compute(items, collapsed, shift ? count(inventory) : Map.of(),
                 count(handler.getStorageStacks(screen)));
@@ -118,21 +145,29 @@ public final class ContainerPull {
         for (ItemStack s : inventory) {
             if (s.isEmpty() || s.getCount() < s.getMaxStackSize() && need.containsKey(id(s))) free++;
         }
-        if (free == 0) return false;
+        final boolean bounded = handler.needsInventoryRoom(screen);
+        if (bounded && free == 0) return false;
 
         final List<ItemStack> wanted = new ArrayList<>();
         for (Map.Entry<String, Long> e : need.entrySet()) {
             final ItemEntry entry = ItemList.find(e.getKey());
             if (entry == null) continue;
-            final long count = Math.min(e.getValue(), (long) free * entry.stack.getMaxStackSize());
+            final long count = Math.min(e.getValue(), bounded ? (long) free * entry.stack.getMaxStackSize() : Integer.MAX_VALUE);
             if (count > 0) wanted.add(entry.stack.copyWithCount((int) count));
         }
         if (wanted.isEmpty()) return false;
 
         final int restore = FastTransfer.dropHeld(menu);
         if (menu.getCarried().isEmpty()) {
-            handler.pullBookmarkItemsFromContainer(screen, wanted);
-            if (restore != -1) FastTransfer.click(menu, restore, 0); // pick the old cursor item up again
+            final Runnable pickUp = () -> { // pick the old cursor item up again
+                if (restore != -1) FastTransfer.click(menu, restore, 0);
+            };
+            if (handler == NetworkPull.HANDLER) {
+                NetworkPull.start(screen, wanted, pickUp); // takes several ticks
+            } else {
+                handler.pullBookmarkItemsFromContainer(screen, wanted);
+                pickUp.run();
+            }
         }
         return true;
     }

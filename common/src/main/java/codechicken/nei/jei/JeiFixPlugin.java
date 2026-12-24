@@ -43,6 +43,10 @@ import java.util.Set;
  * <li>RecipeManagerInternalMixin (recipe index built on several threads, only listed for Minecraft 1.20.1): goes into
  * NEI's built-in JEI and into an installed JEI that adds recipes the way JEI 15.75 does and has every class, method and
  * field that codechicken.nei.jei.start.ParallelIndex uses, found the same way as for the background start.</li>
+ * <li>IngredientBlacklistMixin and EditModeConfigMixin (JEI's checks for hidden ingredients answer at once while nothing
+ * is hidden): go into every JEI that keeps its hidden ingredients in the fields they read.</li>
+ * <li>SpoutCategoryMixin (Create's spout recipes on several threads, only listed for Minecraft 1.20.1 and 1.21.1): always.
+ * Without Create, or in a Create whose method has another form, nothing changes.</li>
  * </ul>
  * Classes are looked up without being loaded: as class files first, then through Mixin (the background start check
  * only reads class files, because asking Mixin for a class it is about to change could come back here).
@@ -54,6 +58,7 @@ public final class JeiFixPlugin implements IMixinConfigPlugin {
     private static final String GRINDSTONE_FIX_METHOD = "getDisplayInputs";
 
     private static final String HOST_STARTER = "codechicken.nei.jeihost.HostStarter";
+    private static final String JEASYNC_MOD = "dev.jeasync.JeAsyncMod";
     private static final String INSTALLED_STARTER = "codechicken.nei.jei.start.InstalledJeiStarter";
     private static final String STARTER_MIXIN = "codechicken.nei.jei.mixin.JeiStarterMixin";
     private static final String JEI_STARTER = "mezz.jei.library.startup.JeiStarter";
@@ -83,6 +88,12 @@ public final class JeiFixPlugin implements IMixinConfigPlugin {
 
     @Override
     public boolean shouldApplyMixin(String targetClassName, String mixinClassName) {
+        if (mixinClassName.endsWith(".SpoutCategoryMixin")) {
+            return true; // where recipes can't be split over threads, Create's own method runs
+        }
+        if (mixinClassName.endsWith(".IngredientBlacklistMixin") || mixinClassName.endsWith(".EditModeConfigMixin")) {
+            return hasShadows(mixinClassName, targetClassName);
+        }
         if (mixinClassName.endsWith(".GrindstoneRecipeMakerMixin")) {
             return grindstoneNeedsFix();
         }
@@ -93,7 +104,22 @@ public final class JeiFixPlugin implements IMixinConfigPlugin {
         if (mixinClassName.endsWith(".RecipeManagerInternalMixin")) {
             return parallelIndexFits();
         }
+        if (mixinClassName.endsWith(".RecipeManagerMixin")) {
+            return true; // only listens
+        }
         return indexNeedsFix();
+    }
+
+    /** Whether the target class exists and declares every field the mixin shadows. */
+    private static boolean hasShadows(String mixinClassName, String targetClassName) {
+        try {
+            ClassNode target = readClass(targetClassName, 0);
+            ClassNode mixin = readClass(mixinClassName, 0);
+            return target != null && mixin != null && missingShadow(mixin, target, targetClassName) == null;
+        } catch (Throwable e) {
+            LOGGER.warn("NEI could not read {}, so JEI is left as it is there", targetClassName, e);
+            return false;
+        }
     }
 
     private static boolean indexNeedsFix() {
@@ -147,6 +173,10 @@ public final class JeiFixPlugin implements IMixinConfigPlugin {
         try {
             if (classBytes(HOST_STARTER) != null || classBytes(JEI_STARTER) == null) {
                 return false; // NEI's built-in JEI runs (it loads in the background already), or there is no JEI
+            }
+            if (classBytes(JEASYNC_MOD) != null) {
+                LOGGER.info("NEI: jeasync is installed, so NEI leaves JEI's startup to jeasync");
+                return false;
             }
             String missing = missingForBackgroundStart();
             if (missing != null) {
@@ -202,6 +232,14 @@ public final class JeiFixPlugin implements IMixinConfigPlugin {
         try {
             if (classBytes(PARALLEL_INDEX) == null) {
                 return false; // this NEI build has no ParallelIndex
+            }
+            if (classBytes(HOST_STARTER) != null) {
+                LOGGER.info("NEI: built-in JEI host indexes recipes lazily on several threads");
+                return false;
+            }
+            if (classBytes(JEASYNC_MOD) != null) {
+                LOGGER.info("NEI: jeasync is installed, so NEI leaves JEI's recipe indexing to jeasync");
+                return false;
             }
             String missing = missingForParallelIndex();
             if (missing != null) {

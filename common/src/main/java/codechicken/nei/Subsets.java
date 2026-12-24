@@ -49,6 +49,8 @@ public final class Subsets {
     }
 
     private static volatile Tag root = new Tag("", null);
+    private static volatile java.util.concurrent.CompletableFuture<Void> pendingBuild;
+    private static final java.util.concurrent.atomic.AtomicInteger BUILD_GEN = new java.util.concurrent.atomic.AtomicInteger();
     private static final Set<String> HIDDEN = ConcurrentHashMap.newKeySet();
     private static final Map<Tag, Integer> STATE = new ConcurrentHashMap<>();
     private static volatile boolean loaded;
@@ -75,6 +77,7 @@ public final class Subsets {
      * no spaces) the matcher accepts, with the items of the subsets below them.
      */
     public static java.util.Set<ItemEntry> entriesMatching(Predicate<String> pathMatcher) {
+        ensureBuilt();
         final java.util.Set<ItemEntry> found = new java.util.HashSet<>();
         collect(root, "", pathMatcher, found);
         return found;
@@ -88,7 +91,13 @@ public final class Subsets {
         }
     }
 
+    private static void ensureBuilt() {
+        final java.util.concurrent.CompletableFuture<Void> f = pendingBuild;
+        if (f != null && !f.isDone()) f.join();
+    }
+
     public static Tag root() {
+        ensureBuilt();
         return root;
     }
 
@@ -107,38 +116,107 @@ public final class Subsets {
         });
     }
 
-    private static Tag tagged(String name, String path) {
-        final TagKey<Item> key = TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("minecraft", path));
-        return new Tag(name, e -> e.stack.is(key));
+    private static TagKey<Item> itemTag(String path) {
+        return TagKey.create(Registries.ITEM, ResourceLocation.fromNamespaceAndPath("minecraft", path));
     }
 
-    /** Rebuilds the tree from the full item list. Runs on the client thread after the list is loaded. */
+    private static final TagKey<Item> TAG_PICKAXES = itemTag("pickaxes");
+    private static final TagKey<Item> TAG_SHOVELS = itemTag("shovels");
+    private static final TagKey<Item> TAG_AXES = itemTag("axes");
+    private static final TagKey<Item> TAG_HOES = itemTag("hoes");
+    private static final TagKey<Item> TAG_SWORDS = itemTag("swords");
+    private static final TagKey<Item> TAG_HEAD_ARMOR = itemTag("head_armor");
+    private static final TagKey<Item> TAG_CHEST_ARMOR = itemTag("chest_armor");
+    private static final TagKey<Item> TAG_LEG_ARMOR = itemTag("leg_armor");
+    private static final TagKey<Item> TAG_FOOT_ARMOR = itemTag("foot_armor");
+
+    private static void addEntry(Tag tag, ItemEntry e) {
+        if (tag.all.add(e)) tag.own.add(e);
+    }
+
+    /** Rebuilds the tree asynchronously so {@code ItemList.publish()} never stalls the client thread. */
+    static void rebuildAsync(List<ItemEntry> entries) {
+        final int gen = BUILD_GEN.incrementAndGet();
+        final java.util.concurrent.CompletableFuture<Void> f = java.util.concurrent.CompletableFuture.runAsync(() -> {
+            try {
+                final Tag newRoot = buildTree(entries);
+                if (BUILD_GEN.get() == gen) {
+                    STATE.clear();
+                    root = newRoot;
+                }
+            } catch (Throwable t) {
+                NotEnoughItems.LOGGER.warn("Could not rebuild subsets tree: {}", t.toString());
+            }
+        });
+        pendingBuild = f;
+    }
+
+    /** Rebuilds the tree synchronously from the full item list. */
     static void rebuild(List<ItemEntry> entries) {
+        final int gen = BUILD_GEN.incrementAndGet();
+        final Tag newRoot = buildTree(entries);
+        if (BUILD_GEN.get() == gen) {
+            STATE.clear();
+            root = newRoot;
+        }
+    }
+
+    private static Tag buildTree(List<ItemEntry> entries) {
         final Tag newRoot = new Tag("", null);
 
-        final Tag blocks = new Tag("Blocks", e -> e.stack.getItem() instanceof BlockItem);
-        blocks.children.add(new Tag("Mob Spawners", e -> e.stack.is(Items.SPAWNER))); // NEI's Blocks.MobSpawners
+        final Tag blocks = new Tag("Blocks", null);
+        final Tag spawners = new Tag("Mob Spawners", null); // NEI's Blocks.MobSpawners
+        blocks.children.add(spawners);
         newRoot.children.add(blocks);
 
-        final Tag items = new Tag("Items", e -> !(e.stack.getItem() instanceof BlockItem));
+        final Tag items = new Tag("Items", null);
         final Tag tools = new Tag("Tools", null);
-        tools.children.addAll(List.of(tagged("Pickaxes", "pickaxes"), tagged("Shovels", "shovels"),
-                tagged("Axes", "axes"), tagged("Hoes", "hoes")));
+        final Tag pickaxes = new Tag("Pickaxes", null);
+        final Tag shovels = new Tag("Shovels", null);
+        final Tag axes = new Tag("Axes", null);
+        final Tag hoes = new Tag("Hoes", null);
+        tools.children.addAll(List.of(pickaxes, shovels, axes, hoes));
         final Tag weapons = new Tag("Weapons", null);
-        weapons.children.add(tagged("Swords", "swords"));
+        final Tag swords = new Tag("Swords", null);
+        weapons.children.add(swords);
         final Tag armor = new Tag("Armor", null);
-        armor.children.addAll(List.of(tagged("Helmets", "head_armor"), tagged("Chestplates", "chest_armor"),
-                tagged("Leggings", "leg_armor"), tagged("Boots", "foot_armor")));
+        final Tag helmets = new Tag("Helmets", null);
+        final Tag chestplates = new Tag("Chestplates", null);
+        final Tag leggings = new Tag("Leggings", null);
+        final Tag boots = new Tag("Boots", null);
+        armor.children.addAll(List.of(helmets, chestplates, leggings, boots));
         items.children.addAll(List.of(tools, weapons, armor));
-        items.children.add(new Tag("Food", e -> e.stack.has(DataComponents.FOOD)));
-        items.children.add(new Tag("Potions", e -> e.registryId.endsWith("potion")));
+        final Tag food = new Tag("Food", null);
+        final Tag potions = new Tag("Potions", null);
+        items.children.add(food);
+        items.children.add(potions);
         newRoot.children.add(items);
 
-        // one pass over the list for all mods: a filter per mod would read the whole list once for each mod
+        // One single pass over entries for all built-in categories and mods (instead of 15 separate passes).
         final Tag mods = new Tag("Mod", null);
         final Map<String, String> modNames = new TreeMap<>();
         final Map<String, List<ItemEntry>> byMod = new java.util.HashMap<>();
-        for (ItemEntry e : entries) {
+        for (int i = 0, n = entries.size(); i < n; i++) {
+            final ItemEntry e = entries.get(i);
+            final Item item = e.stack.getItem();
+            if (item instanceof BlockItem) {
+                addEntry(blocks, e);
+                if (item == Items.SPAWNER) addEntry(spawners, e);
+            } else {
+                addEntry(items, e);
+            }
+            if (e.stack.is(TAG_PICKAXES)) addEntry(pickaxes, e);
+            if (e.stack.is(TAG_SHOVELS)) addEntry(shovels, e);
+            if (e.stack.is(TAG_AXES)) addEntry(axes, e);
+            if (e.stack.is(TAG_HOES)) addEntry(hoes, e);
+            if (e.stack.is(TAG_SWORDS)) addEntry(swords, e);
+            if (e.stack.is(TAG_HEAD_ARMOR)) addEntry(helmets, e);
+            if (e.stack.is(TAG_CHEST_ARMOR)) addEntry(chestplates, e);
+            if (e.stack.is(TAG_LEG_ARMOR)) addEntry(leggings, e);
+            if (e.stack.is(TAG_FOOT_ARMOR)) addEntry(boots, e);
+            if (e.stack.has(DataComponents.FOOD)) addEntry(food, e);
+            if (e.registryId.endsWith("potion")) addEntry(potions, e);
+
             modNames.putIfAbsent(e.modDisplay, e.modId);
             byMod.computeIfAbsent(e.modId, k -> new ArrayList<>()).add(e);
         }
@@ -162,8 +240,7 @@ public final class Subsets {
         fill(newRoot, entries);
         prune(newRoot);
         sort(newRoot);
-        STATE.clear();
-        root = newRoot;
+        return newRoot;
     }
 
     /** NEI's {@code API.addSubset}: a dotted name such as {@code Blocks.MobSpawners} (any case) walks or creates the levels. */
@@ -250,6 +327,7 @@ public final class Subsets {
     /** Hides everything that is in a subset except this one. */
     public static void showOnly(Tag tag) {
         ensureLoaded();
+        ensureBuilt();
         HIDDEN.clear();
         for (ItemEntry e : root.all) HIDDEN.add(e.registryId);
         for (ItemEntry e : tag.all) HIDDEN.remove(e.registryId);

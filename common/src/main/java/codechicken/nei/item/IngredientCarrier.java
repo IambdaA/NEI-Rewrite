@@ -71,8 +71,9 @@ public final class IngredientCarrier {
         if (stack.isEmpty() || !stack.is(Items.GLASS_BOTTLE)) return null;
         final CustomData data = stack.get(DataComponents.CUSTOM_DATA);
         if (data == null) return null;
-        final CompoundTag tag = data.copyTag();
-        final String id = tag.contains(KEY) ? tag.getString(KEY) : "";
+        if (!data.contains(KEY)) return null;
+        @SuppressWarnings("deprecation")
+        final String id = data.getUnsafe().getString(KEY);
         return IngredientIds.isId(id) ? id : null;
     }
 

@@ -68,6 +68,25 @@ public final class Dumps {
         }
     }
 
+    /** A mod's own dump ({@code API.addDataDump}): {@code rows} as a CSV file, the first row its header. */
+    public static void dumpRows(String label, java.util.function.Supplier<List<String[]>> rows) {
+        final Minecraft mc = Minecraft.getInstance();
+        final String name = Lang.get(label);
+        final String fileName = label.toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}\\p{N}._-]+", "_") + ".csv";
+        try {
+            final List<String[]> table = rows.get();
+            final Path file = mc.gameDirectory.toPath().resolve("dumps").resolve(fileName);
+            Files.createDirectories(file.getParent());
+            try (PrintWriter w = new PrintWriter(Files.newBufferedWriter(file, StandardCharsets.UTF_8))) {
+                for (String[] row : table) w.println(concat(row));
+            }
+            if (mc.player != null) mc.player.sendSystemMessage(Lang.of("nei.dumps.done", name, fileName));
+        } catch (IOException | RuntimeException | LinkageError e) {
+            NotEnoughItems.LOGGER.error("Error dumping {}", name, e);
+            if (mc.player != null) mc.player.sendSystemMessage(Lang.of("nei.dumps.failed", name, e.toString()));
+        }
+    }
+
     /** NEI's Json mode of a table dump: one object per row, the header's names as keys. */
     private static String json(List<String[]> rows) {
         final com.google.gson.JsonArray out = new com.google.gson.JsonArray();

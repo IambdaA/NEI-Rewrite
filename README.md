@@ -1,6 +1,6 @@
 # NEI Rewrite
 
-**Download on [CurseForge](https://www.curseforge.com/minecraft/mc-mods/unoffical-nei-rewrite)**
+[![NEI Rewrite](https://cf.way2muchnoise.eu/1763011.svg)](https://www.curseforge.com/minecraft/mc-mods/unoffical-nei-rewrite)
 
 
 An **unofficial** rewrite of the [GTNH fork of NotEnoughItems](https://github.com/GTNewHorizons/NotEnoughItems) for
@@ -21,7 +21,9 @@ like NEI in GregTech: New Horizons.
   items, mob spawn overlay (F7), enchantment and potion creator windows
 - Recipes of every mod that has a JEI plugin (fluids included), and the `+` in modded crafting screens such as the AE2
   crafting terminal, with JEI installed or with the copy of JEI's library built into NEI
-- AE2 terminal search sync (type in the terminal, NEI's search follows, and the other way round)
+- Search sync with AE2, Refined Storage and Tom's Simple Storage terminals (type in the terminal, NEI's search follows,
+  and the other way round), and pulling bookmarked items out of them
+- Polymorph and Polymorph+: the `+` also picks the recipe it filled in when several share the ingredients
 - A mod API for other mods (see below)
 
 Hold **Alt** over an item for its hotkeys. Keys are under Options > Controls > NotEnoughItems, options in the wrench
@@ -106,7 +108,12 @@ Type in the search field (**F** focuses it). Words separated by a space must all
   or AND-X (every word in the same kind of text). Search Format: Old Format swaps `%` and `@`.
 - **Up / Down** while typing go through your earlier searches. The text is coloured by its syntax.
 - Options: Widget Position (centre or right), Hide Until Searching (empty list until you type), Autofocus.
-- With an Applied Energistics terminal open, its search and NEI's search stay the same, whichever one you type in.
+- **Double click** the search field to search the open container: slots whose item doesn't match go dark. Another double
+  click ends it. Each world remembers it.
+- Pinyin Search finds Chinese names by pinyin without tones: `tieding`, `tied` and `td` all find the iron ingot. On Auto it
+  works when the game's language is Chinese.
+- With a storage terminal open (Applied Energistics 2, Refined Storage or Tom's Simple Storage), its search and NEI's
+  search stay the same, whichever one you type in.
 
 ### Recipes and uses
 
@@ -115,7 +122,7 @@ Type in the search field (**F** focuses it). Words separated by a space must all
 - **Tabs** above the window are the recipe types. The **machines column** on its left shows what makes that type; click a
   machine for its recipes. U on a machine also lists everything it makes (hold Ctrl while looking up to leave that out).
 - **Left / Right** turn the pages and **Up / Down** change the recipe type. The wheel turns pages (Shift + wheel, or the
-  wheel over the title row, changes the type). **Backspace** goes back to the previous lookup.
+  wheel over the title row, changes the type). On a page taller than the window the wheel scrolls it, and so does the bar beside it. **Backspace** goes back to the previous lookup.
 - The **heart** and **plus** buttons on the window's right edge put favorite recipes first and craftable recipes first. Both are off by default.
 - The **magnifier** button keeps only the recipes with an item matching your search.
 - **Shift + D** shows a box with what is known about the recipe type (turn on *Recipes GUI > Handler Info Widget* first).
@@ -124,8 +131,9 @@ Type in the search field (**F** focuses it). Words separated by a space must all
   shows all its accepted items, as many rows as fit on the screen; without Shift a line says how many there are when some
   are cut off.
 - The **+** button moves the recipe into the open crafting grid: a click moves as many sets as fit, Ctrl + click one set.
-  While the mouse is on it, the ingredients you lack are red and the ones you have green (*Item Overlay Icon Position* picks the
-  corner of the slot for the tick or cross). With *Require holding shift to
+  While the mouse is on it, the ingredients you have get a green tick and the ones
+  you lack a red cross (*Item Overlay Icon Position* picks the corner). *Item Overlay on ?-Hover* can colour the whole
+  slots instead, or turn only the missing ones red, as JEI does. With *Require holding shift to
   move items* on, a click only shows the recipe faded in the grid and Shift + click moves the items.
 - The **heart** makes the recipe its item's favorite (see Favorites).
 - **A machine's recipe area** (a furnace's arrow, and the areas mods register for JEI on their machines) says "Recipes"
@@ -148,8 +156,8 @@ Type in the search field (**F** focuses it). Words separated by a space must all
 - **Ctrl + wheel** changes a bookmark's amount, **Ctrl + Alt + wheel** in bigger steps. **Shift + drag** moves it.
 - The arrows at the top turn the bookmark pages. The row at the bottom (next to the book button when the panel reaches the screen's bottom) switches between separate bookmark lists; there is
   always an empty one after the last.
-- The **P** button beside the bottom row pulls every bookmarked item out of the open chest (Shift + click: only what is
-  missing).
+- The **P** button beside the bottom row pulls every bookmarked item out of the open chest or storage terminal (Shift + click:
+  only what is missing).
 - Options: World Specific (separate bookmarks per world or server), pop-up animation, recipe tooltips, the recipe marker
   and its colour, and **Highlight Chain Items** (off by default): in a chest or another storage NEI can pull from, slots
   holding items that a bookmarked crafting chain needs are coloured.
@@ -165,7 +173,7 @@ The thin strip left of the bookmarks shows the groups.
   the amounts add up through every step. Hovering the strip lists what the chain makes and needs. Holding **Shift** shows
   Required Crafts, Missing Items and the ingredients you already have. A tool that wears down (GregTech's hammers, files,
   saws ...) shows the durability the chain takes from it, in blue; an unbreakable one counts once. Recipes that
-  share a tool add up their uses. After **G**, a filled bucket in your inventory counts as 1000 mB of its fluid.
+  share a tool add up their uses. An ingredient a craft does not use up (GregTech's programmed circuits, a Create deployer's kept tool) is counted once for the recipe, not once per craft. After **G**, a filled bucket in your inventory counts as 1000 mB of its fluid.
 - The page label at the top of the panel ("1/1") stands for the bookmarks that aren't in a group. It does what the strip
   does: hover it for the tooltip (Alt lists the keys), click to switch grid and todo list, **Alt + click** to collapse,
   right click for the crafting chain, **Ctrl + wheel** to change amounts, **V** to pull its items.
@@ -217,8 +225,8 @@ with **T** over a crafting chain's strip, or **Shift + T** over a recipe's heart
   or a recipe in the recipe window crafts it, every step from the bottom up. **Shift + Ctrl + C** crafts only what is
   missing. It stops and says why in chat when something is missing. Machine and furnace steps cannot be autocrafted (in
   Cheat Mode, G gives their results). A tool that stays in the grid is used for as many sets as its durability allows. On a server with NEI Rewrite the crafts run on the server in one tick (also at an AE2 crafting terminal, Tinkers' Crafting Station, a Sophisticated crafting upgrade and Ars Nouveau's lectern); `autocraftMillisPerTick` in `config/notenoughitems-server.toml` limits the server time per request. On a server where you are not an operator, autocrafting starts at 8 crafts a second and speeds up to 256 (GTNH's ramp); in single player and for operators it runs at full speed.
-- **Pulling**: **V** over a bookmark or a group's strip takes its items out of the open chest, barrel, shulker box or ender
-  chest into your inventory, **Shift + V** only what is missing.
+- **Pulling**: **V** over a bookmark or a group's strip takes its items out of the open chest, barrel, shulker box, ender
+  chest or storage terminal into your inventory, **Shift + V** only what is missing.
 - **Mouse wheel transfer**: the wheel down over a slot moves one item to where Shift + click would send it, the wheel up
   pulls one in. Shift + click an empty slot while holding a stack to move every stack of that kind there. Shift + click
   outside the window (or Shift + the drop key over a slot) throws every stack of that kind.
@@ -228,7 +236,7 @@ with **T** over a crafting chain's strip, or **Shift + T** over a recipe's heart
 - **Ctrl + C** copies an item's name, **Ctrl + X** its id and **Ctrl + D** its tags.
 - **Ctrl + L** sends an item, a bookmarked recipe or a whole group to chat, and **Ctrl + Shift + L** in the recipe window
   sends the recipe. Players with NEI Rewrite click the message to add it to their bookmarks (needs the mod on the server).
-- **T** over an item, with an Applied Energistics terminal open, types its name into the terminal's search.
+- **T** over an item, with a storage terminal open, types its name into the terminal's search.
 
 ### Cheat tools
 
@@ -277,7 +285,9 @@ The wrench opens a settings screen with NEI's pages:
 - **JEI**: NEI reads every mod's recipes, information pages and recipe transfer handlers from JEI's plugins, so the + works
   in modded crafting screens too. JEI's own screens are switched off; a mod that asks JEI to show recipes, set its search
   or hide items gets NEI's recipe window, search and item list instead.
-- **Applied Energistics 2**: search sync, T types into the terminal, and the + works in the crafting terminal (with JEI).
+- **Applied Energistics 2, Refined Storage and Tom's Simple Storage**: search sync, T types into the terminal, pulling
+  bookmarked items out of the network, and the + in the crafting terminal (with JEI; Refined Storage 2 and newer also
+  need its JEI integration mod). Autocrafting works at an AE2 or Refined Storage crafting terminal.
 - **Other mods' buttons**: the panels and the toolbar move aside for what other mods draw beside the inventory (the FTB
   Quests / FTB Library sidebar, the recipe book, areas mods register with JEI). FTB Library's sidebar buttons sit left of the
   inventory (option *Sidebar buttons beside the inventory*), and the bookmark panel keeps its width and leaves the slots under such buttons empty.
@@ -308,11 +318,11 @@ The wrench opens a settings screen with NEI's pages:
 | Backspace | recipe window | Back |
 | Shift + D | recipe window | Recipe type info (Handler Info Widget option) |
 | Shift + F | item list / recipe window | Save the favorite recipe tree / favorite ingredient or favorite recipe for this result |
-| T | group strip / item | Crafting tree / type the name into an AE2 terminal |
+| T | group strip / item | Crafting tree / type the name into a storage terminal |
 | Shift + T | heart | Crafting tree of the favorite |
 | Shift + C | bookmark, group strip, recipe | Autocraft (Ctrl: only what is missing) |
 | G | crafting chain strip, Cheat Mode | Give the missing ingredients |
-| V | bookmark, group strip | Pull items from the open chest (Shift: only missing) |
+| V | bookmark, group strip | Pull items from the open chest or storage terminal (Shift: only missing) |
 | Shift + S | over an item | Fill the crafting grid (Ctrl: with amount) |
 | Ctrl + L | item, bookmark, group strip | Send to chat (Shift in the recipe window: the recipe) |
 | Ctrl + C / X / D | over an item | Copy name / id / tags |
@@ -349,6 +359,8 @@ The calls are the same on both loaders (`hideItem`, `setAliases`, `addSubset`, `
 `registerRecipeTransferHandler`, `registerBookmarkContainerHandler` ...); see the 26.x README for the full list. There is
 no separate API jar: compile against the mod jar (`compileOnly`).
 
+NEI Rewrite also has calls for mods that want to work with NEI's screens, all on the client thread and the same on every version: `API.getHovered()` (the item under the mouse and which NEI panel shows it), `openRecipes` / `openUsages`, recipe ids that survive restarts (`getHoveredRecipe`, `getVisibleRecipes`, `openRecipe(id)`), `addRecipeButton(button)` for a button next to the recipe window's "+" and heart, `addTooltipLines(provider)` for lines in NEI's item and fluid tooltips, `addSlotMarks(marks)` for marks on a recipe's ingredients while the mouse is on its "+", `closeRecipes()`, `getSearchText` / `setSearchText`, `addSearchProvider(prefix, name, filter)` for your own search prefix, read-only `getBookmarkGroups()`, and the listeners `onSearchChanged`, `onHoverChanged` and `onBookmarksChanged`. For what JEI's runtime already covers, JEI's calls reach the same code.
+
 ## Building
 
 One project, three parts: `common/` (all the mod's code, plain Minecraft code with no loader API), and `neoforge/` and
@@ -369,7 +381,7 @@ NEI Rewrite shows English until a translation exists for your game language. Add
 
 ## Source and bug reports
 
-Download: <https://www.curseforge.com/minecraft/mc-mods/unoffical-nei-rewrite>. Source code: <https://github.com/IambdaA/NEI-Rewrite>. Please report problems at <https://github.com/IambdaA/NEI-Rewrite/issues>, together with your `latest.log`.
+Download: [![NEI Rewrite](https://cf.way2muchnoise.eu/1763011.svg)](https://www.curseforge.com/minecraft/mc-mods/unoffical-nei-rewrite). Source code: <https://github.com/IambdaA/NEI-Rewrite>. Please report problems at <https://github.com/IambdaA/NEI-Rewrite/issues>, together with your `latest.log`.
 
 ## Credits and original work
 

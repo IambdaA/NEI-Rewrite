@@ -4,7 +4,10 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.network.protocol.common.custom.CustomPacketPayload;
 import net.neoforged.neoforge.network.PacketDistributor;
 
-/** The client-only half of {@link NeoPlatform}'s networking (kept apart so a dedicated server never loads it). */
+/**
+ * The client-only half of {@link NeoPlatform}: networking and fluid tooltips. A dedicated server checks the whole of
+ * NeoPlatform when it loads it, so a client level or player passed as a Level or Player there stops the server.
+ */
 final class NeoClientNet {
 
     private NeoClientNet() {}

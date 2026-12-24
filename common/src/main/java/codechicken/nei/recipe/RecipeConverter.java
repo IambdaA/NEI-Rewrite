@@ -31,6 +31,10 @@ final class RecipeConverter {
     private static final int OUT_Y = 1;
     private static final int MAX_OPTIONS = 100;
 
+    private record StackKey(net.minecraft.world.item.Item item, int count, net.minecraft.core.component.DataComponentPatch patch) {}
+
+    private static volatile Interner<ItemStack> interner;
+
     /** The fuel slot's stacks for the registries they were made for: getFuel() builds its whole map on every call. */
     private static volatile Object fuelsFor;
 
@@ -38,6 +42,24 @@ final class RecipeConverter {
     static void newBuild() {
         fuelsFor = null;
         fuels = List.of();
+        interner = new Interner<>();
+    }
+
+    /** Releases build-scoped interning tables once vanilla recipe conversion finishes. */
+    static void endBuild() {
+        interner = null;
+    }
+
+    private static ItemStack share(ItemStack stack) {
+        final Interner<ItemStack> in = interner;
+        if (in == null || stack.isEmpty()) return stack;
+        final StackKey key = new StackKey(stack.getItem(), stack.getCount(), stack.getComponentsPatch());
+        return in.value(key, stack::copy);
+    }
+
+    private static List<ItemStack> shareList(List<ItemStack> list) {
+        final Interner<ItemStack> in = interner;
+        return in == null ? list : in.list(list);
     }
     private static volatile List<ItemStack> fuels = List.of();
 
@@ -100,12 +122,11 @@ final class RecipeConverter {
 
         final ItemStack result = recipe.getResultItem(access);
         if (result == null || result.isEmpty()) return null;
-        slots.add(new SlotView(OUT_X, OUT_Y, List.of(result.copy()), true, true));
+        slots.add(new SlotView(OUT_X, OUT_Y, shareList(List.of(share(result))), true, true));
 
         final ItemStack station = recipe.getToastSymbol();
         // Cooking recipes cover smelting, blasting, smoking and campfires, so they are named by their station.
-        final String stationName = station.isEmpty() ? null : station.getHoverName().getString();
-        final String title = fixedTitle != null ? fixedTitle : stationName != null ? stationName : "Recipe";
+        final String title = fixedTitle != null ? fixedTitle : !station.isEmpty() ? station.getHoverName().getString() : "Recipe";
 
         return new RecipeView(title, station, List.copyOf(slots), info, crafting);
     }
@@ -114,11 +135,11 @@ final class RecipeConverter {
         if (ingredient == null || ingredient.isEmpty()) return false;
         final List<ItemStack> options = new ArrayList<>();
         for (ItemStack stack : ingredient.getItems()) {
-            if (!stack.isEmpty()) options.add(stack);
+            if (!stack.isEmpty()) options.add(share(stack));
             if (options.size() >= MAX_OPTIONS) break;
         }
         if (options.isEmpty()) return false;
-        slots.add(new SlotView(gx, gy, options, output, indexed));
+        slots.add(new SlotView(gx, gy, shareList(options), output, indexed));
         return true;
     }
 }

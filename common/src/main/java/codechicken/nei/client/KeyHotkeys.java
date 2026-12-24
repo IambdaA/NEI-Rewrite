@@ -157,7 +157,13 @@ final class KeyHotkeys {
                                 : slot.factor <= 0 ? 0 : slot.amount / slot.factor;
                         sets = (int) Math.min(64, multiplier);
                     }
-                    RecipeTransfer.transfer(container, view, Math.max(1, sets));
+                    if (!RecipeTransfer.movesItems(container) && RecipeTransfer.showsOverlay(container)) {
+                        // a mod's handler, or JEI's, fills this grid; it takes one set or as many as fit, no other number
+                        if (codechicken.nei.recipe.CraftingBridge.transfer(container.getMenu(), Minecraft.getInstance().player,
+                                view, sets >= 64) == null) PolymorphBridge.filled(container, view);
+                    } else {
+                        RecipeTransfer.transfer(container, view, Math.max(1, sets));
+                    }
                 }
                 event.setCanceled(true);
                 return;
@@ -208,8 +214,13 @@ final class KeyHotkeys {
 
         // NEI's bookmark.pull_items: over a group's strip pulls the group's items out of the open container, over an item
         // pulls that item (Shift: only what the inventory lacks). Needs a container screen with a handler.
-        if (treeWindow == null && !NEIKeys.PULL_ITEMS.isUnbound() && NEIKeys.is(NEIKeys.PULL_ITEMS, pressed)
-                && ContainerPull.available(screen)) {
+        // Another mod may take the key over a group first (API.addPullKey).
+        final boolean pullKey = treeWindow == null && !NEIKeys.PULL_ITEMS.isUnbound() && NEIKeys.is(NEIKeys.PULL_ITEMS, pressed);
+        if (pullKey && ApiHooks.pulled(screen, HotkeyHelp.isShiftDown())) {
+            event.setCanceled(true);
+            return;
+        }
+        if (pullKey && ContainerPull.available(screen)) {
             final boolean shift = HotkeyHelp.isShiftDown();
             final var slot = bookmarksVisible() && BOOKMARKS.contains(lastMouseX, lastMouseY)
                     ? BOOKMARKS.itemAt(lastMouseX, lastMouseY) : null;
@@ -291,7 +302,7 @@ final class KeyHotkeys {
                 return;
             }
 
-            final ItemStack target = PanelLayout.hoveredStack(screen);
+            final ItemStack target = PanelLayout.lookupStack(screen);
             if (!target.isEmpty()) {
                 // As in NEI (ShortcutInputHandler#saveToBookmarks): inside the recipe window the item remembers its recipe when
                 // Bookmark items with recipe is on or that recipe is bookmarked already; Ctrl, or a bookmarked recipe, keeps a count
@@ -352,7 +363,7 @@ final class KeyHotkeys {
             }
         }
 
-        // Not in NEI: T over an item or fluid types its name into an open AE2 terminal's search field (NEI's own search
+        // Not in NEI: T over an item or fluid types its name into an open storage terminal's search field (NEI's own search
         // follows through the terminal sync). Only in a terminal; anywhere else the key does nothing.
         if (NEIKeys.is(NEIKeys.TERMINAL_NAME, pressed) && !HotkeyHelp.isShiftDown() && TerminalSearchSync.isTerminal(screen)) {
             final ItemStack named = PanelLayout.hoveredStack(screen);
@@ -365,7 +376,7 @@ final class KeyHotkeys {
         final boolean recipe = NEIKeys.is(NEIKeys.RECIPE, pressed);
         final boolean usage = NEIKeys.is(NEIKeys.USAGE, pressed);
         if (recipe || usage) {
-            ItemStack stack = PanelLayout.hoveredStack(screen);
+            ItemStack stack = PanelLayout.lookupStack(screen);
             final RecipeOverlay recipeWindow = overlayFor(screen);
             if (recipeWindow != null) stack = recipeWindow.lookupStack(stack, usage); // a cycling tag: the item that has recipes
             if (!stack.isEmpty()) {

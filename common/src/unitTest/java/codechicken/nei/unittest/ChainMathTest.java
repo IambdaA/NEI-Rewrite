@@ -31,6 +31,44 @@ final class ChainMathTest {
         chemicalChain(c);
         mergedGroupsShareRecipe(c);
         equalRecipesDifferentOutputs(c);
+        otherAcceptedItemSupplies(c);
+        slotsOfOneItemMerge(c);
+    }
+
+    /** A recipe's slots with the same shown item are one entry, which accepts only what all of them accept. */
+    private static void slotsOfOneItemMerge(Check c) {
+        final java.util.Map<String, Integer> any = new java.util.LinkedHashMap<>();
+        any.put("planks_oak", 1);
+        any.put("planks_birch", 1);
+        final List<BookmarkGrid.RecipeItem> merged = BookmarkGrid.mergeSlots(List.of(
+                new BookmarkGrid.SlotUse("planks_oak", any, true),
+                new BookmarkGrid.SlotUse("planks_oak", java.util.Map.of("planks_oak", 1), true),
+                new BookmarkGrid.SlotUse("planks_birch", java.util.Map.of("planks_birch", 1), true)));
+
+        c.eq("merged slots: one entry per shown item", 2, merged.size());
+        c.eq("merged slots: the oak slots add up", 2, merged.get(0).count());
+        c.eq("merged slots: and accept oak only", List.of("planks_oak"), merged.get(0).options());
+        c.eq("merged slots: a slot is counted under its own item alone", 1, merged.get(1).count());
+    }
+
+    /** NEI: a chest shown with oak planks takes birch planks from a recipe, until a recipe for oak joins the group. */
+    private static void otherAcceptedItemSupplies(Check c) {
+        final BookmarkGrid.Item slot = used("planks_oak", 8, 1, "chest");
+        slot.options = List.of("planks_oak", "planks_birch");
+        final BookmarkGrid.Item birch = made("planks_birch", 4, 1, "birch");
+        final List<BookmarkGrid.Item> items = new java.util.ArrayList<>(
+                List.of(made("chest", 1, 1, "chest"), slot, birch, used("log_birch", 1, 1, "birch")));
+
+        ChainMath math = ChainMath.of(items);
+        c.eq("accepted item: only the chest is an output", Set.of("chest"), math.outputRecipes);
+        c.eq("accepted item: the birch recipe runs twice", 2L, math.runs("birch"));
+
+        final BookmarkGrid.Item oak = made("planks_oak", 4, 1, "oak");
+        items.add(oak);
+        items.add(used("log_oak", 1, 1, "oak"));
+        math = ChainMath.of(items);
+        c.eq("accepted item: the shown item's recipe goes first", 2L, math.runs("oak"));
+        c.isTrue("accepted item: the other recipe is its own output then", math.outputRecipes.contains("birch"));
     }
 
     /** A plain group item (type 0): what the player already has. */

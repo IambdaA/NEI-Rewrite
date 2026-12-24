@@ -38,7 +38,7 @@ public final class NEIKeys {
     /** NEI's {@code bookmark.open_crafting_tree}. */
     public static final KeyMapping OPEN_TREE = key("open_crafting_tree", GLFW.GLFW_KEY_T);
 
-    /** Not in NEI: over an item or fluid, types its name into the search field of an open Applied Energistics terminal. */
+    /** Not in NEI: over an item or fluid, types its name into the search field of an open storage terminal. */
     public static final KeyMapping TERMINAL_NAME = key("terminal_name", GLFW.GLFW_KEY_T);
 
     /** NEI's {@code copy.name}, {@code copy.identifier} and {@code copy.oredict} (tags here); used with Ctrl held. */
@@ -109,7 +109,7 @@ public final class NEIKeys {
     }
 
     /** True if this key is bound and is the one pressed; Shift / Ctrl held do not matter (NEI's keys work with them). */
-    static boolean is(KeyMapping mapping, InputConstants.Key pressed) {
+    public static boolean is(KeyMapping mapping, InputConstants.Key pressed) {
         return !mapping.isUnbound() && mapping.saveString().equals(pressed.getName());
     }
 

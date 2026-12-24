@@ -101,6 +101,7 @@ public final class BookmarkLayout {
         int prev = -1; // index of the previously placed item
         int i = 0;
 
+        int max = 0;
         while (i < n) {
             final int g = itemGroups[i];
 
@@ -116,6 +117,7 @@ public final class BookmarkLayout {
                     abs = next;
                     out.slotToItem.put(abs, j);
                     out.itemToSlot.put(j, abs);
+                    if (abs + 1 > max) max = abs + 1;
                 }
                 while (i < n && itemGroups[i] == g) i++;
             } else if (crafting.test(g) && !todo.test(g)) {
@@ -125,6 +127,7 @@ public final class BookmarkLayout {
                     prev = j;
                     out.slotToItem.put(abs, j);
                     out.itemToSlot.put(j, abs);
+                    if (abs + 1 > max) max = abs + 1;
                 }
                 while (i < n && itemGroups[i] == g) i++;
             } else {
@@ -132,11 +135,12 @@ public final class BookmarkLayout {
                 prev = i;
                 out.slotToItem.put(abs, i);
                 out.itemToSlot.put(i, abs);
+                if (abs + 1 > max) max = abs + 1;
                 i++;
             }
         }
 
-        out.maxSlot = out.slotToItem.isEmpty() ? 0 : out.slotToItem.keySet().stream().mapToInt(x -> x).max().getAsInt() + 1;
+        out.maxSlot = max;
         out.generateGroups(itemGroups);
         return out;
     }

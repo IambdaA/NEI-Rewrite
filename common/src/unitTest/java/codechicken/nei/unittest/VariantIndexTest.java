@@ -161,5 +161,68 @@ final class VariantIndexTest {
         c.eq("exact: an item listed only plain finds nothing", List.of(), plainOnly.get("glass_bottle", "diamond", true));
         c.isTrue("exact: has() is false there", !plainOnly.has("glass_bottle", "diamond", true));
         c.eq("a plain lookup still finds every recipe", List.of(bottling, hive, both, gold), carried.get("glass_bottle", "", true));
+
+        // removeIf followed by more add() calls (RecipeIndex drops result-only vanilla views, then appends JEI views)
+        final Recipe r1 = new Recipe("p1", slots(Stack.of("potion")));
+        final Recipe r2 = new Recipe("s1", slots(Stack.of("potion", "contents", "swiftness")));
+        final Recipe r3 = new Recipe("b1", slots(Stack.of("potion"), Stack.of("potion", "contents", "swiftness")));
+        final Recipe r4 = new Recipe("f1", slots(Stack.of("potion", "contents", "fire_resistance")));
+        final Recipe r5 = new Recipe("p2", slots(Stack.of("potion")));
+        final Recipe r6 = new Recipe("s2", slots(Stack.of("potion", "contents", "swiftness")));
+        final Recipe r7 = new Recipe("p3", slots(Stack.of("potion")));
+        final Recipe r8 = new Recipe("b2", slots(Stack.of("potion"), Stack.of("potion", "contents", "swiftness")));
+        final VariantIndex<String, Recipe> phased = new VariantIndex<>();
+        for (Recipe r : List.of(r1, r2, r3, r4)) {
+            for (List<Stack> slot : r.slots()) for (Stack s : slot) phased.add(s.item(), SUBTYPES.apply(s), r);
+        }
+        phased.removeIf(r -> r == r1 || r == r2); // drops earlier entries before external recipes arrive
+        for (Recipe r : List.of(r5, r6, r7, r8)) {
+            for (List<Stack> slot : r.slots()) for (Stack s : slot) phased.add(s.item(), SUBTYPES.apply(s), r);
+        }
+        phased.finish();
+        c.eq("phased removeIf+add: swiftness non-exact keeps exact add order",
+                List.of(r3, r5, r6, r7, r8), phased.get("potion", "swiftness", false));
+        c.eq("phased removeIf+add: swiftness exact keeps exact add order",
+                List.of(r3, r6, r8), phased.get("potion", "swiftness", true));
+        c.eq("phased removeIf+add: fire_resistance non-exact keeps exact add order",
+                List.of(r3, r4, r5, r7, r8), phased.get("potion", "fire_resistance", false));
+        c.eq("phased removeIf+add: luck non-exact finds only plain slots in add order",
+                List.of(r3, r5, r7, r8), phased.get("potion", "luck", false));
+        c.eq("phased removeIf+add: any() keeps exact add order",
+                List.of(r3, r4, r5, r6, r7, r8), phased.any("potion"));
+
+        // plain-only before removeIf, promoted to variant after removeIf
+        final VariantIndex<String, Recipe> latePromote = new VariantIndex<>();
+        for (Recipe r : List.of(r1, r5)) {
+            for (List<Stack> slot : r.slots()) for (Stack s : slot) latePromote.add(s.item(), SUBTYPES.apply(s), r);
+        }
+        latePromote.removeIf(r -> r == r1);
+        for (Recipe r : List.of(r6, r7)) {
+            for (List<Stack> slot : r.slots()) for (Stack s : slot) latePromote.add(s.item(), SUBTYPES.apply(s), r);
+        }
+        latePromote.finish();
+        c.eq("late promote after removeIf: swiftness", List.of(r5, r6, r7), latePromote.get("potion", "swiftness", false));
+        c.eq("late promote after removeIf: exact", List.of(r6), latePromote.get("potion", "swiftness", true));
+
+        // variant first then plain in the same recipe, AND two variants without plain in the same recipe
+        final Recipe vThenP = new Recipe("v-then-p", slots(Stack.of("potion", "contents", "swiftness"), Stack.of("potion")));
+        final Recipe twoV = new Recipe("two-v", slots(Stack.of("potion", "contents", "swiftness"), Stack.of("potion", "contents", "leaping")));
+        final VariantIndex<String, Recipe> orderings = build(SUBTYPES, vThenP, twoV);
+        c.eq("variant-then-plain matches other variant via plain slot", List.of(vThenP), orderings.get("potion", "luck", false));
+        c.eq("two variants without plain do not match unrelated variant", List.of(vThenP), orderings.get("potion", "fire_resistance", false));
+        c.eq("two variants match both specific variants", List.of(vThenP, twoV), orderings.get("potion", "swiftness", true));
+        c.eq("second specific variant matches only twoV in exact", List.of(twoV), orderings.get("potion", "leaping", true));
+
+        // identity-keyed VariantIndex distinguishes two equal-but-distinct key objects
+        final String keyA = new String("potion");
+        final String keyB = new String("potion");
+        final VariantIndex<String, Recipe> idIdx = VariantIndex.identity();
+        idIdx.add(keyA, "swiftness", swift);
+        idIdx.add(keyB, "fire_resistance", fire);
+        idIdx.finish();
+        c.eq("identity index: keyA has only swift", List.of(swift), idIdx.get(keyA, "swiftness", true));
+        c.eq("identity index: keyA has no fire", List.of(), idIdx.get(keyA, "fire_resistance", true));
+        c.eq("identity index: keyB has only fire", List.of(fire), idIdx.get(keyB, "fire_resistance", true));
+        c.eq("identity index: keyB has no swift", List.of(), idIdx.get(keyB, "swiftness", true));
     }
 }

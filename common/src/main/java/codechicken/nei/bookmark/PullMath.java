@@ -1,6 +1,7 @@
 package codechicken.nei.bookmark;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,9 +44,15 @@ public final class PullMath {
             copy.options = i.options;
             list.add(copy);
         }
-        for (Map.Entry<String, Long> e : inventory.entrySet()) list.add(stock(e, -1));
+        // only what the group names can count: a storage network holds thousands of other items
+        final Set<String> named = new HashSet<>();
+        for (BookmarkGrid.Item i : items) {
+            named.add(i.id);
+            if (i.options != null) named.addAll(i.options);
+        }
+        for (Map.Entry<String, Long> e : inventory.entrySet()) if (named.contains(e.getKey())) list.add(stock(e, -1));
         final List<BookmarkGrid.Item> stored = new ArrayList<>();
-        for (Map.Entry<String, Long> e : storage.entrySet()) stored.add(stock(e, -2));
+        for (Map.Entry<String, Long> e : storage.entrySet()) if (named.contains(e.getKey())) stored.add(stock(e, -2));
         list.addAll(stored);
         for (BookmarkGrid.Item i : items) if (!plain(i)) list.add(i);
 

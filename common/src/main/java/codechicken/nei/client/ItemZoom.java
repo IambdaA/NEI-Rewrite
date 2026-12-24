@@ -36,6 +36,12 @@ final class ItemZoom {
         holdDown = false;
     }
 
+    /** Nothing is zoomed this frame, and the zoom keys do nothing. */
+    static void none() {
+        stack = ItemStack.EMPTY;
+        place = null;
+    }
+
     static boolean hasItem() {
         return !stack.isEmpty() && place != null;
     }

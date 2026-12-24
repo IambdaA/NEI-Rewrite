@@ -1,6 +1,8 @@
 package codechicken.nei.recipe;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -22,17 +24,74 @@ import java.util.function.Predicate;
  */
 public final class VariantIndex<K, V> {
 
-    private final Map<K, List<V>> any = new HashMap<>();
     /**
-     * For an item that some recipe lists as variants: that recipe -> the variants it lists (by identity), with "" in the
-     * set when the recipe lists the plain item too. A recipe missing here lists only the plain item.
+     * Recipes paired with their monotonically increasing position in {@link #any}, so two lists (one variant's and the
+     * plain-item list) merge back into exact add order in O(matches) without scanning unrelated variants.
      */
-    private final Map<K, Map<V, Set<String>>> variants = new HashMap<>();
+    private static final class Bucket<V> {
+        final List<V> items = new ArrayList<>(4);
+        int[] order = new int[4];
+
+        void add(V view, int pos) {
+            final int n = items.size();
+            if (n == order.length) order = Arrays.copyOf(order, n << 1);
+            items.add(view);
+            order[n] = pos;
+        }
+
+        void removeIf(Predicate<V> drop) {
+            int out = 0;
+            for (int i = 0, n = items.size(); i < n; i++) {
+                final V v = items.get(i);
+                if (!drop.test(v)) {
+                    if (out != i) {
+                        items.set(out, v);
+                        order[out] = order[i];
+                    }
+                    out++;
+                }
+            }
+            while (items.size() > out) items.remove(items.size() - 1);
+        }
+    }
+
+    /** Per-item variant buckets; only allocated for items that actually have variant recipes. */
+    private static final class ByVariant<V> {
+        final Bucket<V> plain = new Bucket<>();
+        final Map<String, Bucket<V>> specific = new HashMap<>();
+        int nextOrder;
+    }
+
+    private final Map<K, List<V>> any;
+    private final Map<K, ByVariant<V>> byVariant;
 
     // the recipe being added and what it listed so far
     private V current;
-    private final List<K> currentPlain = new ArrayList<>();
-    private final Map<K, Set<String>> currentVariants = new HashMap<>();
+    private final Set<K> currentPlain;
+    private final Map<K, Set<String>> currentVariants;
+
+    public VariantIndex() {
+        this(false);
+    }
+
+    private VariantIndex(boolean identity) {
+        if (identity) {
+            this.any = new IdentityHashMap<>();
+            this.byVariant = new IdentityHashMap<>();
+            this.currentPlain = Collections.newSetFromMap(new IdentityHashMap<>());
+            this.currentVariants = new IdentityHashMap<>();
+        } else {
+            this.any = new HashMap<>();
+            this.byVariant = new HashMap<>();
+            this.currentPlain = new HashSet<>();
+            this.currentVariants = new HashMap<>();
+        }
+    }
+
+    /** Creates an index keyed by object identity (ideal for registry singletons such as {@code Item}). */
+    public static <K, V> VariantIndex<K, V> identity() {
+        return new VariantIndex<>(true);
+    }
 
     /** Records that {@code view} lists {@code key}, as {@code variant} ("" or null for the plain item). */
     public void add(K key, String variant, V view) {
@@ -40,25 +99,60 @@ public final class VariantIndex<K, V> {
         current = view;
         final List<V> list = any.computeIfAbsent(key, k -> new ArrayList<>());
         // the same recipe is added once per matching slot; consecutive duplicates are the same view
-        if (list.isEmpty() || list.get(list.size() - 1) != view) list.add(view);
+        final boolean alreadyIn = !list.isEmpty() && list.get(list.size() - 1) == view;
+        if (!alreadyIn) list.add(view);
         if (variant == null || variant.isEmpty()) {
-            if (currentPlain.isEmpty() || currentPlain.get(currentPlain.size() - 1) != key) currentPlain.add(key);
+            if ((!byVariant.isEmpty() && byVariant.containsKey(key))
+                    || (!currentVariants.isEmpty() && currentVariants.containsKey(key))) {
+                currentPlain.add(key);
+            }
         } else {
-            currentVariants.computeIfAbsent(key, k -> new HashSet<>()).add(variant);
+            final Set<String> seen = currentVariants.get(key);
+            if (seen == null) {
+                // If this recipe already added the key without a variant entry, that earlier add was plain.
+                if (alreadyIn) currentPlain.add(key);
+                final Set<String> s = new HashSet<>(2);
+                s.add(variant);
+                currentVariants.put(key, s);
+            } else {
+                seen.add(variant);
+            }
         }
     }
 
     private void flush() {
-        if (current != null && !currentVariants.isEmpty()) {
+        if (current != null && (!currentVariants.isEmpty() || !currentPlain.isEmpty())) {
+            // Keys where this recipe had variants: promote key to ByVariant if needed and record variant + plain slots.
             for (Map.Entry<K, Set<String>> e : currentVariants.entrySet()) {
-                // a plain slot too: the recipe matches every variant, except in an exact lookup
-                if (currentPlain.contains(e.getKey())) e.getValue().add("");
-                variants.computeIfAbsent(e.getKey(), k -> new IdentityHashMap<>()).put(current, e.getValue());
+                final K key = e.getKey();
+                ByVariant<V> bv = byVariant.get(key);
+                if (bv == null) {
+                    bv = new ByVariant<>();
+                    final List<V> list = any.get(key);
+                    final int pos = list.size() - 1;
+                    // All earlier recipes for this key had no variants (plain item only).
+                    for (int i = 0; i < pos; i++) bv.plain.add(list.get(i), i);
+                    bv.nextOrder = pos;
+                    byVariant.put(key, bv);
+                }
+                final int ord = bv.nextOrder++;
+                if (currentPlain.contains(key)) bv.plain.add(current, ord);
+                for (String v : e.getValue()) {
+                    bv.specific.computeIfAbsent(v, k -> new Bucket<>()).add(current, ord);
+                }
             }
+            // Keys where this recipe was plain-only, but earlier recipes already promoted the key to ByVariant.
+            if (!currentPlain.isEmpty()) {
+                for (K key : currentPlain) {
+                    if (currentVariants.containsKey(key)) continue;
+                    final ByVariant<V> bv = byVariant.get(key);
+                    if (bv != null) bv.plain.add(current, bv.nextOrder++);
+                }
+                currentPlain.clear();
+            }
+            if (!currentVariants.isEmpty()) currentVariants.clear();
         }
         current = null;
-        currentPlain.clear();
-        currentVariants.clear();
     }
 
     /** Ends the build: call once after the last {@link #add}. */
@@ -87,11 +181,37 @@ public final class VariantIndex<K, V> {
      */
     public List<V> get(K key, String variant, boolean exact) {
         final List<V> all = any(key);
-        if (variant == null || variant.isEmpty()) return all;
-        final Map<V, Set<String>> listedBy = variants.get(key);
-        if (listedBy == null) return exact ? List.of() : all; // every recipe of the item lists only the plain item
-        final List<V> out = new ArrayList<>();
-        for (V v : all) if (matches(listedBy.get(v), variant, exact)) out.add(v);
+        if (all.isEmpty() || variant == null || variant.isEmpty()) return all;
+        final ByVariant<V> bv = byVariant.get(key);
+        if (bv == null) return exact ? List.of() : all; // every recipe of the item lists only the plain item
+
+        final Bucket<V> spec = bv.specific.get(variant);
+        if (exact) return spec == null || spec.items.isEmpty() ? List.of() : spec.items;
+
+        final Bucket<V> plain = bv.plain;
+        if (spec == null || spec.items.isEmpty()) return plain.items.isEmpty() ? List.of() : plain.items;
+        if (plain.items.isEmpty()) return spec.items;
+
+        // Two-pointer merge by original add position (deduplicating recipes present in both buckets).
+        final int sn = spec.items.size();
+        final int pn = plain.items.size();
+        final List<V> out = new ArrayList<>(sn + pn);
+        int i = 0, j = 0;
+        while (i < sn && j < pn) {
+            final int so = spec.order[i];
+            final int po = plain.order[j];
+            if (so == po) {
+                out.add(spec.items.get(i));
+                i++;
+                j++;
+            } else if (so < po) {
+                out.add(spec.items.get(i++));
+            } else {
+                out.add(plain.items.get(j++));
+            }
+        }
+        while (i < sn) out.add(spec.items.get(i++));
+        while (j < pn) out.add(plain.items.get(j++));
         return out;
     }
 
@@ -103,22 +223,21 @@ public final class VariantIndex<K, V> {
     public boolean has(K key, String variant, boolean exact) {
         final List<V> all = any(key);
         if (all.isEmpty() || variant == null || variant.isEmpty()) return !all.isEmpty();
-        final Map<V, Set<String>> listedBy = variants.get(key);
-        if (listedBy == null) return !exact;
-        for (V v : all) if (matches(listedBy.get(v), variant, exact)) return true;
-        return false;
-    }
-
-    private static boolean matches(Set<String> listed, String variant, boolean exact) {
-        if (listed == null) return !exact; // only the plain item
-        return listed.contains(variant) || !exact && listed.contains("");
+        final ByVariant<V> bv = byVariant.get(key);
+        if (bv == null) return !exact;
+        final Bucket<V> spec = bv.specific.get(variant);
+        if (spec != null && !spec.items.isEmpty()) return true;
+        return !exact && !bv.plain.items.isEmpty();
     }
 
     /** Drops the recipes that match (the build drops result-only views once JEI has the full ones). */
     public void removeIf(Predicate<V> drop) {
         flush();
         for (List<V> list : any.values()) list.removeIf(drop);
-        for (Map<V, Set<String>> m : variants.values()) m.keySet().removeIf(drop);
+        for (ByVariant<V> bv : byVariant.values()) {
+            bv.plain.removeIf(drop);
+            for (Bucket<V> b : bv.specific.values()) b.removeIf(drop);
+        }
     }
 
     public Set<K> keys() {

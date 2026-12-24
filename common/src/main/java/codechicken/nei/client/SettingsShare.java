@@ -33,9 +33,11 @@ public final class SettingsShare {
         final SettingsCode.Outcome out = SettingsCode.apply(d.values(), NEIConfig.SPEC.values());
         for (Cfg.ConfigValue<?> v : NEIConfig.SPEC.values()) {
             if (!d.values().containsKey(v.key())) continue;
+            if (v == NEIConfig.SEARCH_OLD_FORMAT) continue; // its follow-up resets the search modes the code has just set
             final Runnable after = NEIConfig.AFTER_CHANGE.get(v);
             if (after != null) after.run();
         }
+        codechicken.nei.ItemList.refilter();
         NEIConfig.changed();
         say(Lang.get("nei.settings.applied", out.applied(), out.skipped()));
     }
