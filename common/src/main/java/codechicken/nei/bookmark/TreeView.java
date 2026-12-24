@@ -143,4 +143,76 @@ public final class TreeView {
         if (changed && groupExists()) rebuild(null);
         return changed;
     }
+
+    /**
+     * Switches every slot of {@code slot}'s tag in this group to {@code id}, drops any sub-recipes that only supplied the
+     * replaced tag variant, keeps folded boxes folded, and rebuilds the tree.
+     */
+    public boolean pickOption(BookmarkGrid.Item slot, String id) {
+        if (slot == null || id == null || slot.options == null || !slot.options.contains(id)) return false;
+        final Set<String> tag = slot.optionSet();
+        // the tree's own maths never says what is an output, so ask the chain: a recipe the player wants more of stays
+        final Set<String> oldOutputs = ChainMath.of(grid.groupItems(groupId)).outputRecipes;
+        final Set<String> subtrees = new java.util.HashSet<>();
+        for (TreeSlot node : graph.items) {
+            if (node.prefItem != null && node.ingrItem != null && node.ingrItem.options != null
+                    && !node.prefItem.id.equals(id) && node.ingrItem.optionSet().equals(tag)) {
+                collectPrefSubtree(node.prefItem.recipeId, subtrees);
+            }
+        }
+
+        final java.util.Map<BookmarkGrid.Item, BookmarkGrid.Item> replaced = grid.pickOption(groupId, slot, id);
+        // the slots may show the picked item already, while the box shows another one of the tag that a recipe makes
+        if (replaced.isEmpty() && subtrees.isEmpty()) return false;
+        // a box the player folded stays folded: the folded set holds the slots themselves
+        for (var e : replaced.entrySet()) {
+            if (state.collapsedItems.remove(e.getKey())) state.collapsedItems.add(e.getValue());
+        }
+
+        if (!subtrees.isEmpty()) {
+            final Set<String> collapsedRecipes = grid.group(groupId).collapsedRecipes;
+            boolean pruned;
+            do {
+                pruned = false;
+                // any result of the tag can supply these slots, so ask what is needed if they took the picked item only
+                final ChainMath after = ChainMath.of(narrowed(grid.groupItems(groupId), tag), collapsedRecipes);
+                for (String recipeId : new ArrayList<>(subtrees)) {
+                    if (oldOutputs.contains(recipeId) || after.recipeInMiddle.contains(recipeId)) continue;
+                    if (grid.removeRecipe(recipeId, groupId)) pruned = true;
+                    subtrees.remove(recipeId);
+                }
+            } while (pruned);
+        }
+
+        rebuild(null);
+        return true;
+    }
+
+    /** Copies of {@code items} in which the slots of {@code tag} accept only the item they show. */
+    private static List<BookmarkGrid.Item> narrowed(List<BookmarkGrid.Item> items, Set<String> tag) {
+        final List<BookmarkGrid.Item> out = new ArrayList<>(items.size());
+        for (BookmarkGrid.Item it : items) {
+            if (it.options == null || !it.optionSet().equals(tag)) {
+                out.add(it);
+                continue;
+            }
+            final BookmarkGrid.Item copy = new BookmarkGrid.Item(it.id, it.amount, it.groupId);
+            copy.type = it.type;
+            copy.recipeId = it.recipeId;
+            copy.factor = it.factor;
+            copy.chanced = it.chanced;
+            copy.catalyst = it.catalyst;
+            out.add(copy);
+        }
+        return out;
+    }
+
+    private void collectPrefSubtree(String recipeId, Set<String> out) {
+        if (recipeId == null || !out.add(recipeId)) return;
+        for (TreeSlot item : graph.items) {
+            if (item.prefItem != null && item.ingrItem != null && recipeId.equals(item.ingrItem.recipeId)) {
+                collectPrefSubtree(item.prefItem.recipeId, out);
+            }
+        }
+    }
 }

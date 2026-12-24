@@ -82,8 +82,13 @@ public final class Bookmarks {
                     }
                     // a chanced result: the token "~c" after the options (older files have none)
                     boolean chanced = false;
+                    // an ingredient a craft does not use up: the token "~k" (older files have none)
+                    boolean catalyst = false;
                     if (parts.length > 5 && parts[parts.length - 1].equals(CHANCED)) {
                         chanced = true;
+                        parts = java.util.Arrays.copyOf(parts, parts.length - 1);
+                    } else if (parts.length > 5 && parts[parts.length - 1].equals(CATALYST)) {
+                        catalyst = true;
                         parts = java.util.Arrays.copyOf(parts, parts.length - 1);
                     }
 
@@ -131,6 +136,7 @@ public final class Bookmarks {
                             if (parts.length > 6) item.options = List.of(parts[6].split(","));
                             item.chanced = item.type == 1 && chanced;
                             if (item.chanced) item.amount = 0;
+                            item.catalyst = item.type == 2 && catalyst;
                         }
                         item.data = data;
                         grid.items.add(item);
@@ -161,8 +167,8 @@ public final class Bookmarks {
         }
     }
 
-    public static synchronized void save() {
-        ensureLoaded();
+    /** What the bookmarks hold, as the lines of their file. */
+    private static List<String> lines() {
         final List<String> lines = new ArrayList<>();
         lines.add("#active " + active);
         for (BookmarkGrid g : SPACES) {
@@ -179,11 +185,36 @@ public final class Bookmarks {
                         + (e.recipeId != null ? " " + e.type + " " + e.recipeId + " " + e.factor
                                 + (e.options != null ? " " + String.join(",", e.options) : "") : "")
                         + (e.chanced && e.type == 1 ? " " + CHANCED : "")
+                        + (e.catalyst && e.type == 2 ? " " + CATALYST : "")
                         + (e.data != null ? " " + DATA + e.data : ""));
             }
         }
+        return lines;
+    }
+
+    /** Changes when what the bookmarks hold changes (for {@code API.onBookmarksChanged}). */
+    public static synchronized int fingerprint() {
+        ensureLoaded();
+        return fingerprintOf(lines());
+    }
+
+    /** Without the "#active" line: switching pages changes no bookmark. */
+    private static int fingerprintOf(List<String> lines) {
+        return lines.subList(1, lines.size()).hashCode();
+    }
+
+    public static synchronized void save() {
+        ensureLoaded();
+        final List<String> lines = lines();
         // written by the background writer, so a bookmark click doesn't wait for the disk
         SafeFile.writeLater(file(), lines);
+        if (ApiEvents.listensToBookmarks()) ApiEvents.bookmarksSaved(fingerprintOf(lines));
+    }
+
+    /** Every page, for reading only. Does not add or drop the empty page {@link #namespaceCount()} keeps. */
+    public static synchronized List<BookmarkGrid> pages() {
+        ensureLoaded();
+        return new ArrayList<>(SPACES);
     }
 
     // ---- pages (NEI: namespaces) ----
@@ -248,6 +279,28 @@ public final class Bookmarks {
 
     // ---- items of the active page ----
 
+    /** When the player added each bookmark lately, for {@code API.addBookmarkEffect}. */
+    private static final java.util.Map<BookmarkGrid.Item, Long> ADDED = new java.util.IdentityHashMap<>();
+
+    private static java.util.Set<BookmarkGrid.Item> held(BookmarkGrid g) {
+        final java.util.Set<BookmarkGrid.Item> items = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        items.addAll(g.items);
+        return items;
+    }
+
+    /** Notes the results and plain items that are new since {@code before}; a recipe's ingredients come along unnoted. */
+    private static void noteAdded(BookmarkGrid g, java.util.Set<BookmarkGrid.Item> before) {
+        final long now = System.currentTimeMillis();
+        ADDED.values().removeIf(at -> now - at > 10_000);
+        for (BookmarkGrid.Item item : g.items) if (item.type != 2 && !before.contains(item)) ADDED.put(item, now);
+    }
+
+    /** Milliseconds since the player added this bookmark, or -1. */
+    public static synchronized long age(BookmarkGrid.Item item) {
+        final Long at = ADDED.get(item);
+        return at == null ? -1 : System.currentTimeMillis() - at;
+    }
+
     public static synchronized boolean contains(String registryId) {
         return grid().contains(registryId);
     }
@@ -263,8 +316,10 @@ public final class Bookmarks {
         final BookmarkGrid g = grid();
         final BookmarkGrid.Item existing = g.find(registryId, recipeId);
         final boolean added = existing == null;
+        final var before = held(g);
         if (added) g.add(registryId, withCount ? 1 : 0, recipeId);
         else g.removeSlot(existing, false);
+        noteAdded(g, before);
         save();
         return added;
     }
@@ -273,6 +328,8 @@ public final class Bookmarks {
     static final String DATA = "d=";
     /** Token that marks a saved result as chanced (a drop below 100%). */
     static final String CHANCED = "~c";
+    /** Token that marks a saved ingredient as one a craft does not use up. */
+    static final String CATALYST = "~k";
 
     /**
      * Keeps a stack's own data (what its id does not cover: enchantments, a name, damage) on the plain bookmark of its
@@ -298,7 +355,9 @@ public final class Bookmarks {
     public static synchronized boolean add(String registryId, int amount) {
         final BookmarkGrid g = grid();
         if (g.find(registryId, null) != null) return false;
+        final var before = held(g);
         g.add(registryId, Math.min(amount, MAX_AMOUNT), null);
+        noteAdded(g, before);
         save();
         return true;
     }
@@ -317,7 +376,9 @@ public final class Bookmarks {
             List<BookmarkGrid.RecipeItem> ingredients, boolean withCount) {
         final BookmarkGrid g = grid();
         final boolean added = !g.removeRecipe(recipeId, BookmarkGrid.DEFAULT_GROUP_ID);
+        final var before = held(g);
         if (added) g.addRecipe(recipeId, results, ingredients, withCount ? 1 : 0, BookmarkGrid.DEFAULT_GROUP_ID);
+        noteAdded(g, before);
         save();
         return added;
     }
@@ -330,14 +391,18 @@ public final class Bookmarks {
      */
     public static synchronized int addRecipeTree(List<BookmarkGrid.RecipeSpec> recipes) {
         if (recipes.isEmpty()) return -1;
+        final var before = held(grid());
         final int id = grid().addGroup(recipes, true, true);
+        noteAdded(grid(), before);
         save();
         return id;
     }
 
     /** NEI's {@code /nei_bookmark}: adds a shared group, recipe or item (see {@link BookmarkPayload}) to the active page. */
     public static synchronized void importPayload(String payload) {
+        final var before = held(grid());
         BookmarkPayload.addTo(grid(), payload);
+        noteAdded(grid(), before);
         save();
     }
 

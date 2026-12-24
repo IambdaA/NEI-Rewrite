@@ -6,11 +6,13 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.function.Consumer;
 
 /**
  * What the crafting tree window remembers about one bookmark group between openings: where the camera was, which boxes
- * are collapsed, and the toolbar toggles. Plain Java. Ported from GTNH NEI's {@code CraftingTreeState} (NEI also saves
- * the toolbar toggles in the world's data; here they last until the game is closed).
+ * are collapsed, and the toolbar toggles. Plain Java. Ported from GTNH NEI's {@code CraftingTreeState}. As there, the
+ * toggles are saved and shared by all groups: a tree opens with what the toolbar was last left at. NEI saves them per
+ * world, here they are in the settings file.
  */
 public final class TreeState {
 
@@ -25,6 +27,9 @@ public final class TreeState {
     }
 
     private static final Map<BookmarkGrid.Group, TreeState> GROUP_STATES = new WeakHashMap<>();
+
+    /** Puts the saved toolbar toggles into a state. The client sets it. */
+    public static Consumer<TreeState> loadToggles = state -> {};
 
     public CollapseMode collapseMode = CollapseMode.EXPANDED;
     public boolean useInventorySnapshot;
@@ -51,7 +56,25 @@ public final class TreeState {
         collapseMode = modes[(collapseMode.ordinal() + 1) % modes.length];
     }
 
+    /** The sections that show, one bit for each. */
+    public int statsMask() {
+        int mask = 0;
+        for (TreeStats.Section section : statsSections) mask |= 1 << section.ordinal();
+        return mask;
+    }
+
+    public void setStatsMask(int mask) {
+        statsSections.clear();
+        for (TreeStats.Section section : TreeStats.Section.values()) {
+            if ((mask & 1 << section.ordinal()) != 0) statsSections.add(section);
+        }
+    }
+
     public static TreeState of(BookmarkGrid.Group group) {
-        return GROUP_STATES.computeIfAbsent(group, g -> new TreeState());
+        return GROUP_STATES.computeIfAbsent(group, g -> {
+            final TreeState state = new TreeState();
+            loadToggles.accept(state); // also for a mod that asks before the tree was opened
+            return state;
+        });
     }
 }

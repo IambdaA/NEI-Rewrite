@@ -55,9 +55,14 @@ public final class ItemDrag {
 
     /** The stack under the mouse, centred on it (NEI's {@code drawItem(mousex - 8, mousey - 8)}). */
     static void render(GuiGraphicsExtractor g, int mx, int my) {
-        if (!active()) return;
-        Draw.stack(g, dragged, mx - 8, my - 8);
-        g.itemDecorations(Minecraft.getInstance().font, dragged, mx - 8, my - 8);
+        if (active()) drawStack(g, dragged, mx, my);
+    }
+
+    /** A stack on the cursor, with its count. */
+    static void drawStack(GuiGraphicsExtractor g, ItemStack stack, int mx, int my) {
+        if (stack.isEmpty()) return;
+        Draw.stack(g, stack, mx - 8, my - 8);
+        g.itemDecorations(Minecraft.getInstance().font, stack, mx - 8, my - 8);
     }
 
     /**
@@ -104,6 +109,8 @@ public final class ItemDrag {
             slot.set(placed);
             NotEnoughItems.platform().sendToServer(new CheatPackets.SetSlot(index, placed));
         }
+
+        ApiHooks.did(codechicken.nei.api.ItemAction.Type.GIVE, given.copyWithCount(total - contents));
 
         final int left = dragged.getCount() - (total - contents);
         if (left <= 0) end();

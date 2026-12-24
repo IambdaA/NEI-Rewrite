@@ -68,8 +68,7 @@ final class RecipeConverter {
         final List<ItemStack> stations = resolve(display.craftingStation(), context);
         final ItemStack station = stations.isEmpty() ? ItemStack.EMPTY : stations.get(0);
         // Furnace-style displays cover smelting, blasting, smoking and campfires, so they are named by their station.
-        final String stationName = station.isEmpty() ? null : station.getHoverName().getString();
-        final String title = fixedTitle != null ? fixedTitle : stationName != null ? stationName : "Recipe";
+        final String title = fixedTitle != null ? fixedTitle : !station.isEmpty() ? station.getHoverName().getString() : "Recipe";
 
         return new RecipeView(title, station, List.copyOf(slots), info, crafting);
     }
@@ -82,6 +81,10 @@ final class RecipeConverter {
         return true;
     }
 
+    private record StackKey(net.minecraft.world.item.Item item, int count, net.minecraft.core.component.DataComponentPatch patch) {}
+
+    private static volatile Interner<ItemStack> interner;
+
     /** The fuel slot's stacks for the context they were made for: every furnace recipe shows the same fuels. */
     private static volatile Object fuelsFor;
 
@@ -89,6 +92,24 @@ final class RecipeConverter {
     static void newBuild() {
         fuelsFor = null;
         fuels = List.of();
+        interner = new Interner<>();
+    }
+
+    /** Releases build-scoped interning tables once vanilla recipe conversion finishes. */
+    static void endBuild() {
+        interner = null;
+    }
+
+    private static ItemStack share(ItemStack stack) {
+        final Interner<ItemStack> in = interner;
+        if (in == null || stack.isEmpty()) return stack;
+        final StackKey key = new StackKey(stack.getItem(), stack.getCount(), stack.getComponentsPatch());
+        return in.value(key, stack::copy);
+    }
+
+    private static List<ItemStack> shareList(List<ItemStack> list) {
+        final Interner<ItemStack> in = interner;
+        return in == null ? list : in.list(list);
     }
     private static volatile List<ItemStack> fuels = List.of();
 
@@ -106,9 +127,9 @@ final class RecipeConverter {
         final List<ItemStack> raw = display.resolveForStacks(context);
         final List<ItemStack> out = new ArrayList<>(Math.min(raw.size(), MAX_OPTIONS));
         for (ItemStack stack : raw) {
-            if (!stack.isEmpty()) out.add(stack);
+            if (!stack.isEmpty()) out.add(share(stack));
             if (out.size() >= MAX_OPTIONS) break;
         }
-        return out;
+        return shareList(out);
     }
 }

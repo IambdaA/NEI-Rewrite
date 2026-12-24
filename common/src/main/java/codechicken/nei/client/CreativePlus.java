@@ -54,9 +54,9 @@ public final class CreativePlus {
 
     /**
      * NEI's {@code getItemSpawnSlots(0, 54)}: the stack goes on top of the same item in slots 0-53, then into empty
-     * ones. Returns false if there was no room.
+     * ones. Returns how many it placed.
      */
-    public static boolean give(AbstractContainerScreen<?> screen, ItemStack stack, int count) {
+    public static int give(AbstractContainerScreen<?> screen, ItemStack stack, int count) {
         final int max = stack.getMaxStackSize();
         final List<ItemStack> slots = new ArrayList<>();
         for (int i = 0; i < 54; i++) slots.add(screen.getMenu().getSlot(i).getItem().copy());
@@ -82,7 +82,7 @@ public final class CreativePlus {
         for (int i = 0; i < 54; i++) {
             if (changed[i]) NotEnoughItems.platform().sendToServer(new PlusPackets.Slot(i, slots.get(i)));
         }
-        return left < count;
+        return count - left;
     }
 
     /** NEI's {@code checkCreativeInv}: the creative screen is replaced by the server's extended inventory. */

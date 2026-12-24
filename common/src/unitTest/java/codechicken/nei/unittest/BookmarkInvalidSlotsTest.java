@@ -26,5 +26,9 @@ final class BookmarkInvalidSlotsTest {
 
         final BookmarkLayout plain = BookmarkLayout.generate(4, new int[n], new int[n], new String[n], g -> false, g -> false, g -> false);
         check.eq("without a mask item 3 takes slot 3", 3, plain.itemToSlot.get(3));
+        check.eq("maxSlot matches last occupied slot + 1 with mask", 17, lay.maxSlot);
+        check.eq("maxSlot matches last occupied slot + 1 without mask", 14, plain.maxSlot);
+        final BookmarkLayout empty = BookmarkLayout.generate(4, new int[0], g -> false, g -> false);
+        check.eq("empty layout maxSlot is 0", 0, empty.maxSlot);
     }
 }

@@ -29,9 +29,15 @@ final class ModCaches {
     /** Fills the caches on the game thread and waits for it (at most a minute). Called by the recipe read's thread. */
     static void fill() {
         final Method entry = gregTech("getMaterialEntry", net.minecraft.world.level.ItemLike.class);
-        if (entry == null) return;
-        final Method fluid = gregTech("getMaterial", net.minecraft.world.level.material.Fluid.class);
-        final Runnable fill = () -> fillGregTech(entry, fluid);
+        final Method fluid = entry == null ? null : gregTech("getMaterial", net.minecraft.world.level.material.Fluid.class);
+        final Runnable fill = () -> {
+            // Initialize lazy client tooltip caches (e.g. KubeJS staticItemTooltips) once on the game thread before
+            // parallel recipe/tooltip readers run, so concurrent tooltip reads cannot initialize them multiple times.
+            try {
+                codechicken.nei.client.Tooltips.plainLines(new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE));
+            } catch (RuntimeException | LinkageError ignored) {}
+            if (entry != null) fillGregTech(entry, fluid);
+        };
         final Minecraft mc = Minecraft.getInstance();
         if (mc.isSameThread()) {
             fill.run();

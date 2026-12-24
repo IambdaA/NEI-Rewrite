@@ -138,6 +138,8 @@ if (jei_version != 'none') {
             // RecipeRegistration holds back recipes added from other threads during the background start
             exclude 'mezz/jei/library/load/PluginCaller.class'
             exclude 'mezz/jei/library/load/registration/RecipeRegistration.class'
+            exclude 'mezz/jei/common/ingredients/itemStacks/TypedItemStack.class'
+            exclude 'mezz/jei/common/ingredients/itemStacks/TypedItemStack$*.class'
         }
     }
     tasks.named('jar') {
