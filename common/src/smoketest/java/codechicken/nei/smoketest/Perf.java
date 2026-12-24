@@ -90,6 +90,7 @@ final class Perf {
                 if (emi()) openEmi(mc);
                 else open();
             }
+            case "focus" -> focus(a[2]); // perf focus <itemId>
             case "join" -> { // perf join: waits for the window observe() measures, then reports it
                 joinWanted = true;
                 if (joinDone) finishJoin();
@@ -252,9 +253,38 @@ final class Perf {
     }
 
 
+    /**
+     * perf focus <itemId>: how long the lookups of the item take that go to JEI with a focus (its recipes, then its uses),
+     * the first time each: what the client thread waits for when the item's recipes are opened.
+     */
+    private void focus(String itemId) throws Exception {
+        final Object entry = Class.forName("codechicken.nei.ItemList").getMethod("find", String.class).invoke(null, itemId);
+        if (entry == null) throw new IllegalStateException("no item " + itemId);
+        final Object stack = entry.getClass().getField("stack").get(entry);
+        final Method find = Class.forName("codechicken.nei.recipe.FocusRecipes")
+                .getMethod("find", net.minecraft.world.item.ItemStack.class, boolean.class, boolean.class);
+        long start = System.nanoTime();
+        final int recipes = ((List<?>) find.invoke(null, stack, false, false)).size();
+        result("focus_recipes", (System.nanoTime() - start) / 1e6, "ms");
+        start = System.nanoTime();
+        final int uses = ((List<?>) find.invoke(null, stack, true, true)).size();
+        result("focus_uses", (System.nanoTime() - start) / 1e6, "ms");
+        report.accept("PERFINFO focus " + itemId + ": " + recipes + " recipes and " + uses + " uses only JEI's focus lookup gives");
+    }
+
     private static boolean emi() {
         try {
             Class.forName("dev.emi.emi.search.EmiSearch");
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
+        }
+    }
+
+    /** False in a run with JEI alone (NO_NEI=1 of prism-run.sh): then JEI's runtime is what the join measurement waits for. */
+    private static boolean nei() {
+        try {
+            Class.forName("codechicken.nei.recipe.RecipeIndex", false, Perf.class.getClassLoader());
             return true;
         } catch (ClassNotFoundException e) {
             return false;
@@ -268,6 +298,7 @@ final class Perf {
             if (mc.level != null && mc.player != null) {
                 joinOn = true;
                 joinStart = lastTick = now;
+                report.accept("PLAYER_IN"); // the log's time stamps: tools/load-bench/report.py
             }
             return;
         }
@@ -276,7 +307,10 @@ final class Perf {
         lastTick = now;
         maxGap = Math.max(maxGap, gap);
         if (gap > 100_000_000L) stallSum += gap - 50_000_000L;
-        if (joinEnd == 0 && viewerReady()) joinEnd = now;
+        if (joinEnd == 0 && viewerReady()) {
+            joinEnd = now;
+            report.accept("VIEWER_READY");
+        }
         if (joinEnd != 0 && now - joinEnd > 5_000_000_000L) {
             joinOn = false;
             joinDone = true;
@@ -286,6 +320,7 @@ final class Perf {
     private static boolean viewerReady() {
         try {
             if (emi()) return (Boolean) Class.forName("dev.emi.emi.runtime.EmiReloadManager").getMethod("isLoaded").invoke(null);
+            if (!nei()) return Class.forName("mezz.jei.common.Internal").getMethod("getOptionalJeiRuntime").invoke(null) instanceof java.util.Optional<?> o && o.isPresent();
             return (Boolean) Class.forName("codechicken.nei.recipe.RecipeIndex").getMethod("ready").invoke(null);
         } catch (ReflectiveOperationException | RuntimeException e) {
             return false;

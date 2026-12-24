@@ -83,6 +83,25 @@ public final class ChatLinks {
         }
     }
 
+    /** Whether a link can be sent: in a world whose server has NEI. */
+    public static boolean canSend() {
+        return Minecraft.getInstance().getConnection() != null && NotEnoughItems.platform().serverHas(LinkToServer.TYPE);
+    }
+
+    /** Sends a mod's own payload as a link ({@code API.sendChatLink}). */
+    public static boolean sendPayload(String payload) {
+        if (!canSend() || payload.length() > NEINetwork.MAX_DATA) return false;
+        send(payload);
+        return true;
+    }
+
+    /** What the link with this id holds, or null when it is not one of the last 64 this client got. */
+    public static String payload(String id) {
+        synchronized (CACHE) {
+            return CACHE.get(id);
+        }
+    }
+
     /** The tree window's link button and Ctrl + link key over a group's strip. */
     static void sendGroup(int groupId) {
         send(BookmarkPayload.ofGroup(Bookmarks.grid(), groupId, Lang.get("nei.chat.group_name")));

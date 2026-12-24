@@ -40,7 +40,10 @@ public final class BookmarkPanel {
     /** The slot size: {@link ItemPanel#SLOT} (Item Panel Scale). */
     public static int SLOT = 18;
     public static final int STRIP = 7; // NEI: BookmarkGrid.GROUP_PANEL_WIDTH
-    private static final int BTN = 14;
+    private static final int BTN = 16;
+    /** The width the page row ("<", a short label, ">") needs. */
+    static final int PAGE_ROW = 18 + 2 * (2 + BTN);
+    private static final Component PULL_TEXT = Component.literal("P");
     private static final long DRAG_MS = 250;
 
     // NEI colours (BookmarkGrid / ItemsGrid)
@@ -101,10 +104,10 @@ public final class BookmarkPanel {
 
     private void prepare() {
         columns = Math.max(0, (right - x - STRIP) / SLOT);
-        gridY = top + BTN + 4;
+        gridY = top + BTN + 2;
         nsVisible = !Bookmarks.isEmpty();
         nsY = bottom - BTN;
-        final int limit = nsVisible || rowLeft > 0 ? nsY - 4 : bottom; // NEI keeps the page row free over the buttons
+        final int limit = nsVisible || rowLeft > 0 ? nsY - 2 : bottom; // NEI keeps the page row free over the buttons
         rows = Math.max(0, (limit - gridY) / SLOT);
         maskSlots();
     }
@@ -175,7 +178,7 @@ public final class BookmarkPanel {
     public void changePage(int delta) {
         prepare();
         final BookmarkGrid grid = Bookmarks.grid();
-        grid.page = Math.max(0, Math.min(page() + delta, pageCount() - 1));
+        grid.page = Math.floorMod(page() + delta, pageCount());
     }
 
     public void resetPage() {
@@ -219,16 +222,16 @@ public final class BookmarkPanel {
 
     // ---- hit testing ----
 
-    /** True if the point is anywhere on the panel (grid, strip or either button row). */
+    /** True if the point is anywhere on the panel (grid, strip or either button row) and not on something another mod draws there. */
     public boolean contains(double mx, double my) {
-        if (!isVisible()) return false;
+        if (!isVisible() || GuiAreas.contains(mx, my)) return false; // as the item panel does
         return mx >= x && mx < x + panelW() && my >= top && my < bottom;
     }
 
     // NEI's "P" button right of the namespace arrows: pulls all bookmarked items out of the open container (Shift: only
     // what is missing). Shown when the screen is a container with a handler and everything fits in the panel.
     private int pullX() {
-        return nsNextX() + BTN + 2;
+        return nsCenter() + nsLabelWidth() + 2; // NEI's own sum, which leaves a wider gap than the arrows have
     }
 
     private boolean pullVisible() {
@@ -295,16 +298,19 @@ public final class BookmarkPanel {
             Bookmarks.save();
             return true;
         }
-        if (button != 0) return false;
+        if (button != 0 && button != 1) return false;
 
         if (pageRowShown() && Draw.in(mx, my, x, top, BTN, BTN)) {
-            changePage(-1);
+            if (button == 1) Bookmarks.grid().page = 0; // NEI: a right click goes to the first page
+            else changePage(-1);
             return true;
         }
         if (pageRowShown() && Draw.in(mx, my, x + panelW() - BTN, top, BTN, BTN)) {
-            changePage(1);
+            if (button == 1) Bookmarks.grid().page = pageCount() - 1; // or the last
+            else changePage(1);
             return true;
         }
+        if (button != 0) return false;
         if (nsVisible && Draw.in(mx, my, nsPrevX(), nsY, BTN, BTN)) {
             Bookmarks.prevNamespace();
             return true;
@@ -571,29 +577,22 @@ public final class BookmarkPanel {
 
         // page row: NEI adds it only when something is bookmarked
         if (pageRowShown()) {
-            Draw.button(g, x, top, BTN, BTN, Draw.in(mx, my, x, top, BTN, BTN));
-            Draw.button(g, x + panelW() - BTN, top, BTN, BTN, Draw.in(mx, my, x + panelW() - BTN, top, BTN, BTN));
-            g.text(font, Component.literal("<"), x + 4, top + 3, 0xFFFFFFFF, false);
-            g.text(font, Component.literal(">"), x + panelW() - BTN + 5, top + 3, 0xFFFFFFFF, false);
+            ItemPanel.pageArrows(g, mx, my, x, x + panelW() - BTN, top, pageCount() > 1);
             final String pageText = (page + 1) + "/" + pageCount();
             // as in NEI's getLabelText: the label gets green brackets while the default group is a crafting chain
             final String label = Bookmarks.grid().group(BookmarkLayout.DEFAULT_GROUP).crafting
                     ? "\u00a72[\u00a7r" + pageText + "\u00a72]\u00a7r" : pageText;
-            g.text(font, Component.literal(label), x + (panelW() - font.width(label)) / 2, top + 3, 0xFFFFFFFF, true);
+            g.text(font, Component.literal(label), x + (panelW() - font.width(label)) / 2, top + 5, 0xFFFFFFFF, true);
         }
 
         // namespace row
         if (nsVisible) {
-            Draw.button(g, nsPrevX(), nsY, BTN, BTN, Draw.in(mx, my, nsPrevX(), nsY, BTN, BTN));
-            Draw.button(g, nsNextX(), nsY, BTN, BTN, Draw.in(mx, my, nsNextX(), nsY, BTN, BTN));
-            g.text(font, Component.literal("<"), nsPrevX() + 4, nsY + 3, 0xFFFFFFFF, false);
-            g.text(font, Component.literal(">"), nsNextX() + 5, nsY + 3, 0xFFFFFFFF, false);
+            ItemPanel.pageArrows(g, mx, my, nsPrevX(), nsNextX(), nsY, true);
             final String ns = nsLabel();
-            g.text(font, Component.literal(ns), nsCenter() - font.width(ns) / 2, nsY + 3, 0xFFFFFFFF, true);
+            g.text(font, Component.literal(ns), nsCenter() - font.width(ns) / 2, nsY + 5, 0xFFFFFFFF, true);
             if (pullVisible()) {
                 final boolean over = Draw.in(mx, my, pullX(), nsY, BTN, BTN);
-                Draw.button(g, pullX(), nsY, BTN, BTN, over);
-                g.text(font, Component.literal("P"), pullX() + 4, nsY + 3, 0xFFFFFFFF, false);
+                ItemPanel.pageArrow(g, PULL_TEXT, pullX(), nsY, true, over);
                 if (over) ItemTooltip.requestPlain(List.of(Lang.of("nei.bookmarks.pull_tip")));
             }
         }
@@ -643,6 +642,22 @@ public final class BookmarkPanel {
             drawAmounts(g, font, grid, lay, laid, slot.getKey(), item, cx, cy, ctx);
             Draw.endSlotScale(g, SLOT);
             if (pop != null) g.pose().popMatrix();
+        }
+
+        // other mods' effects over the bookmarks added a moment ago (API.addBookmarkEffect)
+        if (ApiHooks.hasBookmarkEffects()) {
+            for (Map.Entry<Integer, Integer> slot : lay.slotToItem.entrySet()) {
+                final int rel = slot.getKey() - start;
+                if (rel < 0 || rel >= perPage()) continue;
+                final BookmarkGrid.Item item = laid.get(slot.getValue());
+                final long age = Bookmarks.age(item);
+                if (age < 0 || age >= 2000) continue;
+                final ItemEntry entry = BookmarkStacks.entry(item);
+                if (entry != null) {
+                    ApiHooks.drawBookmarkEffects(g, entry.stack, gridX() + (rel % columns) * SLOT, gridY + (rel / columns) * SLOT,
+                            SLOT, age);
+                }
+            }
         }
 
         if (hovered != null) {
@@ -719,12 +734,12 @@ public final class BookmarkPanel {
 
     /**
      * What a crafting chain makes in a machine or a furnace (a recipe that does not go on a crafting grid) and uses itself, less
-     * what the inventory holds. Autocrafting cannot make these, so the give-missing key hands them over with the missing
+     * what the player has ({@link #owned}). Autocrafting cannot make these, so the give-missing key hands them over with the missing
      * ingredients.
      */
     public static Map<String, long[]> machineMade(BookmarkGrid grid, int groupId, ChainTotals totals) {
         final Map<String, long[]> out = new java.util.LinkedHashMap<>();
-        final var player = Minecraft.getInstance().player;
+        final List<ItemStack> owned = owned();
         for (BookmarkGrid.Item item : grid.items) {
             if (item.groupId != groupId || item.type != 1 || item.recipeId == null || out.containsKey(item.id)) continue;
             final long[] used = totals.crafts().get(item.id);
@@ -732,15 +747,43 @@ public final class BookmarkPanel {
             final codechicken.nei.recipe.RecipeView view = RecipeBookmarks.resolve(item.id, item.recipeId);
             if (view == null || view.crafting() != codechicken.nei.recipe.RecipeView.Crafting.NONE) continue;
             long have = 0;
-            if (player != null) {
-                for (int i = 0; i < 36; i++) {
-                    final ItemStack s = player.getInventory().getItem(i);
-                    if (!s.isEmpty() && codechicken.nei.item.FluidDisplay.idOf(s).equals(item.id)) have += s.getCount();
-                }
-            }
+            for (ItemStack s : owned) if (codechicken.nei.item.FluidDisplay.idOf(s).equals(item.id)) have += s.getCount();
             if (used[0] - have > 0) out.put(item.id, new long[] { used[0] - have });
         }
         return out;
+    }
+
+    /**
+     * What a crafting chain counts as already there: the inventory, the open container's own slots (as the crafting tree
+     * counts them), and what other mods hold for the player ({@code API.addAvailableItems}).
+     */
+    private static List<ItemStack> owned() {
+        final List<ItemStack> out = new java.util.ArrayList<>();
+        final var player = Minecraft.getInstance().player;
+        if (player != null) {
+            for (int i = 0; i < 36; i++) {
+                final ItemStack s = player.getInventory().getItem(i);
+                if (!s.isEmpty()) out.add(s);
+            }
+        }
+        out.addAll(ApiHooks.openStorage());
+        out.addAll(ApiHooks.available());
+        return out;
+    }
+
+    /** The filled buckets of these fluids (other ids are skipped), by the fluid's id. */
+    static Map<net.minecraft.world.item.Item, String> bucketsOf(java.util.Collection<String> ids) {
+        final Map<net.minecraft.world.item.Item, String> buckets = new java.util.HashMap<>();
+        for (String id : ids) {
+            if (!codechicken.nei.item.FluidDisplay.isFluidId(id)) continue;
+            final codechicken.nei.item.ItemEntry entry = ItemList.find(id);
+            final net.minecraft.world.level.material.Fluid fluid = entry == null ? null
+                    : codechicken.nei.item.FluidDisplay.fluidOf(entry.stack);
+            if (fluid == null) continue;
+            final net.minecraft.world.item.Item bucket = codechicken.nei.item.FluidDisplay.bucketItem(fluid);
+            if (bucket != net.minecraft.world.item.Items.AIR) buckets.put(bucket, id);
+        }
+        return buckets;
     }
 
     public static ChainTotals chainTotals(BookmarkGrid grid, int groupId, boolean shift) {
@@ -771,7 +814,7 @@ public final class BookmarkPanel {
             final long used = calc.amount() - need; // what the chain itself uses of this result
             if (shift && used > 0) crafts.computeIfAbsent(item.id, k -> new long[1])[0] += used; // NEI's Required Crafts
         }
-        // NEI's Shift view: the ingredients against the inventory, what is missing and what you already have
+        // NEI's Shift view: the ingredients against what is there (owned), what is missing and what you already have
         // (a tool: the durability its copies in the inventory have left)
         final Map<String, long[]> missing = new java.util.LinkedHashMap<>();
         final Map<String, long[]> available = new java.util.LinkedHashMap<>();
@@ -779,28 +822,17 @@ public final class BookmarkPanel {
             final Map<String, Long> have = new java.util.HashMap<>();
             // a filled bucket of a fluid the chain needs counts as 1000 mB of it (the give-missing key hands fluids
             // over as buckets)
-            final Map<net.minecraft.world.item.Item, String> buckets = new java.util.HashMap<>();
-            for (String id : inputs.keySet()) {
-                if (!codechicken.nei.item.FluidDisplay.isFluidId(id)) continue;
-                final codechicken.nei.item.ItemEntry entry = ItemList.find(id);
-                final net.minecraft.world.level.material.Fluid fluid = entry == null ? null
-                        : codechicken.nei.item.FluidDisplay.fluidOf(entry.stack);
-                if (fluid != null && codechicken.nei.item.FluidDisplay.bucketItem(fluid) != net.minecraft.world.item.Items.AIR) buckets.put(codechicken.nei.item.FluidDisplay.bucketItem(fluid), id);
-            }
-            final var player = Minecraft.getInstance().player;
-            if (player != null) {
-                for (int i = 0; i < 36; i++) {
-                    final ItemStack s = player.getInventory().getItem(i);
-                    if (s.isEmpty()) continue;
-                    final String fluidId = buckets.get(s.getItem());
-                    if (fluidId != null) {
-                        have.merge(fluidId, 1000L * s.getCount(), Long::sum);
-                        continue;
-                    }
-                    final String id = codechicken.nei.item.FluidDisplay.idOf(s);
-                    final long n = tools.contains(id) && s.isDamageableItem() ? s.getMaxDamage() - s.getDamageValue() : s.getCount();
-                    have.merge(id, n, Long::sum);
+            final Map<net.minecraft.world.item.Item, String> buckets = bucketsOf(inputs.keySet());
+            for (ItemStack s : owned()) {
+                final String fluidId = buckets.get(s.getItem());
+                if (fluidId != null) {
+                    have.merge(fluidId, 1000L * s.getCount(), Long::sum);
+                    continue;
                 }
+                final String id = codechicken.nei.item.FluidDisplay.idOf(s);
+                final long n = tools.contains(id) && s.isDamageableItem() ? (long) (s.getMaxDamage() - s.getDamageValue()) * s.getCount()
+                        : s.getCount();
+                have.merge(id, n, Long::sum);
             }
             for (Map.Entry<String, long[]> e : inputs.entrySet()) {
                 final long need = e.getValue()[0];

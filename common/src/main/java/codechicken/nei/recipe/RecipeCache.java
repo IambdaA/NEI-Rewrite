@@ -44,7 +44,7 @@ public final class RecipeCache {
     private RecipeCache() {}
 
     private static final int MAGIC = 0x4E454952;
-    private static final int FORMAT = 2;
+    private static final int FORMAT = 4;
 
     /** What the key and the file name need from the game, read on the client thread. */
     private record Ctx(Path gameDir, String identity, Path worldPacks, Path serverConfig, String lang, List<?> recipes, RegistryAccess access) {}
@@ -299,6 +299,8 @@ public final class RecipeCache {
 
     static void write(Path file, Held h, java.util.Map<String, String> settings, List<RecipeView> views) throws IOException {
         final RegistryAccess access = h.access();
+        // a page JEI draws that has no item slot is nothing without its drawing, which the file does not hold
+        views = views.stream().filter(v -> !(v.drawn() != null && v.slots().isEmpty())).toList();
         final Table<String> strings = new Table<>(false);
         final Table<ItemStack> stacks = new Table<>(true);
         final Table<List<ItemStack>> lists = new Table<>(true);
@@ -319,7 +321,17 @@ public final class RecipeCache {
                     out.writeShort(s.gx());
                     out.writeShort(s.gy());
                     out.writeInt(lists.id(s.options(), s.options()));
-                    out.writeByte((s.output() ? 1 : 0) | (s.indexed() ? 2 : 0) | (s.chanced() ? 4 : 0));
+                    final boolean rated = s.chance() != 1f;
+                    final boolean left = !s.remainder().isEmpty();
+                    out.writeByte((s.output() ? 1 : 0) | (s.indexed() ? 2 : 0) | (s.chanced() ? 4 : 0) | (rated ? 8 : 0)
+                            | (s.consumed() ? 0 : 16) | (left ? 32 : 0));
+                    if (rated) out.writeFloat(s.chance());
+                    if (left) out.writeInt(stacks.id(s.remainder(), s.remainder()));
+                }
+                out.writeShort(v.unseen().size());
+                for (RecipeView.SlotView s : v.unseen()) {
+                    out.writeInt(lists.id(s.options(), s.options()));
+                    out.writeBoolean(s.output());
                 }
             }
         }
@@ -440,9 +452,14 @@ public final class RecipeCache {
                     final int gy = in.readShort();
                     final List<ItemStack> options = lists[in.readInt()];
                     final int f = in.readByte();
-                    slots.add(new RecipeView.SlotView(gx, gy, options, (f & 1) != 0, (f & 2) != 0, (f & 4) != 0));
+                    final float chance = (f & 8) != 0 ? in.readFloat() : 1f;
+                    final ItemStack remainder = (f & 32) != 0 ? stacks[in.readInt()] : ItemStack.EMPTY;
+                    slots.add(new RecipeView.SlotView(gx, gy, options, (f & 1) != 0, (f & 2) != 0, chance, (f & 16) == 0, remainder));
                 }
-                views.add(new RecipeView(title, station, List.copyOf(slots), info, kind, null, stations));
+                final int unseenCount = in.readShort();
+                final List<RecipeView.SlotView> unseen = new ArrayList<>(unseenCount);
+                for (int j = 0; j < unseenCount; j++) unseen.add(RecipeView.SlotView.unseen(lists[in.readInt()], in.readBoolean()));
+                views.add(new RecipeView(title, station, List.copyOf(slots), info, kind, null, stations, List.copyOf(unseen)));
             }
             return views;
         }

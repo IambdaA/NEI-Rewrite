@@ -210,6 +210,10 @@ var jeiHostJar = tasks.register('jeiHostJar', Jar) {
         // RecipeRegistration holds back recipes added from other threads during the background start
         exclude 'mezz/jei/library/load/PluginCaller.class'
         exclude 'mezz/jei/library/load/registration/RecipeRegistration.class'
+        exclude 'mezz/jei/common/ingredients/itemStacks/TypedItemStack.class'
+        exclude 'mezz/jei/common/ingredients/itemStacks/TypedItemStack$*.class'
+        // 26.4 names NEI's own platform helper there (versions/26.4/neoforge, NewerNeoForge)
+        if (minecraft_version == '26.4') exclude 'META-INF/services/mezz.jei.common.platform.IPlatformHelper'
     }
 }
 // JEI's config library (mezz_config, MIT, by mezz) is nested in JEI's jar and JEI's core needs it: nest it here too

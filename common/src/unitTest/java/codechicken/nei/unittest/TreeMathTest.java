@@ -8,6 +8,7 @@ import codechicken.nei.bookmark.TreeGraph;
 import codechicken.nei.bookmark.TreeLayout;
 import codechicken.nei.bookmark.TreeMath;
 import codechicken.nei.bookmark.TreeSlot;
+import codechicken.nei.bookmark.TreeView;
 
 /** The crafting tree of a chain: which box is a child of which, and what each box asks for. */
 final class TreeMathTest {
@@ -23,6 +24,9 @@ final class TreeMathTest {
         mergedRunsMatchFullWalk(c);
         mergedTreeShowsEachRecipeOnce(c);
         mergedTreeMissingFollowsPrimary(c);
+        pickOptionReplacesCraftedTag(c);
+        pickOptionDropsOtherAcceptedItem(c);
+        pickOptionKeepsWantedRecipe(c);
     }
 
     /** chest (1) <- 4 planks <- 1 log, the planks made by r_planks. */
@@ -172,5 +176,90 @@ final class TreeMathTest {
             }
         }
         c.isTrue("merged tree: a pointing box is missing what its target is missing", same);
+    }
+
+    /** Switching a crafted tag slot replaces its displayed item and prunes unused sub-recipes of the old option. */
+    private static void pickOptionReplacesCraftedTag(Check c) {
+        final BookmarkGrid grid = new BookmarkGrid();
+        final int groupId = grid.addGroup(List.of(
+                new BookmarkGrid.RecipeSpec("r_cutter",
+                        List.of(new BookmarkGrid.RecipeItem("gtceu:lv_cutter", 1)),
+                        List.of(new BookmarkGrid.RecipeItem("gtceu:basic_electronic_circuit", 2,
+                                List.of("gtceu:basic_electronic_circuit", "gtceu:basic_integrated_circuit",
+                                        "gtceu:microchip_processor")))),
+                new BookmarkGrid.RecipeSpec("r_circuit",
+                        List.of(new BookmarkGrid.RecipeItem("gtceu:basic_electronic_circuit", 1)),
+                        List.of(new BookmarkGrid.RecipeItem("gtceu:vacuum_tube", 2))),
+                new BookmarkGrid.RecipeSpec("r_tube",
+                        List.of(new BookmarkGrid.RecipeItem("gtceu:vacuum_tube", 2)),
+                        List.of(new BookmarkGrid.RecipeItem("gtceu:glass_tube", 1)))),
+                false, true);
+
+        final TreeView view = new TreeView(grid, groupId);
+        view.rebuild(null);
+        TreeSlot circuitNode = null;
+        for (TreeSlot node : view.graph.items) {
+            if ("gtceu:basic_electronic_circuit".equals(node.itemId)) circuitNode = node;
+        }
+        c.isTrue("pickOption test: found crafted LV circuit node", circuitNode != null && circuitNode.prefItem != null);
+        if (circuitNode == null) return;
+
+        c.isTrue("pickOption test: switches to microchip_processor", view.pickOption(circuitNode.ingrItem, "gtceu:microchip_processor"));
+        boolean hasMicrochip = false;
+        boolean hasOldCircuit = false;
+        for (TreeSlot node : view.graph.items) {
+            if ("gtceu:microchip_processor".equals(node.itemId)) hasMicrochip = true;
+            if ("gtceu:basic_electronic_circuit".equals(node.itemId)) hasOldCircuit = true;
+        }
+        c.isTrue("pickOption test: tree now shows microchip_processor", hasMicrochip);
+        c.isTrue("pickOption test: unused old LV circuit subtree is removed", !hasOldCircuit && !grid.existsRecipe("r_circuit", groupId)
+                && !grid.existsRecipe("r_tube", groupId));
+        c.eq("pickOption test: only root cutter recipe remains", 1, view.graph.roots.size());
+    }
+
+    /** A box made by another accepted item's recipe: picking the slot's own item drops that recipe. */
+    private static void pickOptionDropsOtherAcceptedItem(Check c) {
+        final BookmarkGrid grid = new BookmarkGrid();
+        final int groupId = grid.addGroup(List.of(
+                new BookmarkGrid.RecipeSpec("r_chest", List.of(new BookmarkGrid.RecipeItem("chest", 1)),
+                        List.of(new BookmarkGrid.RecipeItem("planks_oak", 8, List.of("planks_oak", "planks_birch")))),
+                new BookmarkGrid.RecipeSpec("r_birch", List.of(new BookmarkGrid.RecipeItem("planks_birch", 4)),
+                        List.of(new BookmarkGrid.RecipeItem("log_birch", 1)))),
+                false, true);
+
+        final TreeView view = new TreeView(grid, groupId);
+        view.rebuild(null);
+        TreeSlot planks = null;
+        for (TreeSlot node : view.graph.items) if ("planks_birch".equals(node.itemId)) planks = node;
+        c.isTrue("accepted item: the box shows what the recipe makes", planks != null && planks.prefItem != null);
+        if (planks == null) return;
+
+        c.isTrue("accepted item: picking the slot's own item changes the tree",
+                view.pickOption(planks.ingrItem, "planks_oak"));
+        c.isTrue("accepted item: the other item's recipe is gone", !grid.existsRecipe("r_birch", groupId));
+    }
+
+    /** A recipe the player asked more of stays when the slot it also supplied takes another item. */
+    private static void pickOptionKeepsWantedRecipe(Check c) {
+        final BookmarkGrid grid = new BookmarkGrid();
+        final int groupId = grid.addGroup(List.of(
+                new BookmarkGrid.RecipeSpec("r_chest", List.of(new BookmarkGrid.RecipeItem("chest", 1)),
+                        List.of(new BookmarkGrid.RecipeItem("planks_oak", 8, List.of("planks_oak", "planks_birch")))),
+                new BookmarkGrid.RecipeSpec("r_birch", List.of(new BookmarkGrid.RecipeItem("planks_birch", 4)),
+                        List.of(new BookmarkGrid.RecipeItem("log_birch", 1)))),
+                false, true);
+        grid.shiftRecipeAmount(groupId, "r_birch", 15);
+
+        final TreeView view = new TreeView(grid, groupId);
+        view.rebuild(null);
+        TreeSlot planks = null;
+        for (TreeSlot node : view.graph.items) {
+            if ("planks_birch".equals(node.itemId) && "r_chest".equals(node.ingrItem.recipeId)) planks = node;
+        }
+        c.isTrue("wanted recipe: the chest's box is made by it", planks != null);
+        if (planks == null) return;
+
+        view.pickOption(planks.ingrItem, "planks_oak");
+        c.isTrue("wanted recipe: 64 birch planks stay bookmarked", grid.existsRecipe("r_birch", groupId));
     }
 }

@@ -71,7 +71,15 @@ public final class RecipeSources {
      * built until the source is set or removed, or 5 minutes pass, so it is built once with everything in it.
      */
     public static void expect(String id) {
+        LOADS.incrementAndGet();
         EXPECTED.put(id, System.currentTimeMillis());
+    }
+
+    private static final java.util.concurrent.atomic.AtomicInteger LOADS = new java.util.concurrent.atomic.AtomicInteger();
+
+    /** Goes up each time a source starts loading ({@link #expect}). */
+    static int loads() {
+        return LOADS.get();
     }
 
     /** True while a source that said it is coming has not arrived (for at most 5 minutes). */
@@ -146,6 +154,17 @@ public final class RecipeSources {
 
     public static void setLastTabs(java.util.function.Predicate<RecipeView> last) {
         lastTabs = last;
+    }
+
+    /** Gives the JEI category id behind a tab's title, or null when the title is none of JEI's. */
+    private static volatile java.util.function.Function<String, String> typeIds = title -> null;
+
+    public static void setTypeIds(java.util.function.Function<String, String> ids) {
+        typeIds = ids;
+    }
+
+    public static String typeIdOf(String title) {
+        return typeIds.apply(title);
     }
 
     /** True if the recipe window puts this view's tab after all the others. */

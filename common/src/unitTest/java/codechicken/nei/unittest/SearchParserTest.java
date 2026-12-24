@@ -10,6 +10,7 @@ import java.util.Map;
 
 import codechicken.nei.api.ItemFilter;
 import codechicken.nei.item.ItemEntry;
+import codechicken.nei.search.SearchIndex;
 import codechicken.nei.search.SearchParser;
 import codechicken.nei.search.SearchParser.Settings;
 
@@ -64,6 +65,103 @@ final class SearchParserTest {
         expression(c);
         colours(c);
         formulas(c);
+        indexedEquivalence(c);
+    }
+
+    /** Proves SearchIndex candidate pruning matches brute-force filtering identically across all modes and edge cases. */
+    private static void indexedEquivalence(Check c) {
+        final List<ItemEntry> corpus = new ArrayList<>(ITEMS.values());
+        corpus.add(entry("gtceu:steel_plate", "steel plate", "gtceu", "steel plate\nfe\nhard metal\n",
+                List.of("c:plates", "c:plates/steel"), List.of("sheet")));
+        corpus.add(entry("create:brass_casing", "brass casing", "create", "brass casing\ndecorative block\n",
+                List.of("create:casings", "c:storage_blocks"), List.of()));
+        corpus.add(entry("mod:cafe_mug", "caf\u00e9 mug", "mod", "caf\u00e9 mug\nhot drink\n",
+                List.of("mod:drinks"), List.of("coffee")));
+        corpus.add(entry("ae2:fluix_crystal", "fluix crystal", "ae2", "fluix crystal\ncharged quartz\n",
+                List.of("c:gems", "ae2:all_fluix"), List.of()));
+        // Add 200 synthetic items so CSR trigram tables grow and exercise galloping intersection
+        final String[] mats = { "iron", "copper", "tin", "gold", "silver", "lead", "nickel", "zinc", "titanium", "tungsten" };
+        final String[] shapes = { "ingot", "plate", "dust", "gear", "rod", "wire", "bolt", "screw", "ring", "foil",
+                "block", "nugget", "ore", "crushed", "purified", "pipe", "cable", "rotor", "turbine", "casing" };
+        final String[] mods = { "minecraft", "gtceu", "mekanism", "create", "ae2" };
+        for (int i = 0; i < 200; i++) {
+            final String mat = mats[i % mats.length];
+            final String shape = shapes[(i / mats.length) % shapes.length];
+            final String mod = mods[i % mods.length];
+            corpus.add(entry(mod + ":" + mat + "_" + shape, mat + " " + shape, mod,
+                    mat + " " + shape + "\ntier " + (i % 5) + "\nmaterial " + mat + "\n",
+                    List.of("c:" + shapes[(i / mats.length) % shapes.length] + "s", "c:" + mat),
+                    i % 17 == 0 ? List.of("special_" + mat) : List.of()));
+        }
+
+        final SearchIndex index = new SearchIndex(corpus);
+        index.warmTooltips();
+        final SearchParser parser = new SearchParser();
+
+        final Settings[] allSettings = {
+            settings(PLAIN, 0, PREFIX, PREFIX, PREFIX, PREFIX, NEVER, false),
+            settings(EXTENDED, 0, PREFIX, PREFIX, PREFIX, PREFIX, NEVER, false),
+            settings(REGEX, 0, PREFIX, PREFIX, PREFIX, PREFIX, NEVER, false),
+            settings(EXPRESSION, 0, PREFIX, PREFIX, PREFIX, PREFIX, NEVER, false),
+            settings(PLAIN, SPACE_AS_TEXT, PREFIX, PREFIX, PREFIX, PREFIX, NEVER, false),
+            settings(REGEX, 2, PREFIX, PREFIX, PREFIX, PREFIX, NEVER, false),
+            settings(REGEX, 0, ALWAYS, ALWAYS, ALWAYS, ALWAYS, NEVER, false),
+            settings(REGEX, 0, PREFIX, PREFIX, PREFIX, PREFIX, NEVER, true)
+        };
+
+        final String[] queries = {
+            "", "iron", "iron ingot", "iron plate | copper gear", "@minecraft", "@gtceu plate",
+            "@mekanism|@create", "#material", "#tier #iron", "#rare", "$c:ingots", "$c:plates",
+            "&minecraft:iron", "&gtceu:steel_plate", "iron.*ingot", "^st.ne$", "iron?", "cop+er",
+            "i[rx]on", "(iron|gold) ingot", "iron[", "caf\u00e9", "coffee", "special_gold",
+            "iron*ingot", "r/^d/", "ingot -@minecraft", "-iron -copper", "{iron | diamond} @minecraft",
+            "-{iron | osmium}", "\"iron ingot\"", "%minecraft", "@gtceu $c:ingots #tier",
+            "a", "ir", "xyz_no_match", "@no_such_mod", "$no_such_tag", "#no_such_tip"
+        };
+
+        int checked = 0;
+        int mismatches = 0;
+        for (Settings st : allSettings) {
+            for (String q : queries) {
+                final SearchParser.Plan plan = parser.plan(q, st);
+                final ItemFilter filter = plan.filter();
+                final List<ItemEntry> brute = new ArrayList<>();
+                for (ItemEntry e : corpus) if (filter.matches(e)) brute.add(e);
+
+                final int[] cands = index.candidates(plan.expr());
+                final List<ItemEntry> fast = new ArrayList<>();
+                if (cands != null) {
+                    for (int doc : cands) {
+                        final ItemEntry e = corpus.get(doc);
+                        if (filter.matches(e)) fast.add(e);
+                    }
+                } else {
+                    for (ItemEntry e : corpus) if (filter.matches(e)) fast.add(e);
+                }
+                if (!brute.equals(fast)) {
+                    mismatches++;
+                    c.failWith("identical results for q='" + q + "' mode=" + st.pattern() + "/" + st.space(),
+                            "brute=" + brute.size() + " fast=" + fast.size());
+                }
+                checked++;
+            }
+        }
+        c.eq("SearchIndex matches brute-force across all " + checked + " mode/query pairs", 0, mismatches);
+
+        // Verify pruning actually narrows candidates on the core queries
+        final Settings regex = allSettings[2];
+        c.isTrue("index prunes name search", index.candidates(parser.plan("iron", regex).expr()).length < corpus.size() / 4);
+        c.isTrue("index prunes tooltip search", index.candidates(parser.plan("#rare", regex).expr()).length < 10);
+        c.isTrue("index prunes mod search", index.candidates(parser.plan("@create", regex).expr()).length < corpus.size() / 3);
+        c.isTrue("index prunes tag search", index.candidates(parser.plan("$c:gems/diamond", regex).expr()).length == 1);
+        c.isTrue("index prunes regex search with required literals",
+                index.candidates(parser.plan("iron.*ingot", regex).expr()).length < 10);
+
+        // Verify unready tooltips safely fall back (no false negatives)
+        final ItemEntry unready = entry("test:late", "late item", "test", null, List.of(), List.of());
+        final SearchIndex partial = new SearchIndex(List.of(ITEMS.get("diamond"), unready));
+        c.isTrue("unready tooltip index falls back to null candidates",
+                partial.candidates(parser.plan("#rare", regex).expr()) == null);
     }
 
     /** {@code =}: the chemical formula lines of the tooltip, searched only after the prefix. */

@@ -147,8 +147,15 @@ public final class RecipeQuery {
      * @return any mode: some item has a matching stack; all mode: every item has one (no items: passes)
      */
     public static <T> boolean test(boolean all, List<List<T>> stacks, Predicate<T> matches) {
-        for (List<T> options : stacks) {
-            final boolean hit = options.stream().anyMatch(matches);
+        for (int i = 0, n = stacks.size(); i < n; i++) {
+            final List<T> options = stacks.get(i);
+            boolean hit = false;
+            for (int j = 0, m = options.size(); j < m; j++) {
+                if (matches.test(options.get(j))) {
+                    hit = true;
+                    break;
+                }
+            }
             if (hit != all) return hit; // any: first hit decides; all: first miss decides
         }
         return all;

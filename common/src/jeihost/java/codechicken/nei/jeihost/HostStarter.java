@@ -9,17 +9,22 @@ import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 
 import com.google.common.collect.ImmutableListMultimap;
 import com.google.common.collect.ImmutableSetMultimap;
@@ -140,12 +145,301 @@ public final class HostStarter {
 	private static final Map<String, Boolean> FAILED = new LinkedHashMap<>();
 
 	private static volatile Thread loaderThread;
+	private static final ThreadLocal<Boolean> PARALLEL_WORKER = ThreadLocal.withInitial(() -> Boolean.FALSE);
 	private static final ExecutorService LOADER = Executors.newSingleThreadExecutor(r -> {
 		Thread t = new Thread(r, "NEI JEI loader");
 		t.setDaemon(true);
 		loaderThread = t;
 		return t;
 	});
+
+	/** True on NEI's main JEI loader thread or one of its parallel plugin registration workers. */
+	public static boolean isLoaderThread() {
+		return Thread.currentThread() == loaderThread || Boolean.TRUE.equals(PARALLEL_WORKER.get());
+	}
+
+	/** Marks or unmarks the current thread as a parallel plugin registration worker for {@link #isLoaderThread()}. */
+	public static void setParallelWorker(boolean worker) {
+		if (worker) {
+			PARALLEL_WORKER.set(Boolean.TRUE);
+		} else {
+			PARALLEL_WORKER.remove();
+		}
+	}
+
+	/** True when {@link PluginCaller} may parallelize plugin recipe registration on background worker threads. */
+	public static boolean allowParallelRecipes() {
+		return !Boolean.getBoolean("nei.jeihost.syncPlugins") && Thread.currentThread() == loaderThread;
+	}
+
+	/**
+	 * While parallel recipe registration runs, plugins' {@code addIngredientsAtRuntime} /
+	 * {@code removeIngredientsAtRuntime} calls are queued and replayed on the client thread immediately after
+	 * the parallel workers finish, so mutating IngredientManager never causes {@link java.util.ConcurrentModificationException}
+	 * in sibling workers iterating {@code getAllIngredients()}. They are replayed in the plugins' own order.
+	 */
+	private static volatile boolean parallelRecipesActive;
+
+	/** One queued edit: the place of the plugin that made it in the plugin list, and its turn among all edits. */
+	private record DeferredEdit(int place, long turn, Runnable edit) {}
+
+	private static final Queue<DeferredEdit> DEFERRED_INGREDIENT_EDITS = new ConcurrentLinkedQueue<>();
+	private static final java.util.concurrent.atomic.AtomicLong EDIT_TURN = new java.util.concurrent.atomic.AtomicLong();
+	/** The place in the plugin list of the plugin this thread is registering now. */
+	private static final ThreadLocal<Integer> PLUGIN_PLACE = new ThreadLocal<>();
+
+	public static void beginParallelRecipes() {
+		DEFERRED_INGREDIENT_EDITS.clear();
+		parallelRecipesActive = true;
+	}
+
+	/** Says which plugin this thread registers now, by its place in the plugin list; a negative place: none. */
+	public static void setPluginPlace(int place) {
+		if (place < 0) {
+			PLUGIN_PLACE.remove();
+		} else {
+			PLUGIN_PLACE.set(place);
+		}
+	}
+
+	/** Forgets the edits a plugin queued on a worker before it threw there: it registers again on the loader thread. */
+	public static void dropPluginEdits(int place) {
+		DEFERRED_INGREDIENT_EDITS.removeIf(edit -> edit.place() == place);
+	}
+
+	public static void flushParallelRecipes() {
+		parallelRecipesActive = false;
+		if (DEFERRED_INGREDIENT_EDITS.isEmpty()) {
+			return;
+		}
+		List<DeferredEdit> edits = new ArrayList<>();
+		DeferredEdit r;
+		while ((r = DEFERRED_INGREDIENT_EDITS.poll()) != null) {
+			edits.add(r);
+		}
+		if (edits.isEmpty()) {
+			return;
+		}
+		// plugin by plugin in the plugins' own order, as with JEI's one-thread start, whichever worker finished first
+		edits.sort(java.util.Comparator.comparingInt(DeferredEdit::place).thenComparingLong(DeferredEdit::turn));
+		try {
+			Minecraft.getInstance().submit(() -> {
+				for (DeferredEdit edit : edits) {
+					edit.edit().run();
+				}
+			}).join();
+		} catch (CompletionException e) {
+			Throwable cause = e.getCause();
+			if (cause instanceof RuntimeException runtime) throw runtime;
+			if (cause instanceof Error error) throw error;
+			throw e;
+		}
+	}
+
+	/** Set by NEIJeiPlugin.focusViews so LazyInternalPlugin skips static RecipeMap indexing when NEI's index already covers it. */
+	private static final ThreadLocal<Boolean> EXTERNAL_FOCUS_ONLY = ThreadLocal.withInitial(() -> Boolean.FALSE);
+	/** Set by NEIJeiPlugin.read() on its own thread while it enumerates recipes: laying a recipe out checks FocusLink visibility anyway, on the reader threads. */
+	private static final ThreadLocal<Boolean> READING_RECIPES = ThreadLocal.withInitial(() -> Boolean.FALSE);
+	private static final Set<String> READ_FAILED_UIDS = ConcurrentHashMap.newKeySet();
+	private static volatile int readAddGeneration = -1;
+	private static volatile IntSupplier activeAddGeneration;
+	private static volatile Consumer<String> activeCategoryIndexer;
+
+	public static void setExternalFocusOnly(boolean externalOnly) {
+		if (externalOnly) {
+			EXTERNAL_FOCUS_ONLY.set(Boolean.TRUE);
+		} else {
+			EXTERNAL_FOCUS_ONLY.remove();
+		}
+	}
+
+	public static boolean isExternalFocusOnly() {
+		return Boolean.TRUE.equals(EXTERNAL_FOCUS_ONLY.get());
+	}
+
+	public static void setReadingRecipes(boolean reading) {
+		if (reading) {
+			READING_RECIPES.set(Boolean.TRUE);
+		} else {
+			READING_RECIPES.remove();
+		}
+	}
+
+	public static boolean isReadingRecipes() {
+		return Boolean.TRUE.equals(READING_RECIPES.get());
+	}
+
+	/** Builds the whole lookup index of NEI's recipe manager in the background; null with JEI's own recipe manager, which has it built already. */
+	private static volatile java.util.function.Supplier<CompletableFuture<Void>> activeIndexAll;
+
+	public static void setActiveRecipeManagerHooks(IntSupplier addGen, Consumer<String> categoryIndexer,
+		java.util.function.Supplier<CompletableFuture<Void>> indexAll) {
+		activeAddGeneration = addGen;
+		activeCategoryIndexer = categoryIndexer;
+		activeIndexAll = indexAll;
+	}
+
+	/** Answers whether a recipe has no layout because its ingredients are hidden; null with JEI's own recipe manager, which does not hand such a recipe out. */
+	private static volatile java.util.function.BiPredicate<Object, Object> hiddenRecipeCheck;
+
+	public static void setHiddenRecipeCheck(java.util.function.BiPredicate<Object, Object> check) {
+		hiddenRecipeCheck = check;
+	}
+
+	/** Called by NEIJeiPlugin for a recipe JEI made no layout of: true when that is because its ingredients are hidden. */
+	public static boolean recipeHiddenByIngredients(Object category, Object recipe) {
+		java.util.function.BiPredicate<Object, Object> check = hiddenRecipeCheck;
+		return check != null && check.test(category, recipe);
+	}
+
+	public static void clearActiveRecipeManagerHooks() {
+		hiddenRecipeCheck = null;
+		activeAddGeneration = null;
+		activeCategoryIndexer = null;
+		activeIndexAll = null;
+		READ_FAILED_UIDS.clear();
+		readAddGeneration = -1;
+		addedTypesGeneration = -1;
+		ADDED_TYPES.clear();
+	}
+
+	/**
+	 * Counts the calls that hide or show recipes or recipe types. NEI's read starts before other mods' plugins get the
+	 * runtime (see {@link #finish}), and some of them hide recipes there, so NEI waits for {@link #runtimeSent} after its
+	 * read and looks at these: a changed count means it asks JEI again which recipes are visible.
+	 */
+	private static final java.util.concurrent.atomic.AtomicInteger HIDES = new java.util.concurrent.atomic.AtomicInteger();
+	private static final java.util.concurrent.atomic.AtomicInteger UNHIDES = new java.util.concurrent.atomic.AtomicInteger();
+	private static volatile int hidesAtRead;
+	private static volatile int unhidesAtRead;
+	/** Done once every plugin has the runtime (or JEI stopped before that). */
+	private static volatile CompletableFuture<Void> runtimeSent = CompletableFuture.completedFuture(null);
+
+	/** A plugin hid recipes or a recipe type (also a recipe NEI's recipe manager found broken while it built its index). */
+	public static void recipesHidden() {
+		HIDES.incrementAndGet();
+	}
+
+	/** A plugin made hidden recipes or a hidden recipe type visible again. */
+	public static void recipesUnhidden() {
+		UNHIDES.incrementAndGet();
+	}
+
+	/**
+	 * Called by NEIJeiPlugin after its read, on a thread of its own: waits until every plugin has the runtime, then
+	 * answers what changed since the read began: 0 nothing, 1 recipes or types were hidden or JEI's ingredient list
+	 * changed, 2 hidden recipes were made visible again (the read has not seen those), 3 recipes were added
+	 * ({@link #addedTypesSinceRead} says to which types) and some may have been hidden too.
+	 */
+	public static int awaitRuntimeSent(long timeoutMs) {
+		try {
+			runtimeSent.get(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		} catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+			LOGGER.warn("NEI's recipe read went on before every JEI plugin had the runtime: {}", e.toString());
+		}
+		if (UNHIDES.get() != unhidesAtRead) {
+			return 2;
+		}
+		// recipes a plugin added when it got the runtime (NTM's arc furnace does): the read has not seen those either
+		IntSupplier adds = activeAddGeneration;
+		if (adds != null && readAddGeneration != -1 && adds.getAsInt() != readAddGeneration) {
+			return 3;
+		}
+		return HIDES.get() != hidesAtRead ? 1 : 0;
+	}
+
+	/** The ids of the recipe types that got recipes since NEI's read began. */
+	private static final Set<String> ADDED_TYPES = ConcurrentHashMap.newKeySet();
+	/** The add generation {@link #addedTypesSinceRead} saw, for {@link #addedTypesRead}. */
+	private static volatile int addedTypesGeneration = -1;
+
+	/** Called by NEI's recipe manager for every list of recipes it takes in. */
+	public static void recipesAdded(String recipeTypeUid) {
+		if (readBegun) {
+			ADDED_TYPES.add(recipeTypeUid);
+		}
+	}
+
+	/** Called by NEIJeiPlugin before it reads the recipes that were added after its read: the ids of their recipe types. */
+	public static Set<String> addedTypesSinceRead() {
+		IntSupplier adds = activeAddGeneration;
+		addedTypesGeneration = adds != null ? adds.getAsInt() : -1; // before the copy: a later add leaves the generations apart
+		return Set.copyOf(ADDED_TYPES);
+	}
+
+	/** Called by NEIJeiPlugin when its recipes include the added ones: lookups then go through NEI's index alone again. */
+	public static void addedTypesRead() {
+		if (readAddGeneration != -1 && addedTypesGeneration != -1) {
+			readAddGeneration = addedTypesGeneration;
+		}
+	}
+
+	/** True while other mods' plugins still wait for the runtime (see {@link #finish}); the read then goes on without them. */
+	public static boolean runtimeSentPending() {
+		return !runtimeSent.isDone();
+	}
+
+	/**
+	 * Done when NEI has read JEI's recipes (or will not): the lookup index is built after that, so the two do not share
+	 * the processor and NEI's recipes are there sooner. Other mods' plugins, which wait for the index, come later for it.
+	 */
+	private static volatile CompletableFuture<Void> readGate = CompletableFuture.completedFuture(null);
+	private static volatile boolean readBegun;
+
+	/** Called by NEIJeiPlugin when its reader threads are done (also when the read failed). */
+	public static void recipeReadDone() {
+		readGate.complete(null);
+	}
+
+	/** A gate for this start's index: open when the read ends, when no read begins within 10 seconds, or after 5 minutes. */
+	private static CompletableFuture<Void> newReadGate() {
+		CompletableFuture<Void> gate = new CompletableFuture<>();
+		if (Boolean.getBoolean("nei.jeiIndexWithRead")) {
+			gate.complete(null); // -Dnei.jeiIndexWithRead=true: index and read at the same time, as before
+			return gate;
+		}
+		readBegun = false;
+		readGate = gate;
+		CompletableFuture.delayedExecutor(10, java.util.concurrent.TimeUnit.SECONDS).execute(() -> {
+			if (!readBegun) {
+				gate.complete(null);
+			}
+		});
+		CompletableFuture.delayedExecutor(300, java.util.concurrent.TimeUnit.SECONDS).execute(() -> gate.complete(null));
+		return gate;
+	}
+
+	/** Called by NEIJeiPlugin at the start of read() to record the recipe-add generation and reset failed categories. */
+	public static void beginRecipeRead() {
+		readBegun = true;
+		READ_FAILED_UIDS.clear();
+		hidesAtRead = HIDES.get();
+		unhidesAtRead = UNHIDES.get();
+		ADDED_TYPES.clear();
+		addedTypesGeneration = -1;
+		IntSupplier gen = activeAddGeneration;
+		readAddGeneration = gen != null ? gen.getAsInt() : -1;
+	}
+
+	/** Called by NEIJeiPlugin when a category had any failed layout during read(); indexes that category eagerly. */
+	public static void markReadFailed(String categoryUid) {
+		if (categoryUid == null) return;
+		READ_FAILED_UIDS.add(categoryUid);
+		Consumer<String> indexer = activeCategoryIndexer;
+		if (indexer != null) {
+			indexer.accept(categoryUid);
+		}
+	}
+
+	public static int readAddGeneration() {
+		return readAddGeneration;
+	}
+
+	public static Set<String> readFailedUids() {
+		return READ_FAILED_UIDS;
+	}
 
 	/** Recipes added from other threads while part 2 runs (guards {@link #backgroundRunning} too). */
 	private static final List<LateAdd<?>> LATE_ADDS = new ArrayList<>();
@@ -167,6 +461,8 @@ public final class HostStarter {
 	private final ClientConfigs jeiClientConfigs;
 	private final List<IStopCallback> stopCallbacks = new ArrayList<>();
 	private boolean running = false;
+	/** Other mods' plugins that get the runtime once the lookup index is built (see {@link #finish}); empty otherwise. */
+	private List<IModPlugin> waitingForRuntime = List.of();
 
 	// client thread only
 	/** Changes on every stop: a background part started before it is thrown away. */
@@ -221,13 +517,20 @@ public final class HostStarter {
 	}
 
 	/**
-	 * A mod built for another JEI (a missing class, field or method) or a null value fails the same way on the client
-	 * thread; anything else might be a call that only works there.
+	 * A mod built for another JEI (a missing class, field or method), a null value, or a deterministic JEI
+	 * registration validation error ({@link IllegalArgumentException} thrown inside {@code mezz.jei.*}) fails the
+	 * same way on the client thread; anything else might be a call that only works there.
 	 */
 	static boolean failsOnAnyThread(Throwable error) {
 		for (Throwable t = error; t != null; t = t.getCause() == t ? null : t.getCause()) {
 			if (t instanceof LinkageError || t instanceof NullPointerException) {
 				return true;
+			}
+			if (t instanceof IllegalArgumentException) {
+				StackTraceElement[] trace = t.getStackTrace();
+				if (trace.length > 0 && trace[0].getClassName().startsWith("mezz.jei.")) {
+					return true;
+				}
 			}
 		}
 		return false;
@@ -240,14 +543,24 @@ public final class HostStarter {
 	 * start. The client thread never waits on the loader thread, and no JEI runtime uses the manager before part 3.
 	 */
 	public static IIngredientManager forPlugins(IIngredientManager ingredientManager) {
-		if (Thread.currentThread() != loaderThread) {
+		if (!isLoaderThread()) {
 			return ingredientManager;
 		}
 		InvocationHandler handler = (proxy, method, args) -> {
 			String name = method.getName();
 			boolean clientOnly = name.equals("addIngredientsAtRuntime") || name.equals("removeIngredientsAtRuntime");
-			if (!clientOnly || Thread.currentThread() != loaderThread) {
+			if (!clientOnly || !isLoaderThread()) {
 				return invoke(ingredientManager, method, args);
+			}
+			if (parallelRecipesActive) {
+				Object[] copiedArgs = args != null ? args.clone() : null;
+				if (copiedArgs != null && copiedArgs.length >= 2 && copiedArgs[1] instanceof Collection<?> c) {
+					copiedArgs[1] = new ArrayList<>(c);
+				}
+				Integer place = PLUGIN_PLACE.get();
+				DEFERRED_INGREDIENT_EDITS.add(new DeferredEdit(place != null ? place : Integer.MAX_VALUE, EDIT_TURN.getAndIncrement(),
+					() -> invoke(ingredientManager, method, copiedArgs)));
+				return null;
 			}
 			try {
 				return Minecraft.getInstance().submit(() -> invoke(ingredientManager, method, args)).join();
@@ -284,7 +597,7 @@ public final class HostStarter {
 	 * @return true if the recipes were kept for later
 	 */
 	public static <T> boolean addLater(IRecipeType<T> type, List<T> recipes) {
-		if (Thread.currentThread() == loaderThread) {
+		if (isLoaderThread()) {
 			return false;
 		}
 		synchronized (LATE_ADDS) {
@@ -405,6 +718,7 @@ public final class HostStarter {
 
 		clearFailures();
 		Early early = startEarly(registryAccess, contextMap);
+		warmTooltips(minecraft, level);
 		long clientMs = (System.nanoTime() - clientStart) / 1_000_000;
 		int startedFor = generation;
 		loading = true;
@@ -413,6 +727,17 @@ public final class HostStarter {
 		LOGGER.info("NEI loads JEI's recipes in the background; the world can be played meanwhile");
 		CompletableFuture.supplyAsync(() -> startLate(early), LOADER)
 			.whenComplete((late, error) -> minecraft.execute(() -> afterBackground(early, late, error, startedFor, totalTime, clientMs)));
+	}
+
+	/** Initializes lazy client tooltip handlers (e.g. KubeJS staticItemTooltips) once on the client thread before background workers start. */
+	private static void warmTooltips(Minecraft minecraft, ClientLevel level) {
+		try {
+			final var stack = new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.STONE);
+			final var flag = minecraft.options.advancedItemTooltips
+					? net.minecraft.world.item.TooltipFlag.ADVANCED
+					: net.minecraft.world.item.TooltipFlag.NORMAL;
+			stack.getTooltipLines(net.minecraft.world.item.Item.TooltipContext.of(level), minecraft.player, flag);
+		} catch (RuntimeException | LinkageError ignored) {}
 	}
 
 	/** Back on the client thread once part 2 is done (or threw). */
@@ -655,13 +980,89 @@ public final class HostStarter {
 		);
 		timer.stop();
 
-		PluginCaller.callOnPlugins("Sending Runtime", plugins, p -> p.onRuntimeAvailable(jeiRuntime));
+		java.util.function.Supplier<CompletableFuture<Void>> indexAll = activeIndexAll;
+		if (indexAll == null) {
+			PluginCaller.callOnPlugins("Sending Runtime", plugins, p -> p.onRuntimeAvailable(jeiRuntime));
+			Internal.setRuntime(jeiRuntime);
+			this.running = true;
+
+			totalTime.stop();
+
+			verifyClientRecipes(Minecraft.getInstance());
+			return;
+		}
+
+		// NEI's recipe manager builds its lookup index only when asked. A plugin that looks recipes up by ingredient in
+		// onRuntimeAvailable (Malum, for the recipes of its hidden items) asked for all of it on the client thread: the
+		// game stood still for minutes in a pack with 840,000 recipes. So JEI's own plugins and NEI's get the runtime now,
+		// NEI reads the recipes and shows them, the index is built in the background after that read, and the other
+		// plugins get the runtime when it is done. NEI then looks at what they hid (awaitRuntimeSent).
+		List<IModPlugin> own = new ArrayList<>();
+		List<IModPlugin> others = new ArrayList<>();
+		for (IModPlugin plugin : plugins) {
+			String name = plugin.getClass().getName();
+			(name.startsWith("mezz.jei.") || name.startsWith("codechicken.nei.") ? own : others).add(plugin);
+		}
+		if (others.isEmpty()) {
+			// nobody else to send it to: the index stays unbuilt until a lookup asks for it
+			PluginCaller.callOnPlugins("Sending Runtime", own, p -> p.onRuntimeAvailable(jeiRuntime));
+			Internal.setRuntime(jeiRuntime);
+			this.running = true;
+			totalTime.stop();
+			verifyClientRecipes(Minecraft.getInstance());
+			return;
+		}
+		CompletableFuture<Void> sent = new CompletableFuture<>();
+		runtimeSent = sent;
+		this.waitingForRuntime = others;
+		CompletableFuture<Void> gate = newReadGate();
+		boolean ownDone = false;
+		try {
+			PluginCaller.callOnPlugins("Sending Runtime", own, p -> p.onRuntimeAvailable(jeiRuntime));
+			ownDone = true;
+		} finally {
+			if (!ownDone) {
+				// JEI's own plugin threw: the start fails here, and nobody may wait for the rest of it
+				this.waitingForRuntime = List.of();
+				sent.complete(null);
+				gate.complete(null);
+			}
+		}
 		Internal.setRuntime(jeiRuntime);
 		this.running = true;
 
-		totalTime.stop();
+		// A plugin that takes ingredients out of JEI's list or puts some in when it gets the runtime changes which
+		// recipes JEI shows (one whose slot has only hidden ingredients is hidden): NEI then asks again which are visible.
+		jeiRuntime.getIngredientManager().registerIngredientListener(new IIngredientManager.IIngredientListener() {
+			@Override
+			public <V> void onIngredientsAdded(mezz.jei.api.ingredients.IIngredientHelper<V> helper,
+					Collection<mezz.jei.api.ingredients.ITypedIngredient<V>> added) {
+				recipesHidden();
+			}
 
-		verifyClientRecipes(Minecraft.getInstance());
+			@Override
+			public <V> void onIngredientsRemoved(mezz.jei.api.ingredients.IIngredientHelper<V> helper,
+					Collection<mezz.jei.api.ingredients.ITypedIngredient<V>> removed) {
+				recipesHidden();
+			}
+		});
+
+		int startedFor = generation;
+		Minecraft minecraft = Minecraft.getInstance();
+		// the index thread is started from the client thread: it takes that thread's class loader along
+		gate.thenComposeAsync(nothing -> indexAll.get(), minecraft).whenComplete((nothing, error) -> minecraft.execute(() -> {
+			try {
+				if (startedFor != generation || !running || waitingForRuntime != others) {
+					return; // JEI stopped meanwhile
+				}
+				waitingForRuntime = List.of();
+				PluginCaller.callOnPlugins("Sending Runtime", others, p -> p.onRuntimeAvailable(jeiRuntime));
+				totalTime.stop();
+				verifyClientRecipes(minecraft);
+			} finally {
+				sent.complete(null);
+			}
+		}));
 	}
 
 	private void runStopCallbacks() {
@@ -728,6 +1129,14 @@ public final class HostStarter {
 		LOGGER.info("Stopping JEI");
 
 		List<IModPlugin> plugins = data.plugins();
+		if (!waitingForRuntime.isEmpty()) {
+			// stopped before the other mods' plugins got the runtime: they are not told that it is gone either
+			plugins = new ArrayList<>(plugins);
+			plugins.removeAll(waitingForRuntime);
+			waitingForRuntime = List.of();
+		}
+		runtimeSent.complete(null);
+		readGate.complete(null);
 		PluginCaller.callOnPlugins("Sending Runtime Unavailable", plugins, IModPlugin::onRuntimeUnavailable);
 		PacketRecipeTransferResult.clearPendingRecipeTransfers();
 

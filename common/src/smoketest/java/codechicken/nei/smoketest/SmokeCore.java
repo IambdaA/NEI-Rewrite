@@ -50,12 +50,22 @@ public final class SmokeCore {
     private Path dir, commands, out;
     private long commandsRead;
     private int waitTicks;
+    private boolean holdForList = true;
+    private int holdTicks;
     private int indexWaitTicks;
 
     /** RecipeIndex.ready(), read by reflection like the driver's other NEI calls; true where the method is missing. */
     private static boolean recipeIndexReady() {
         try {
             return (Boolean) Class.forName("codechicken.nei.recipe.RecipeIndex").getMethod("ready").invoke(null);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            return true;
+        }
+    }
+    /** ItemList.isLoaded(), by reflection; true where the method is missing. */
+    private static boolean itemListLoaded() {
+        try {
+            return (Boolean) Class.forName("codechicken.nei.ItemList").getMethod("isLoaded").invoke(null);
         } catch (ReflectiveOperationException | RuntimeException e) {
             return true;
         }
@@ -70,6 +80,23 @@ public final class SmokeCore {
     private int menuTicks;
     /** The last position the test moved the mouse to (GUI-scaled), put back before keys and screenshots: on Wayland the
      * real cursor cannot be moved, and its own events would otherwise move the game's mouse back between ticks. */
+    /** The script's mouse in GUI units, for probes (26.4's mouse handler has no position getters). */
+    static volatile double scriptX = -1, scriptY = -1;
+    /** Frames kept by {@code snap}, as rows of pixels, and the result of the last {@code snapdiff}. */
+    private final java.util.Map<String, int[][]> snaps = new java.util.concurrent.ConcurrentHashMap<>();
+    static volatile int snapDiff = -1;
+    /** What {@code clicktaken} found. */
+    static volatile String clickTaken = "";
+
+    private static int[][] pixels(com.mojang.blaze3d.platform.NativeImage image) {
+        final int[][] rows = new int[image.getHeight()][image.getWidth()];
+        for (int y = 0; y < rows.length; y++) {
+            for (int x = 0; x < rows[y].length; x++) {
+                rows[y][x] = image.getPixel(x, y);
+            }
+        }
+        return rows;
+    }
     private double lastX = -1, lastY = -1, lastRx = -1, lastRy = -1; // the script's mouse in GUI units and in window pixels
     private final Perf perf;
     private boolean missingStarted;
@@ -101,6 +128,24 @@ public final class SmokeCore {
                 b -> report("fake widget clicked")).bounds(f[0], f[1], f[2], f[3]).build();
     }
 
+    private int respawnTicks;
+
+    /**
+     * Respawns a dead player. No screen opens over the death screen, so one zombie failed every check after it, and the
+     * world was saved with the dead player, which kept every later run waiting for its first screen to close.
+     */
+    private boolean respawning(Minecraft mc) {
+        if (respawnTicks > 0) {
+            respawnTicks--;
+            return true;
+        }
+        if (mc.player == null || !mc.player.isDeadOrDying()) return false;
+        report("DIED at " + mc.player.blockPosition().toShortString() + ", respawned");
+        mc.player.respawn();
+        respawnTicks = 40;
+        return true;
+    }
+
     /** Call at the end of every client tick. */
     public void tick() {
         Minecraft mc = Minecraft.getInstance();
@@ -124,6 +169,7 @@ public final class SmokeCore {
             report("READY title screen (" + mc.gui.screen().getClass().getName() + ")");
         }
         pollCommandsFile();
+        if (respawning(mc)) return;
         if (waitingForWorld) {
             if (mc.player == null || mc.level == null || mc.gui.screen() != null) return;
             waitingForWorld = false;
@@ -135,6 +181,10 @@ public final class SmokeCore {
             waitTicks--;
             return;
         }
+        // A screen that shows the item panel makes the list in parts now, and the checks after it expect it made
+        // (listhold off: the loading bar test).
+        if (holdForList && !itemListLoaded() && mc.player != null && holdTicks++ < 6000) return;
+        holdTicks = 0;
         if (perf.busy()) {
             try {
                 perf.tick(mc);
@@ -187,7 +237,12 @@ public final class SmokeCore {
                 waitingForWorld = true;
                 report("opening world " + WORLD);
             }
+            case "leave" -> { // leave: closes the world with whatever screen is open, as a server closing the connection does
+                mc.level.disconnect(net.minecraft.network.chat.Component.literal("leave"));
+                report("left the world");
+            }
             case "wait" -> waitTicks = Integer.parseInt(a[1]);
+            case "listhold" -> holdForList = !"off".equals(a[1]);
             case "inv" -> {
                 mc.gui.setScreen(new InventoryScreen(mc.player));
                 waitTicks = 5;
@@ -245,12 +300,27 @@ public final class SmokeCore {
                 steps.add("mouseup " + x2 + " " + y2);
                 for (int i = steps.size() - 1; i >= 0; i--) queue.addFirst(steps.get(i));
             }
-            case "mousedown", "mouseup" -> {
+            case "mousedown", "mouseup" -> { // mousedown <x> <y> [button]: 0 left, 1 right, 2 middle
+                // the game numbers the buttons another way from 26.3 on
+                final int mouseButton = switch (a.length > 3 ? Integer.parseInt(a[3]) : 0) {
+                    case 1 -> GLFW.GLFW_MOUSE_BUTTON_RIGHT;
+                    case 2 -> GLFW.GLFW_MOUSE_BUTTON_MIDDLE;
+                    default -> GLFW.GLFW_MOUSE_BUTTON_LEFT;
+                };
                 move(mc, Double.parseDouble(a[1]), Double.parseDouble(a[2]));
                 method(mc.mouseHandler.getClass(), "onButton", long.class, MouseButtonInfo.class, int.class).invoke(
-                        mc.mouseHandler, w.handle(), new MouseButtonInfo(GLFW.GLFW_MOUSE_BUTTON_LEFT, 0),
+                        mc.mouseHandler, w.handle(), new MouseButtonInfo(mouseButton, 0),
                         a[0].equalsIgnoreCase("mousedown") ? GLFW.GLFW_PRESS : GLFW.GLFW_RELEASE);
                 report(a[0] + " " + a[1] + "," + a[2]);
+            }
+            case "clicktaken" -> { // clicktaken [button]: what API.takesClick says of a click here, then whether NEI took it: api:clicktaken is "yes yes" or "no no"
+                final Object said = ApiProbe.probe("takes" + (a.length > 1 ? a[1] : "0"));
+                run(mc, "mousedown " + lastX + " " + lastY + (a.length > 1 ? " " + a[1] : ""));
+                final java.lang.reflect.Field took = Class.forName("codechicken.nei.client.MouseInput").getDeclaredField("swallowRelease");
+                took.setAccessible(true);
+                clickTaken = ((Boolean) said ? "yes" : "no") + (took.getBoolean(null) ? " yes" : " no");
+                run(mc, "mouseup " + lastX + " " + lastY + (a.length > 1 ? " " + a[1] : ""));
+                report("CLICKTAKEN said and took: " + clickTaken);
             }
             case "press", "release" -> {
                 // press/release a key without the other half: holds a modifier (shift, ctrl, alt) for later steps
@@ -324,6 +394,32 @@ public final class SmokeCore {
                     }
                 });
             }
+            case "snap" -> { // snap <name>: keeps the frame in memory for snapdiff
+                final String name = a[1];
+                Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), image -> {
+                    try (image) {
+                        snaps.put(name, pixels(image));
+                    }
+                });
+            }
+            case "snapdiff" -> { // snapdiff <a> <b> <here|search> <dx> <dy> <w> <h>: how many percent of the pixels differ in that GUI rectangle, for api:snapdiff
+                double x = lastX, y = lastY;
+                if (a[3].equals("search")) { // from the middle of NEI's search field
+                    final java.lang.reflect.Field box = Class.forName("codechicken.nei.client.NEIClientEvents").getDeclaredField("searchBox");
+                    box.setAccessible(true);
+                    final var field = (net.minecraft.client.gui.components.EditBox) box.get(null);
+                    x = field.getX() + field.getWidth() / 2;
+                    y = field.getY() + field.getHeight() / 2;
+                }
+                final int[][] one = snaps.get(a[1]), two = snaps.get(a[2]);
+                final double scale = mc.getWindow().getGuiScale();
+                final int x0 = (int) ((x + Integer.parseInt(a[4])) * scale), y0 = (int) ((y + Integer.parseInt(a[5])) * scale);
+                final int dw = (int) (Integer.parseInt(a[6]) * scale), dh = (int) (Integer.parseInt(a[7]) * scale);
+                int differ = 0;
+                for (int py = y0; py < y0 + dh; py++) for (int px = x0; px < x0 + dw; px++) if (one[py][px] != two[py][px]) differ++;
+                snapDiff = differ * 100 / (dw * dh);
+                report("SNAPDIFF " + snapDiff + "% of " + dw + "x" + dh + " at " + x0 + "," + y0);
+            }
             case "areas" -> {
                 // the areas of other mods / widgets NEI's panels keep clear of this frame (GuiAreas.current())
                 Method current = method(Class.forName("codechicken.nei.client.GuiAreas"), "current");
@@ -381,6 +477,13 @@ public final class SmokeCore {
                 StringBuilder cl = new StringBuilder("click " + (left + Double.parseDouble(a[1])) + " " + (top + Double.parseDouble(a[2])));
                 for (int i = 3; i < a.length; i++) cl.append(' ').append(a[i]);
                 queue.addFirst(cl.toString());
+            }
+            case "recipebook" -> { // recipebook open|closed: clicks the inventory's recipe book button unless the book already is
+                Screen sc = mc.gui.screen();
+                if (!(sc instanceof InventoryScreen inventory)) throw new IllegalStateException("not the inventory");
+                // an open book moves the window (176 wide) right of the middle
+                boolean isOpen = intField(inventory, "leftPos", "f_97735_", "field_2776") > (sc.width - 176) / 2;
+                if (isOpen != a[1].equalsIgnoreCase("open")) queue.addFirst("clickwindow 114 70");
             }
             case "section" -> { // section <name>: names the checks that follow
                 section = line.substring(line.indexOf(' ') + 1);
@@ -497,6 +600,13 @@ public final class SmokeCore {
                 if (found == null) throw new IllegalStateException("no inventory slot " + want + " on this screen");
                 queue.addFirst((a[0].equalsIgnoreCase("moveinv") ? "move " : "click ") + (left + found.x + 8) + " " + (top + found.y + 8)
                         + (a.length > 2 && a[0].equalsIgnoreCase("clickinv") ? " " + a[2] : ""));
+            }
+            case "clickgui" -> { // clickgui <dx> <dy> [right]: a point of the container screen's own panel, on any window size
+                Screen sc = mc.gui.screen();
+                if (!(sc instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> c)) throw new IllegalStateException("no container screen");
+                queue.addFirst("click " + (intField(c, "leftPos", "f_97735_", "field_2776") + Integer.parseInt(a[1])) + " "
+                        + (intField(c, "topPos", "f_97736_", "field_2800") + Integer.parseInt(a[2]))
+                        + (a.length > 3 ? " " + a[3] : ""));
             }
             case "log" -> report("NOTE " + line.substring(line.indexOf(' ') + 1));
             case "probe" -> report("PROBE " + a[1] + " = " + expect.value(a[1])); // logs a probe's value
@@ -658,6 +768,11 @@ public final class SmokeCore {
             }
             case "jei" -> { // jei <call> ...: a mod's call into JEI's runtime, made by the driver's JEI plugin (JeiProbe)
                 final Object r = Class.forName("codechicken.nei.smoketest.JeiProbe").getMethod("command", String.class)
+                        .invoke(null, line.substring(line.indexOf(' ') + 1));
+                report(String.valueOf(r));
+            }
+            case "api" -> { // api <call> ...: what a mod using NEI's public API does (see ApiProbe)
+                final Object r = Class.forName("codechicken.nei.smoketest.ApiProbe").getMethod("command", String.class)
                         .invoke(null, line.substring(line.indexOf(' ') + 1));
                 report(String.valueOf(r));
             }
@@ -919,6 +1034,8 @@ public final class SmokeCore {
         Window w = mc.getWindow();
         lastX = gx;
         lastY = gy;
+        scriptX = gx;
+        scriptY = gy;
         double rx = gx * w.getScreenWidth() / w.getGuiScaledWidth();
         double ry = gy * w.getScreenHeight() / w.getGuiScaledHeight();
         lastRx = rx;

@@ -1,1 +1,0 @@
-NEI for Minecraft 26.2: item panel, search, recipes, bookmarks, crafting trees. Modded machine recipes come from JEI plugins, with or without JEI installed.
