@@ -14,6 +14,8 @@ import net.minecraft.world.level.material.Fluid;
 final class FluidDraw {
 
     private static final java.util.Set<Fluid> REPORTED = new java.util.HashSet<>();
+    private static final java.util.Map<Fluid, ClientPlatform.FluidLook> CACHE = new java.util.IdentityHashMap<>();
+    private static Object atlasGeneration;
 
     private FluidDraw() {}
 
@@ -21,7 +23,18 @@ final class FluidDraw {
     static void draw(GuiGraphics g, ItemStack stack, int x, int y) {
         final Fluid fluid = FluidDisplay.fluidOf(stack);
         if (fluid == null) return;
-        final ClientPlatform.FluidLook look = ClientPlatform.HOLDER.get().fluidLook(fluid);
+        final Object gen = net.minecraft.client.Minecraft.getInstance()
+                .getTextureAtlas(net.minecraft.world.inventory.InventoryMenu.BLOCK_ATLAS)
+                .apply(net.minecraft.client.renderer.texture.MissingTextureAtlasSprite.getLocation());
+        if (gen != atlasGeneration) {
+            CACHE.clear();
+            atlasGeneration = gen;
+        }
+        ClientPlatform.FluidLook look = CACHE.get(fluid);
+        if (look == null && !CACHE.containsKey(fluid)) {
+            look = ClientPlatform.HOLDER.get().fluidLook(fluid);
+            CACHE.put(fluid, look);
+        }
         if (look == null || look.sprite() == null) {
             if (REPORTED.add(fluid)) codechicken.nei.NotEnoughItems.LOGGER.warn("NEI cannot draw fluid {}: no still sprite", fluid);
             return;

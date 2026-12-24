@@ -1,20 +1,23 @@
 package codechicken.nei.client;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 import codechicken.nei.Bookmarks;
 import codechicken.nei.Lang;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * The "hold Alt over an item to see its hotkeys" box. While Alt is held it replaces the item's normal tooltip, with
- * the item's name on the first line, so the two never fight over the same screen space.
+ * The hotkey lines NEI adds under a tooltip's name while Alt is held, as "key - what it does". {@link ItemTooltip} puts
+ * them into the tooltip it draws.
  */
 final class HotkeyHelp {
 
@@ -89,12 +92,9 @@ final class HotkeyHelp {
 
     private record Line(String key, String text) {}
 
-    /** The last box drawn, as "title|key: text|..." (read by the test driver). */
+    /** The lines of the last tooltip drawn with Alt held, as "title|key - text|..." (read by the test driver). */
     static String lastBox = "";
 
-    /**
-     * Draws the help box if Alt is held. Returns true if it did, in which case the caller skips its own tooltip.
-     */
     /** Set by the bookmark panel for the slot it asks help for: 0 item, 1 recipe result, 2 ingredient. */
     static int slotType;
     /** True if the hovered result is the only result of its recipe. */
@@ -107,11 +107,55 @@ final class HotkeyHelp {
     static int listGroupSize;
     static boolean listGroupExpanded;
 
-    static boolean draw(GuiGraphics g, int mx, int my, int sw, int sh, ItemStack stack, Where where) {
-        if (!altDown || stack.isEmpty()) return false;
+    /** The hotkey lines of the item under the mouse as of the last frame ({@code API.getHotkeys}); none with the list switched off. */
+    public static List<codechicken.nei.api.Hotkey> hotkeys() {
+        if (!codechicken.nei.NEIConfig.SHOW_HOTKEYS.getAsBoolean() || !NEIClientEvents.active(ApiHooks.current())) return List.of();
+        final net.minecraft.client.gui.screens.Screen screen = ApiHooks.current();
+        ItemStack stack = ItemTooltip.shown();
+        Where where = ItemTooltip.shownWhere();
+        if (stack.isEmpty() && NEIClientEvents.overlayFor(screen) == null
+                && !MouseInput.covers(screen, NEIClientEvents.lastMouseX, NEIClientEvents.lastMouseY)) {
+            stack = PanelLayout.hoveredStack(screen); // a container slot, whose tooltip is the game's own until Alt is held
+            where = Where.SLOT;
+        }
+        if (stack.isEmpty()) return List.of();
+        final List<codechicken.nei.api.Hotkey> out = new ArrayList<>();
+        for (Line line : itemLines(stack, where)) out.add(new codechicken.nei.api.Hotkey(line.key(), line.text()));
+        return out;
+    }
 
-        final boolean bookmarked = Bookmarks.contains(codechicken.nei.item.FluidDisplay.idOf(stack));
+    /**
+     * NEI's {@code GuiContainerManager.collectHotkeyTips}: one line for each action, with all of its keys, the shortest
+     * keys first.
+     */
+    private static List<Component> tips(List<Line> lines) {
+        final Map<String, String> byKey = new LinkedHashMap<>();
+        for (Line line : lines) byKey.put(line.key(), line.text());
+        final Map<String, List<String>> byText = new LinkedHashMap<>();
+        byKey.forEach((key, text) -> byText.computeIfAbsent(text, t -> new ArrayList<>()).add(key));
+        final Comparator<String> shortestFirst = Comparator.<String>comparingInt(String::length).thenComparing(Comparator.naturalOrder());
+        byText.values().forEach(keys -> keys.sort(shortestFirst));
+        final List<Map.Entry<String, List<String>>> sorted = new ArrayList<>(byText.entrySet());
+        sorted.sort(Comparator.comparing(entry -> String.join("/", entry.getValue()), shortestFirst));
 
+        final List<Component> out = new ArrayList<>();
+        for (Map.Entry<String, List<String>> entry : sorted) {
+            final MutableComponent line = Component.empty();
+            for (String key : entry.getValue()) {
+                if (!line.getSiblings().isEmpty()) line.append(Component.literal(" / ").withStyle(ChatFormatting.DARK_GRAY));
+                line.append(Component.literal(key).withStyle(ChatFormatting.GOLD));
+            }
+            line.append(Component.literal(" - ").withStyle(ChatFormatting.DARK_GRAY));
+            out.add(line.append(Component.literal(entry.getKey()).withStyle(ChatFormatting.GRAY)));
+        }
+        return out;
+    }
+
+    static List<Component> itemTips(ItemStack stack, Where where) {
+        return tips(itemLines(stack, where));
+    }
+
+    private static List<Line> itemLines(ItemStack stack, Where where) {
         // Wording and order follow NEI's ShortcutInputHandler#handleHotkeys and its lang file. Only actions this port
         // has are listed.
         final List<Line> lines = new ArrayList<>();
@@ -191,16 +235,14 @@ final class HotkeyHelp {
             lines.add(new Line(Lang.get(cheating ? "nei.hotkeys.shift_lmb" : "nei.hotkeys.lmb"), Lang.get("nei.hotkeys.recipe_make")));
             lines.add(new Line(Lang.get(cheating ? "nei.hotkeys.shift_rmb" : "nei.hotkeys.rmb"), Lang.get("nei.hotkeys.recipe_use")));
         }
-
-        box(g, mx, my, sw, sh, stack.getHoverName().getString(), lines, ItemTooltip.extraLines(stack));
-        return true;
+        return lines;
     }
 
     /**
      * Help for the thin group strip beside the bookmarks. Wording and order follow NEI's {@code BookmarkPanel#handleHotkeys} and
      * the group lines of {@code ShortcutInputHandler#handleHotkeys}. Ctrl + LMB does what LMB does, as in NEI.
      */
-    static void drawStrip(GuiGraphics g, int mx, int my, int sw, int sh, boolean inGroup, boolean crafting, boolean header) {
+    static List<Component> stripTips(int mx, int my, boolean inGroup, boolean crafting, boolean header) {
         final List<Line> lines = new ArrayList<>();
         if (header) { // the page label: the default group, without the drag and shortcut lines of a real group
             lines.add(new Line(Lang.get("nei.hotkeys.ctrl_scroll"), Lang.get("nei.hotkeys.change_quantity")));
@@ -209,8 +251,8 @@ final class HotkeyHelp {
             lines.add(new Line(Lang.get("nei.hotkeys.rmb"), Lang.get("nei.hotkeys.toggle_chain")));
             pullLines(lines);
             lines.add(new Line(Lang.get("nei.hotkeys.alt_lmb"), Lang.get("nei.hotkeys.toggle_collapse")));
-            box(g, mx, my, sw, sh, Lang.get("nei.hotkeys.title_group"), lines, List.of());
-            return;
+            modLines(lines, mx, my);
+            return tips(lines);
         }
         lines.add(new Line(Lang.get("nei.hotkeys.lmb_drag"), Lang.get("nei.hotkeys.create_group")));
         if (inGroup) {
@@ -230,26 +272,58 @@ final class HotkeyHelp {
             lines.add(new Line(Lang.get("nei.hotkeys.shift_lmb_drag"), Lang.get("nei.hotkeys.move_position")));
             lines.add(new Line(Lang.get("nei.hotkeys.alt_lmb"), Lang.get("nei.hotkeys.toggle_collapse")));
             if (crafting) lines.add(new Line(NEIKeys.name(NEIKeys.OPEN_TREE), Lang.get("nei.hotkeys.open_tree")));
+            modLines(lines, mx, my);
         }
-        box(g, mx, my, sw, sh, Lang.get("nei.hotkeys.title_group"), lines, List.of());
+        return tips(lines);
     }
 
     /** Help for the favorite (heart) button of a recipe (NEI's {@code GuiFavoriteButton#handleHotkeys}). */
-    static void drawSubset(GuiGraphics g, int mx, int my, int sw, int sh, String name) {
+    static List<Component> subsetTips() {
         final List<Line> lines = new ArrayList<>();
         lines.add(new Line(Lang.get("nei.hotkeys.double_lmb"), Lang.get("nei.hotkeys.show_only_subset")));
         if (SubsetMenu.searchByClick()) lines.add(new Line(Lang.get("nei.hotkeys.shift_lmb"), Lang.get("nei.hotkeys.search_subset")));
         lines.add(new Line(Lang.get("nei.hotkeys.lmb"), Lang.get("nei.hotkeys.show_subset")));
         lines.add(new Line(Lang.get("nei.hotkeys.rmb"), Lang.get("nei.hotkeys.hide_subset")));
-        box(g, mx, my, sw, sh, name, lines, List.of());
+        return tips(lines);
     }
 
-    static void drawHeart(GuiGraphics g, int mx, int my, int sw, int sh, boolean severalResults) {
+    static List<Component> heartTips(boolean severalResults) {
         final List<Line> lines = new ArrayList<>();
         lines.add(new Line(shift(NEIKeys.name(NEIKeys.BOOKMARK)), Lang.get("nei.hotkeys.save_tree")));
         lines.add(new Line(shift(NEIKeys.name(NEIKeys.OPEN_TREE)), Lang.get("nei.hotkeys.open_tree")));
         if (severalResults) lines.add(new Line(Lang.get("nei.hotkeys.mouse_wheel"), Lang.get("nei.hotkeys.change_favorite"))); // NEI: recipe.favorite.change_result_index
-        box(g, mx, my, sw, sh, Lang.get("nei.hotkeys.title_favorite"), lines, List.of());
+        return tips(lines);
+    }
+
+    /** GTNH's {@code GuiOverlayButton#handleHotkeys}: what the clicks and keys over a recipe's "+" do. */
+    static List<Component> overlayTips(ItemTooltip.Overlay overlay) {
+        final List<Line> lines = new ArrayList<>();
+        final boolean fills = overlay.usable() && !overlay.blocked() && overlay.missing().isEmpty();
+        final String all = Lang.get("nei.hotkeys.fill_grid");
+        final String once = Lang.get("nei.hotkeys.fill_grid_once");
+        if (overlay.requireShift()) {
+            if (overlay.usable()) lines.add(new Line(Lang.get("nei.hotkeys.lmb"), Lang.get("nei.hotkeys.overlay_recipe")));
+            if (fills) {
+                lines.add(new Line(shift(Lang.get("nei.hotkeys.lmb")), all));
+                if (overlay.grid()) lines.add(new Line(shiftCtrl(Lang.get("nei.hotkeys.lmb")), once));
+            }
+        } else if (fills) {
+            // a modded screen's or JEI's handler moves one set on a click and as many as it can with Shift
+            lines.add(new Line(Lang.get("nei.hotkeys.lmb"), overlay.grid() ? all : once));
+            lines.add(new Line(overlay.grid() ? ctrl(Lang.get("nei.hotkeys.lmb")) : shift(Lang.get("nei.hotkeys.lmb")),
+                    overlay.grid() ? once : all));
+        }
+        lines.add(new Line(shift(NEIKeys.name(NEIKeys.BOOKMARK)), Lang.get("nei.hotkeys.save_with_recipe")));
+        lines.add(new Line(shiftCtrl(NEIKeys.name(NEIKeys.BOOKMARK)), Lang.get("nei.hotkeys.save_with_recipe_count")));
+        if (!NEIKeys.CHAT_LINK.isUnbound()) {
+            lines.add(new Line(shiftCtrl(NEIKeys.name(NEIKeys.CHAT_LINK)), Lang.get("nei.hotkeys.send_recipe")));
+        }
+        return tips(lines);
+    }
+
+    /** What other mods do with the group under the mouse ({@code API.addGroupHotkeys}). */
+    private static void modLines(List<Line> lines, int mx, int my) {
+        for (codechicken.nei.api.Hotkey key : ApiHooks.groupHotkeys(mx, my)) lines.add(new Line(key.keys(), key.text()));
     }
 
     private static void chatLine(List<Line> lines, String text) {
@@ -291,44 +365,5 @@ final class HotkeyHelp {
         if (!AutoCraft.enabled()) return;
         lines.add(new Line(shiftCtrl(NEIKeys.name(NEIKeys.CRAFT_ITEMS)), Lang.get("nei.hotkeys.craft_missing")));
         lines.add(new Line(shift(NEIKeys.name(NEIKeys.CRAFT_ITEMS)), Lang.get("nei.hotkeys.craft_items")));
-    }
-
-    /**
-     * One box like NEI's tooltip with the hotkeys on: the name, the hotkey lines, then {@code extra}, the item's own
-     * further lines (enchantments, lore ...).
-     */
-    private static void box(GuiGraphics g, int mx, int my, int sw, int sh, String name, List<Line> lines,
-            List<Component> extra) {
-        final Font font = Minecraft.getInstance().font;
-        int width = font.width(name);
-        for (Line l : lines) width = Math.max(width, font.width(l.key()) + 8 + font.width(l.text()));
-        for (Component c : extra) width = Math.max(width, font.width(c));
-        final int height = 12 + (lines.size() + extra.size()) * 10;
-
-        int x = mx + 12;
-        int y = my - 12;
-        if (x + width + 8 > sw) x = Math.max(4, mx - width - 16);
-        if (y + height + 8 > sh) y = Math.max(4, sh - height - 8);
-
-        Gfx.fill(g, x - 3, y - 3, x + width + 3, y + height + 3, 0xF0100010);
-        Gfx.fill(g, x - 3, y - 3, x + width + 3, y - 2, 0xFF5000FF);
-        Gfx.fill(g, x - 3, y + height + 2, x + width + 3, y + height + 3, 0xFF28007F);
-        Gfx.fill(g, x - 3, y - 2, x - 2, y + height + 2, 0xFF3C00BF);
-        Gfx.fill(g, x + width + 2, y - 2, x + width + 3, y + height + 2, 0xFF3C00BF);
-
-        final StringBuilder drawn = new StringBuilder(name);
-        for (Line l : lines) drawn.append('|').append(l.key()).append(": ").append(l.text());
-        lastBox = drawn.toString();
-        Gfx.text(g, font, Component.literal(name), x, y, 0xFFFFFFFF, true);
-        int ty = y + 12;
-        for (Line l : lines) {
-            Gfx.text(g, font, Component.literal(l.key()), x, ty, 0xFFFFFF55, false);
-            Gfx.text(g, font, Component.literal(l.text()), x + font.width(l.key()) + 8, ty, 0xFFAAAAAA, false);
-            ty += 10;
-        }
-        for (Component c : extra) {
-            Gfx.text(g, font, c, x, ty, 0xFFFFFFFF, true);
-            ty += 10;
-        }
     }
 }

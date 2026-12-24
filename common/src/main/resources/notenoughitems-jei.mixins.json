@@ -7,6 +7,10 @@
   "client": [
     "IngredientSupplierBuilderMixin",
     "GrindstoneRecipeMakerMixin",
+    "IngredientBlacklistMixin",
+    "EditModeConfigMixin",
+    "SpoutCategoryMixin",
+    "RecipeManagerMixin",
     "JeiStarterMixin",
     "PluginCallerMixin",
     "RecipeRegistrationMixin",

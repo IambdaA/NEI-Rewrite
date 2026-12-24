@@ -53,9 +53,21 @@ final class Deleting {
         if (player != null) player.sendSystemMessage(text);
     }
 
+    /** Set when a stack got smaller or went away, until {@link #tell}. */
+    private static boolean deleted;
+
+    /** Tells other mods once about what one press of the player deleted ({@code API.onPanelAction}). */
+    static void tell() {
+        if (!deleted) return;
+        deleted = false;
+        ApiHooks.did(codechicken.nei.api.PanelAction.DELETE);
+    }
+
     /** NEI's {@code setSlotContents}: changes the slot here at once and tells the server. */
     private static void setSlot(AbstractContainerScreen<?> screen, int index, ItemStack stack) {
         final AbstractContainerMenu menu = screen.getMenu();
+        final ItemStack before = index == CheatPackets.CARRIED ? menu.getCarried() : menu.getSlot(index).getItem();
+        if (!before.isEmpty() && (index == CheatPackets.CARRIED || server())) deleted = true;
         if (!server()) {
             if (index == CheatPackets.CARRIED) { // the cursor stack needs no server
                 menu.setCarried(stack);
@@ -106,7 +118,10 @@ final class Deleting {
             return;
         }
         final AbstractContainerMenu menu = screen.getMenu();
-        for (int i = 0; i < menu.slots.size(); i++) menu.getSlot(i).set(ItemStack.EMPTY);
+        for (int i = 0; i < menu.slots.size(); i++) {
+            if (menu.getSlot(i).hasItem()) deleted = true;
+            menu.getSlot(i).set(ItemStack.EMPTY);
+        }
         NotEnoughItems.platform().sendToServer(new CheatPackets.DeleteAll());
     }
 
@@ -129,6 +144,7 @@ final class Deleting {
         } else {
             toggleMode(screen);
         }
+        tell();
     }
 
     /** NEI's {@code NEIController.handleSlotClick} in delete mode: Shift + left click deletes the item type, right click one item. */
@@ -143,5 +159,6 @@ final class Deleting {
         } else {
             deleteSlot(screen, index);
         }
+        tell();
     }
 }

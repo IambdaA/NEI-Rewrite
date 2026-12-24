@@ -63,9 +63,9 @@ public final class ParallelIndex {
 		if (recipes == null || recipes.size() < MIN_RECIPES) {
 			return;
 		}
-		// NEI's loader thread, or the game thread when JEI loads there (installed JEI versions NEI can't start in the
-		// background): the game thread waits for the batch, with a time limit in case a recipe's code waits for it
-		boolean onGameThread = !LOADER_THREAD.equals(Thread.currentThread().getName());
+		// NEI's loader thread (or its parallel plugin workers), or the game thread when JEI loads there (installed JEI
+		// versions NEI can't start in the background): the game thread waits for the batch, with a time limit in case a recipe's code waits for it
+		boolean onGameThread = !Thread.currentThread().getName().startsWith(LOADER_THREAD);
 		if (onGameThread && (gameThreadOff || !net.minecraft.client.Minecraft.getInstance().isSameThread())) {
 			return;
 		}

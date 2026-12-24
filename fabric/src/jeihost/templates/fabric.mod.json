@@ -22,6 +22,8 @@
   "mixins": ["nei_jeihost.mixins.json"],
   "accessWidener": "jei.accesswidener",
   "depends": {
+    "mezz_config": ">=0.6.3 <1.0.0",
     "fabric-api": "*"
-  }
+  },
+  "jars": [{ "file": "META-INF/jars/${mezz_config_jar}" }]
 }

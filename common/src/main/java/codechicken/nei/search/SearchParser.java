@@ -31,6 +31,9 @@ import codechicken.nei.item.ItemEntry;
  * {@code { ... }} groups, {@code "quoted text"}, {@code /regex/} (or {@code r/regex/}), a prefix before a token, {@code \x}
  * an escaped character.
  *
+ * With the pinyin option a word of plain letters also finds Chinese names by their pinyin ({@link Pinyin}); GTNH has a
+ * separate mod for that (NotEnoughCharacters).
+ *
  * Not ported: prefix redefinitions (the JSON option) and the recipe tokens {@code < > ^} (an expression with them
  * matches nothing as an item search, as in NEI).
  */
@@ -44,7 +47,11 @@ public final class SearchParser {
     public static final int NEVER = 2;
 
     /** The settings a parse depends on; part of the cache key. {@code modes} are mod, tooltip, id, tag, subset. */
-    public record Settings(int pattern, int space, int[] modes, boolean oldFormat) {
+    public record Settings(int pattern, int space, int[] modes, boolean oldFormat, boolean pinyin) {
+
+        public Settings(int pattern, int space, int[] modes, boolean oldFormat) {
+            this(pattern, space, modes, oldFormat, false);
+        }
 
         /** Plain matching with the default modes: for fixed rules (collapsible groups, hide rules). */
         public static final Settings PLAIN = new Settings(0, 0, new int[] { PREFIX, PREFIX, PREFIX, PREFIX, PREFIX }, false);
@@ -54,11 +61,11 @@ public final class SearchParser {
                     new int[] { NEIConfig.SEARCH_MOD_MODE.getAsInt(), NEIConfig.SEARCH_TOOLTIP_MODE.getAsInt(),
                             NEIConfig.SEARCH_ID_MODE.getAsInt(), NEIConfig.SEARCH_TAG_MODE.getAsInt(),
                             NEIConfig.SEARCH_SUBSET_MODE.getAsInt() },
-                    NEIConfig.SEARCH_OLD_FORMAT.getAsBoolean());
+                    NEIConfig.SEARCH_OLD_FORMAT.getAsBoolean(), NEIConfig.pinyinSearch());
         }
 
         String key() {
-            return pattern + "," + space + "," + Arrays.toString(modes) + "," + oldFormat;
+            return pattern + "," + space + "," + Arrays.toString(modes) + "," + oldFormat + "," + pinyin;
         }
 
         /**
@@ -74,7 +81,11 @@ public final class SearchParser {
     // ---- providers ----
 
     /** One kind of text to search: its prefix, colour in the search box and the filter for one matcher. */
-    private record Provider(char prefix, int color, int modeIndex, Function<Predicate<String>, ItemFilter> make) {
+    private record Provider(char prefix, int color, int modeIndex, Function<Predicate<String>, ItemFilter> make, String name) {
+
+        Provider(char prefix, int color, int modeIndex, Function<Predicate<String>, ItemFilter> make) {
+            this(prefix, color, modeIndex, make, null);
+        }
 
         int mode(Settings s) {
             if (modeIndex == PREFIX_ONLY) return PREFIX;
@@ -95,14 +106,22 @@ public final class SearchParser {
     private static final int DARK_PURPLE = 0xAA00AA;
 
     /** The name (no prefix): always searched. */
-    private static final Provider NAME = new Provider('\0', -1, -1,
-            m -> e -> m.test(e.name) || e.aliases.stream().anyMatch(m));
+    private static final Provider NAME = new Provider('\0', -1, -1, m -> e -> {
+        if (m.test(e.name)) return true;
+        final List<String> aliases = e.aliases;
+        for (int i = 0, n = aliases.size(); i < n; i++) if (m.test(aliases.get(i))) return true;
+        return false;
+    });
 
-    private static final List<Provider> PREFIXED = List.of(
+    private static final List<Provider> BUILTIN = List.of(
             new Provider('@', LIGHT_PURPLE, 0, m -> e -> m.test(e.modName) || m.test(e.modId)),
             new Provider('#', YELLOW, 1, m -> e -> m.test(e.tooltip())),
             new Provider('&', GOLD, 2, m -> e -> m.test(e.registryId) || e.ingredientUid != null && m.test(e.ingredientUid)),
-            new Provider('$', AQUA, 3, m -> e -> e.tags().stream().anyMatch(m)),
+            new Provider('$', AQUA, 3, m -> e -> {
+                final List<String> tags = e.tags();
+                for (int i = 0, n = tags.size(); i < n; i++) if (m.test(tags.get(i))) return true;
+                return false;
+            }),
             // NEI's subset search: the items of the subsets whose path matches (the set is made when the search is parsed)
             new Provider('%', DARK_PURPLE, 4, m -> {
                 final java.util.Set<ItemEntry> items = codechicken.nei.Subsets.entriesMatching(m);
@@ -110,7 +129,40 @@ public final class SearchParser {
             }),
             // GTNH's "=" chemical formula search, which GregTech adds there. Here: the formula a mod prints in an item's
             // tooltip (GregTech Modern does), and the name or id of a JEI chemical (Mekanism's)
-            new Provider('=', GREEN, PREFIX_ONLY, m -> e -> e.formula().lines().anyMatch(m) || e.isChemical() && (m.test(e.name) || m.test(e.ingredientUid))));
+            new Provider('=', GREEN, PREFIX_ONLY, m -> e -> e.formulaMatches(m) || e.isChemical() && (m.test(e.name) || m.test(e.ingredientUid))));
+
+    /** Every kind of prefixed search: NEI's own, then the ones mods added with {@link #addProvider}. Replaced as a whole. */
+    private static volatile List<Provider> PREFIXED = BUILTIN;
+    /** Counts the added providers; parsed searches are kept per count, so a new provider is seen at once. */
+    private static volatile int providerVersion;
+
+    /** Characters that already mean something in a search: letters, digits, spaces and the operators of the search syntax. */
+    private static final String RESERVED = "-!|<>^{}()[]\"/\\'`?*.+";
+
+    /**
+     * Adds a search a mod defines, typed with a prefix character ({@code API.addSearchProvider}). Refuses (false) a prefix
+     * NEI already uses, one the search syntax needs, or one that is already added.
+     *
+     * @param make the filter for one piece of text; the predicate it gets tests text the way the player's search mode does
+     */
+    public static synchronized boolean addProvider(char prefix, String name, int color, Function<Predicate<String>, ItemFilter> make) {
+        if (prefix < 0x21 || prefix > 0x7E || Character.isLetterOrDigit(prefix) || RESERVED.indexOf(prefix) >= 0
+                || make == null || name == null) {
+            return false;
+        }
+        for (Provider p : PREFIXED) if (p.prefix() == prefix) return false;
+        final List<Provider> next = new ArrayList<>(PREFIXED);
+        next.add(new Provider(prefix, color, PREFIX_ONLY, make, name));
+        PREFIXED = List.copyOf(next);
+        providerVersion++;
+        return true;
+    }
+
+    /** For the unit tests: drop the added providers. */
+    public static synchronized void resetProviders() {
+        PREFIXED = BUILTIN;
+        providerVersion++;
+    }
 
     private static final ItemFilter NOTHING = e -> false;
 
@@ -123,7 +175,7 @@ public final class SearchParser {
         final List<PrefixHelp> out = new ArrayList<>();
         for (Provider p : PREFIXED) {
             if (p.mode(st) != PREFIX) continue;
-            final String key = switch (p.prefix()) {
+            final String key = p.name() != null ? p.name() : switch (p.prefix()) {
                 case '@' -> "nei.recipe.filter_prefix_mod";
                 case '#' -> "nei.recipe.filter_prefix_tooltip";
                 case '&' -> "nei.recipe.filter_prefix_id";
@@ -138,10 +190,16 @@ public final class SearchParser {
 
     // ---- parsing entry points ----
 
-    private final Map<String, ItemFilter> cache = new LinkedHashMap<>(32, 0.75f, true) {
+    /** Parsed search: the exact filter plus a conservative candidate expression for {@link SearchIndex}. */
+    public record Plan(ItemFilter filter, SearchIndex.Expr expr) {
+        public static final Plan EVERYTHING = new Plan(ItemFilter.EVERYTHING, SearchIndex.All.INSTANCE);
+        static final Plan NOTHING = new Plan(SearchParser.NOTHING, SearchIndex.None.INSTANCE);
+    }
+
+    private final Map<String, Plan> cache = new LinkedHashMap<>(32, 0.75f, true) {
 
         @Override
-        protected boolean removeEldestEntry(Map.Entry<String, ItemFilter> eldest) {
+        protected boolean removeEldestEntry(Map.Entry<String, Plan> eldest) {
             return size() > 20;
         }
     };
@@ -155,67 +213,261 @@ public final class SearchParser {
 
     /** The filter for a search typed by the player, with the search settings of the options. */
     public ItemFilter parse(String raw) {
-        return parse(raw, Settings.current());
+        return plan(raw, Settings.current()).filter();
     }
 
     /** The filter for a fixed rule: plain matching, default modes (not changed by the options). */
     public ItemFilter parsePlain(String raw) {
-        return parse(raw, Settings.PLAIN);
+        return plan(raw, Settings.PLAIN).filter();
     }
 
-    public synchronized ItemFilter parse(String raw, Settings st) {
+    public ItemFilter parse(String raw, Settings st) {
+        return plan(raw, st).filter();
+    }
+
+    /** Parsed filter and index candidate expression, using the current search options. */
+    public Plan plan(String raw) {
+        return plan(raw, Settings.current());
+    }
+
+    public synchronized Plan plan(String raw, Settings st) {
         final String text = raw == null ? "" : raw.trim().toLowerCase(Locale.ROOT);
-        if (text.isEmpty()) return ItemFilter.EVERYTHING;
-        return cache.computeIfAbsent(st.key() + ":" + text,
+        if (text.isEmpty()) return Plan.EVERYTHING;
+        return cache.computeIfAbsent(st.key() + ":" + providerVersion + ":" + text,
                 k -> st.pattern() == 3 ? buildExpression(text, st) : buildClassic(text, st));
     }
 
     // ---- matchers ----
 
+    /** One compiled text predicate together with any substrings (length >= 3) guaranteed to appear in every match. */
+    private record Compiled(Predicate<String> predicate, List<String> literals) {}
+
     /** NEI's {@code SearchField.getPattern}: the test for one piece of text, or null if there is nothing to test. */
     static Predicate<String> matcher(String word, int patternMode) {
+        final Compiled c = compile(word, patternMode);
+        return c == null ? null : c.predicate();
+    }
+
+    private static Compiled compile(String word, int patternMode) {
         if (word.isEmpty()) return null;
         switch (patternMode) {
             case 0 -> {
-                return s -> s.contains(word);
+                return plainCompiled(word);
             }
             case 1 -> {
                 if (word.length() >= 3 && word.startsWith("r/") && word.endsWith("/")) {
-                    return regex(word.substring(2, word.length() - 1), true);
+                    return regexCompiled(word.substring(2, word.length() - 1), true);
                 }
-                if (word.indexOf('?') < 0 && word.indexOf('*') < 0) return s -> s.contains(word);
+                if (word.indexOf('?') < 0 && word.indexOf('*') < 0) return plainCompiled(word);
                 final Matcher m = Pattern.compile("[?*]").matcher(word);
                 final StringBuilder sb = new StringBuilder();
                 int last = 0;
+                final List<String> lits = new ArrayList<>();
                 while (m.find()) {
-                    sb.append(Pattern.quote(word.substring(last, m.start())));
+                    final String seg = word.substring(last, m.start());
+                    if (seg.length() >= 3) lits.add(seg);
+                    sb.append(Pattern.quote(seg));
                     sb.append(m.group().charAt(0) == '?' ? "." : ".+?");
                     last = m.end();
                 }
-                sb.append(Pattern.quote(word.substring(last)));
-                return regex(sb.toString(), true);
+                final String tail = word.substring(last);
+                if (tail.length() >= 3) lits.add(tail);
+                sb.append(Pattern.quote(tail));
+                final Predicate<String> pred = regex(sb.toString(), true);
+                return pred == null ? null : new Compiled(pred, lits);
             }
             default -> {
-                return regex(word, true);
+                return regexCompiled(word, true);
             }
         }
     }
 
+    private static Compiled plainCompiled(String literal) {
+        final List<String> lits = literal.length() >= 3 ? List.of(literal) : List.of();
+        return new Compiled(s -> s.contains(literal), lits);
+    }
+
+    /** True if every character is plain ASCII with no regex metacharacters (substring match is exact). */
+    private static boolean isPlainAsciiLiteral(String s) {
+        for (int i = 0, n = s.length(); i < n; i++) {
+            final char c = s.charAt(i);
+            if (c >= 128) return false;
+            switch (c) {
+                case '\\', '.', '^', '$', '|', '?', '*', '+', '(', ')', '[', ']', '{', '}' -> {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean isAscii(String s) {
+        for (int i = 0, n = s.length(); i < n; i++) if (s.charAt(i) >= 128) return false;
+        return true;
+    }
+
+    private static Compiled regexCompiled(String pattern, boolean plainFallback) {
+        if (pattern.isEmpty()) return null;
+        if (isPlainAsciiLiteral(pattern)) return plainCompiled(pattern);
+        final Predicate<String> pred = regex(pattern, plainFallback);
+        if (pred == null) return null;
+        return new Compiled(pred, extractRequiredLiterals(pattern));
+    }
+
+    /**
+     * Conservatively extracts literal ASCII runs (length >= 3) that must appear in any string matching {@code regex}.
+     * Returns empty if top-level alternation, inline flags or tricky escapes are present; never returns a false requirement.
+     */
+    static List<String> extractRequiredLiterals(String regex) {
+        if (regex.length() < 3 || !isAscii(regex)) return List.of();
+        final List<String> out = new ArrayList<>(2);
+        final StringBuilder run = new StringBuilder();
+        int parenDepth = 0;
+        boolean inClass = false;
+        final int n = regex.length();
+
+        for (int i = 0; i < n; i++) {
+            final char c = regex.charAt(i);
+            if (inClass) {
+                if (c == '\\' && i + 1 < n) {
+                    i++;
+                } else if (c == ']') {
+                    inClass = false;
+                }
+                continue;
+            }
+            if (c == '\\') {
+                flushRun(run, out);
+                if (i + 1 >= n) return List.of();
+                final char next = regex.charAt(i + 1);
+                // Abort on multi-char escapes, backreferences or quoting sequences so we never mis-parse the characters after them.
+                if (next == 'x' || next == 'u' || next == 'p' || next == 'P' || next == 'Q' || next == 'E'
+                        || next == 'c' || next == 'k' || next == 'N' || (next >= '0' && next <= '9')) {
+                    return List.of();
+                }
+                i++;
+                continue;
+            }
+            if (c == '[') {
+                flushRun(run, out);
+                inClass = true;
+                if (i + 1 < n && regex.charAt(i + 1) == '^') i++;
+                if (i + 1 < n && regex.charAt(i + 1) == ']') i++;
+                continue;
+            }
+            if (c == '(') {
+                flushRun(run, out);
+                if (i + 1 < n && regex.charAt(i + 1) == '?') return List.of(); // inline flags like (?x) can change syntax
+                parenDepth++;
+                continue;
+            }
+            if (c == ')') {
+                flushRun(run, out);
+                if (parenDepth > 0) parenDepth--;
+                continue;
+            }
+            if (parenDepth > 0) continue;
+
+            if (c == '|') return List.of(); // top-level alternation: no single literal is guaranteed
+            if (c == '.' || c == '^' || c == '$' || c == '+') {
+                flushRun(run, out);
+                continue;
+            }
+            if (c == '?' || c == '*' || c == '{') {
+                // Quantifier applies to the immediately preceding character: drop it from the required run.
+                if (run.length() > 0) run.setLength(run.length() - 1);
+                flushRun(run, out);
+                if (c == '{') {
+                    final int close = regex.indexOf('}', i + 1);
+                    if (close > i) i = close;
+                }
+                continue;
+            }
+            if (c == '}') {
+                flushRun(run, out);
+                continue;
+            }
+            run.append(c);
+        }
+        flushRun(run, out);
+        return out;
+    }
+
+    private static void flushRun(StringBuilder run, List<String> out) {
+        if (run.length() >= 3) out.add(run.toString());
+        run.setLength(0);
+    }
+
     /** A regular expression test. If it is not valid yet (the player is still typing) plain matching stands in when allowed. */
     private static Predicate<String> regex(String pattern, boolean plainFallback) {
+        if (isPlainAsciiLiteral(pattern)) return s -> s.contains(pattern);
         try {
-            final Pattern p = Pattern.compile(pattern, Pattern.MULTILINE | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
-            return s -> p.matcher(s).find();
+            final int flags = isAscii(pattern)
+                    ? Pattern.MULTILINE | Pattern.CASE_INSENSITIVE
+                    : Pattern.MULTILINE | Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE;
+            final Pattern p = Pattern.compile(pattern, flags);
+            final ThreadLocal<Matcher> matcher = ThreadLocal.withInitial(() -> p.matcher(""));
+            return s -> matcher.get().reset(s).find();
         } catch (PatternSyntaxException ignored) {
             return plainFallback ? s -> s.contains(pattern) : null;
         }
     }
 
-    private static ItemFilter filterOf(Provider provider, String word, Settings st) {
+    private static Plan planOf(Provider provider, String word, Settings st) {
         // the subset search ignores spaces in its path, as in NEI
         final String w = provider.prefix() == '%' && st.pattern() != 3 ? word.replaceAll("\\s+", "") : word;
-        final Predicate<String> m = matcher(w, st.pattern());
-        return m == null ? NOTHING : provider.make().apply(m);
+        final Compiled c = compile(w, st.pattern());
+        if (c == null) return Plan.NOTHING;
+        if (provider == NAME) return namePlan(w, c, st);
+        final ItemFilter f = provider.make().apply(c.predicate());
+        return new Plan(f, indexExpr(provider, c));
+    }
+
+    /** The search in names, by pinyin too when the option is on: no index knows those, so every item is tested. */
+    private static Plan namePlan(String word, Compiled c, Settings st) {
+        if (!st.pinyin() || !Pinyin.typable(word)) return new Plan(NAME.make().apply(c.predicate()), indexExpr(NAME, c));
+        final String letters = word.replace(" ", "");
+        final Predicate<String> either = s -> c.predicate().test(s) || Pinyin.matches(s, letters);
+        return new Plan(NAME.make().apply(either), SearchIndex.All.INSTANCE);
+    }
+
+    private static SearchIndex.Expr indexExpr(Provider provider, Compiled c) {
+        final char p = provider.prefix();
+        return switch (p) {
+            case '@', '$' -> new SearchIndex.Match(p, List.of(), c.predicate());
+            case '\0', '#', '&' -> c.literals().isEmpty()
+                    ? SearchIndex.All.INSTANCE
+                    : new SearchIndex.Match(p, c.literals(), c.predicate());
+            default -> SearchIndex.All.INSTANCE;
+        };
+    }
+
+    private static Plan combinePlans(List<Plan> plans, boolean any) {
+        if (plans.isEmpty()) return Plan.NOTHING;
+        if (plans.size() == 1) return plans.get(0);
+        final List<ItemFilter> filters = new ArrayList<>(plans.size());
+        final List<SearchIndex.Expr> exprs = new ArrayList<>(plans.size());
+        boolean anyAll = false;
+        boolean anyNone = false;
+        for (Plan p : plans) {
+            filters.add(p.filter());
+            final SearchIndex.Expr e = p.expr();
+            if (e instanceof SearchIndex.All) anyAll = true;
+            else if (e instanceof SearchIndex.None) anyNone = true;
+            else exprs.add(e);
+        }
+        final ItemFilter combinedFilter = any ? ItemFilter.any(filters) : ItemFilter.all(filters);
+        final SearchIndex.Expr combinedExpr;
+        if (any) {
+            combinedExpr = anyAll ? SearchIndex.All.INSTANCE
+                    : exprs.isEmpty() ? SearchIndex.None.INSTANCE
+                    : exprs.size() == 1 ? exprs.get(0) : new SearchIndex.Or(exprs);
+        } else {
+            combinedExpr = anyNone ? SearchIndex.None.INSTANCE
+                    : exprs.isEmpty() ? SearchIndex.All.INSTANCE
+                    : exprs.size() == 1 ? exprs.get(0) : new SearchIndex.And(exprs);
+        }
+        return new Plan(combinedFilter, combinedExpr);
     }
 
     // ---- classic modes (Plain, Extended, Regex) ----
@@ -246,49 +498,48 @@ public final class SearchParser {
             return firstChar == null && !quotes && ignore == null;
         }
 
-        ItemFilter filter(Settings st) {
+        Plan plan(Settings st) {
             if (words == null || words.length == 0) return null;
-            if (rawText.isEmpty()) return ignore == null ? NOTHING : null;
+            if (rawText.isEmpty()) return ignore == null ? Plan.NOTHING : null;
 
-            final ItemFilter result = parseToken(st);
-            return ignore != null ? ItemFilter.not(result) : result;
+            final Plan result = parseToken(st);
+            return ignore != null ? new Plan(ItemFilter.not(result.filter()), SearchIndex.All.INSTANCE) : result;
         }
 
-        private ItemFilter parseToken(Settings st) {
+        private Plan parseToken(Settings st) {
             final Provider provider = firstChar == null ? null : providerFor(firstChar, st);
             if (provider != null) return allWords(provider, st);
 
-            final List<ItemFilter> filters = new ArrayList<>();
-            filters.add(allWords(NAME, st));
-            for (Provider p : PREFIXED) if (p.mode(st) == ALWAYS) filters.add(allWords(p, st));
-            return filters.size() == 1 ? filters.get(0) : ItemFilter.any(filters);
+            final List<Plan> plans = new ArrayList<>();
+            plans.add(allWords(NAME, st));
+            for (Provider p : PREFIXED) if (p.mode(st) == ALWAYS) plans.add(allWords(p, st));
+            return combinePlans(plans, true);
         }
 
-        private ItemFilter allWords(Provider provider, Settings st) {
-            final List<ItemFilter> filters = new ArrayList<>();
-            for (String word : words) filters.add(filterOf(provider, word, st));
-            return filters.size() == 1 ? filters.get(0) : ItemFilter.all(filters);
+        private Plan allWords(Provider provider, Settings st) {
+            final List<Plan> plans = new ArrayList<>(words.length);
+            for (String word : words) plans.add(planOf(provider, word, st));
+            return combinePlans(plans, false);
         }
     }
 
-    private ItemFilter buildClassic(String text, Settings st) {
-        final List<ItemFilter> alternatives = new ArrayList<>();
+    private Plan buildClassic(String text, Settings st) {
+        final List<Plan> alternatives = new ArrayList<>();
 
         for (String[] sub : splitByDelimiters(text, "|", false)) {
             if (sub[1].isEmpty()) continue;
 
-            final List<ItemFilter> tokens = new ArrayList<>();
+            final List<Plan> tokens = new ArrayList<>();
             for (Token token : splitSearchText(sub[1], st)) {
-                final ItemFilter f = token.filter(st);
-                if (f != null) tokens.add(f);
+                final Plan p = token.plan(st);
+                if (p != null) tokens.add(p);
             }
 
-            if (tokens.size() == 1) alternatives.add(tokens.get(0));
-            else if (!tokens.isEmpty()) alternatives.add(ItemFilter.all(tokens));
+            if (!tokens.isEmpty()) alternatives.add(combinePlans(tokens, false));
         }
 
-        if (alternatives.isEmpty()) return ItemFilter.EVERYTHING;
-        return alternatives.size() == 1 ? alternatives.get(0) : ItemFilter.any(alternatives);
+        if (alternatives.isEmpty()) return Plan.EVERYTHING;
+        return combinePlans(alternatives, true);
     }
 
     /** NEI's {@code splitSearchText}, the space modes included. */
@@ -607,16 +858,16 @@ public final class SearchParser {
     private static final Pattern REGEX_ESCAPED_SPACE = Pattern.compile("([^\\\\](?:\\\\\\\\)+)?\\\\ ");
     private static final Pattern ESCAPED_SYMBOL = Pattern.compile("\\\\(.)");
 
-    private ItemFilter buildExpression(String text, Settings st) {
+    private Plan buildExpression(String text, Settings st) {
         // as in NEI, with the Space mode the spaces are part of the text (escaped before the expression is read)
         final String source = st.space() == 1 ? text.replace(" ", "\\ ") : text;
         final ExprParser parser = new ExprParser(lex(source, st));
         final Node root = parser.parse();
-        if (parser.recipe || root == null) return NOTHING; // recipe clauses make it no item search
+        if (parser.recipe || root == null) return Plan.NOTHING; // recipe clauses make it no item search
         return visit(root, st);
     }
 
-    private ItemFilter visit(Node n, Settings st) {
+    private Plan visit(Node n, Settings st) {
         switch (n.kind) {
             case "or" -> {
                 return combine(n, st, true);
@@ -625,54 +876,53 @@ public final class SearchParser {
                 return combine(n, st, false);
             }
             case "not" -> {
-                return ItemFilter.not(visit(n.kids.get(0), st));
+                return new Plan(ItemFilter.not(visit(n.kids.get(0), st).filter()), SearchIndex.All.INSTANCE);
             }
             case "prefixed" -> {
                 final Provider provider = providerFor(n.prefix, st);
-                final Predicate<String> m = tokenMatcher(n.kids.get(0), st);
-                if (provider == null || m == null) return NOTHING;
-                return provider.make().apply(m);
+                final Compiled m = tokenCompiled(n.kids.get(0), st);
+                if (provider == null || m == null) return Plan.NOTHING;
+                return new Plan(provider.make().apply(m.predicate()), indexExpr(provider, m));
             }
             case "plain", "regex", "quoted" -> {
-                final Predicate<String> m = tokenMatcher(n, st);
-                if (m == null) return NOTHING;
-                final List<ItemFilter> filters = new ArrayList<>();
-                filters.add(NAME.make().apply(m));
-                for (Provider p : PREFIXED) if (p.mode(st) == ALWAYS) filters.add(p.make().apply(m));
-                return filters.size() == 1 ? filters.get(0) : ItemFilter.any(filters);
+                final Compiled m = tokenCompiled(n, st);
+                if (m == null) return Plan.NOTHING;
+                final List<Plan> plans = new ArrayList<>();
+                plans.add(namePlan(n.kind.equals("regex") ? "" : n.text, m, st));
+                for (Provider p : PREFIXED) {
+                    if (p.mode(st) == ALWAYS) plans.add(new Plan(p.make().apply(m.predicate()), indexExpr(p, m)));
+                }
+                return combinePlans(plans, true);
             }
             default -> {
-                return NOTHING;
+                return Plan.NOTHING;
             }
         }
     }
 
-    private ItemFilter combine(Node n, Settings st, boolean any) {
-        final List<ItemFilter> filters = new ArrayList<>();
-        for (Node kid : n.kids) filters.add(visit(kid, st));
-        if (filters.isEmpty()) return NOTHING;
-        if (filters.size() == 1) return filters.get(0);
-        return any ? ItemFilter.any(filters) : ItemFilter.all(filters);
+    private Plan combine(Node n, Settings st, boolean any) {
+        final List<Plan> plans = new ArrayList<>(n.kids.size());
+        for (Node kid : n.kids) plans.add(visit(kid, st));
+        return combinePlans(plans, any);
     }
 
     /** The test of a token: plain and quoted text match as written, regex content as a regular expression (nothing if invalid). */
-    private static Predicate<String> tokenMatcher(Node n, Settings st) {
+    private static Compiled tokenCompiled(Node n, Settings st) {
         if (n.text == null || n.text.isEmpty()) return null;
         switch (n.kind) {
             case "plain" -> {
                 final String literal = ESCAPED_SYMBOL.matcher(n.text).replaceAll("$1");
-                return s -> s.contains(literal);
+                return plainCompiled(literal);
             }
             case "quoted" -> {
                 String literal = n.text.replace("\\\"", "\"");
                 if (st.space() == 1) literal = literal.replace("\\ ", " ");
-                final String l = literal;
-                return s -> s.contains(l);
+                return plainCompiled(literal);
             }
             case "regex" -> {
                 String pattern = n.text;
                 if (st.space() == 1) pattern = REGEX_ESCAPED_SPACE.matcher(pattern).replaceAll("$1 ");
-                return regex(pattern, false);
+                return regexCompiled(pattern, false);
             }
             default -> {
                 return null;

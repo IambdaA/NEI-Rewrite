@@ -77,6 +77,6 @@ public final class Tooltips {
         final List<Component> carried = CarrierRenderer.tooltip(stack); // a bee, a chemical ...: JEI's own lines
         if (carried != null) return carried;
         final Minecraft mc = Minecraft.getInstance();
-        return stack.getTooltipLines(mc.player, flag(advanced));
+        return offThread(() -> stack.getTooltipLines(mc.player, flag(advanced)));
     }
 }

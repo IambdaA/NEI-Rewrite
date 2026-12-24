@@ -215,7 +215,7 @@ final class FastTransfer {
     static int dropHeld(AbstractContainerMenu menu) {
         final ItemStack held = menu.getCarried();
         if (held.isEmpty()) return -1;
-        for (int i = Math.max(0, menu.slots.size() - 36); i < menu.slots.size(); i++) {
+        for (int i : ContainerPull.playerSlots(menu)) {
             final Slot slot = menu.slots.get(i);
             if (slot.hasItem() || !slot.mayPlace(held)) continue;
             click(menu, i, 0);

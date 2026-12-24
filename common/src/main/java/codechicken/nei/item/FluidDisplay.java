@@ -21,6 +21,8 @@ public final class FluidDisplay {
     private static final Map<Fluid, Item> ITEMS = new HashMap<>();
     /** The id each display item was registered under: kept here so nothing depends on the item registry still holding it. */
     private static final Map<Item, String> IDS = new HashMap<>();
+    /** Cached registry id strings for plain items (BuiltInRegistries.ITEM.getKey(item).toString() allocates every call). */
+    private static final Map<Item, String> ITEM_ID_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
     /**
      * What tells stacks of one item apart ("subtype identity"), as text; "" for a plain stack. Set by the JEI bridge from
@@ -98,7 +100,9 @@ public final class FluidDisplay {
         if (sub.isEmpty()) return plain;
         final String id = plain + MARK + java.util.Base64.getUrlEncoder().withoutPadding()
                 .encodeToString(sub.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-        KNOWN.putIfAbsent(id, Stacks.withCount(stack, 1));
+        if (!KNOWN.containsKey(id)) {
+            KNOWN.putIfAbsent(id, Stacks.withCount(stack, 1));
+        }
         return id;
     }
 
@@ -121,19 +125,26 @@ public final class FluidDisplay {
     public static int itemFluidAmount(ItemStack stack) {
         if (stack.isEmpty() || !stack.hasTag() || subtypeOf(stack).isEmpty()) return 0;
         if (!namedLikeFluid(stack)) return 0; // a pack, barrel or tank of a fluid is an item, only the fluid itself counts in mB
-        final int amount = TOOLTIP_AMOUNTS.computeIfAbsent(stack.getTag().copy(), k -> {
-            try {
-                for (var line : codechicken.nei.client.Tooltips.offThread(() -> codechicken.nei.client.Tooltips.plainLines(stack))) {
-                    final var m = MB.matcher(line.getString());
-                    if (m.find()) return Integer.parseInt(m.group(1).replace(",", ""));
-                }
-            } catch (RuntimeException e) {
-                // a broken tooltip of a mod: no amount
-            }
-            return 0;
-        });
+        final net.minecraft.nbt.CompoundTag tag = stack.getTag();
+        Integer cached = TOOLTIP_AMOUNTS.get(tag);
+        if (cached == null) {
+            cached = TOOLTIP_AMOUNTS.computeIfAbsent(tag.copy(), k -> readTooltipAmount(stack));
+        }
+        final int amount = cached;
         if (amount > 0) AMOUNT_IDS.add(idOf(stack));
         return amount;
+    }
+
+    private static int readTooltipAmount(ItemStack stack) {
+        try {
+            for (var line : codechicken.nei.client.Tooltips.offThread(() -> codechicken.nei.client.Tooltips.plainLines(stack))) {
+                final var m = MB.matcher(line.getString());
+                if (m.find()) return Integer.parseInt(m.group(1).replace(",", ""));
+            }
+        } catch (RuntimeException e) {
+            // a broken tooltip of a mod: no amount
+        }
+        return 0;
     }
 
     private static volatile java.util.Set<String> fluidNames = java.util.Set.of();
@@ -144,14 +155,19 @@ public final class FluidDisplay {
      * fluid, NTM's "Packaged Natural Gas" or a "Fluid Barrel: ..." only hold one, even though their tooltips say "32000mB".
      */
     public static boolean namedLikeFluid(ItemStack stack) {
-        if (fluidNamesFor != ITEMS.size()) {
-            final java.util.Set<String> names = new java.util.HashSet<>();
-            for (Fluid fluid : ITEMS.keySet()) {
-                final String name = plainName(codechicken.nei.NotEnoughItems.platform().fluidName(fluid));
-                if (name != null && !name.isEmpty()) names.add(name.toLowerCase(java.util.Locale.ROOT));
+        final int size = ITEMS.size();
+        if (fluidNamesFor != size) {
+            synchronized (FluidDisplay.class) {
+                if (fluidNamesFor != size) {
+                    final java.util.Set<String> names = new java.util.HashSet<>(size * 2);
+                    for (Fluid fluid : ITEMS.keySet()) {
+                        final String name = plainName(codechicken.nei.NotEnoughItems.platform().fluidName(fluid));
+                        if (name != null && !name.isEmpty()) names.add(name.toLowerCase(java.util.Locale.ROOT));
+                    }
+                    fluidNames = names;
+                    fluidNamesFor = size;
+                }
             }
-            fluidNames = names;
-            fluidNamesFor = ITEMS.size();
         }
         final String name = plainName(stack.getHoverName());
         return name != null && fluidNames.contains(name.toLowerCase(java.util.Locale.ROOT));
@@ -246,6 +262,7 @@ public final class FluidDisplay {
 
     /** A fluid display stack whose stand-in is itself in the item list (only then the fluid's own entry is left out). */
     public static boolean standInListed(ItemStack stack) {
+        if (REPRESENTED.isEmpty()) return false;
         final Fluid fluid = fluidOf(stack);
         final ItemStack standIn = fluid == null ? null : REPRESENTED.get(fluid);
         return standIn != null && codechicken.nei.ItemList.listed(idOf(standIn));
@@ -325,7 +342,23 @@ public final class FluidDisplay {
      */
     public static String idOf(Item item) {
         final String own = IDS.get(item);
-        return own != null ? own : BuiltInRegistries.ITEM.getKey(item).toString();
+        if (own != null) return own;
+        String cached = ITEM_ID_CACHE.get(item);
+        if (cached == null) {
+            cached = BuiltInRegistries.ITEM.getKey(item).toString();
+            ITEM_ID_CACHE.put(item, cached);
+        }
+        return cached;
+    }
+
+    /** The display item id of a fluid (source fluid for flowing variants), or null if it has no display item. */
+    public static String idOf(Fluid fluid) {
+        if (fluid == null) return null;
+        Item item = ITEMS.get(fluid);
+        if (item == null && fluid instanceof net.minecraft.world.level.material.FlowingFluid flowing) {
+            item = ITEMS.get(flowing.getSource());
+        }
+        return item == null ? null : IDS.get(item);
     }
 
     /** How many display items the item registry still holds (a diagnostic: it should be all of them). */

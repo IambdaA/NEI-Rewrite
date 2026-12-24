@@ -2,20 +2,21 @@ package codechicken.nei.client;
 
 import codechicken.nei.NEIConfig;
 import codechicken.nei.NotEnoughItems;
+import codechicken.nei.Reflect;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.events.GuiEventListener;
 import net.minecraft.client.gui.screens.Screen;
 
 /**
- * Applied Energistics' "sync with JEI" for NEI: while an ME terminal is open, its search field and NEI's item search show
- * the same text, whichever one you type in. AE2's own sync talks to JEI's search, which NEI replaces, so this reads the
- * terminal's text box from the screen's widgets instead (the first {@link EditBox} of a screen of {@code appeng.client.gui.me}).
- * Nothing here refers to AE2's classes, so NEI runs without AE2.
+ * A storage terminal's search field and NEI: AE2's "sync with JEI" done with NEI's item search (the two show the same text,
+ * whichever one you type in), and typing an item's name into the field. Works on AE2's ME terminals, Refined Storage's grids
+ * and Tom's Simple Storage terminals. Their mods' own sync talks to JEI's search, which NEI replaces, so this reads the
+ * terminal's text box from the screen instead. Nothing here refers to their classes, so NEI runs without them.
  */
 final class TerminalSearchSync {
 
-    private static final String TERMINALS = "appeng.client.gui.me.";
+    private static final String AE2 = "appeng.client.gui.me.";
 
     private static Screen tracked;
     private static EditBox terminal;
@@ -25,19 +26,32 @@ final class TerminalSearchSync {
 
     private TerminalSearchSync() {}
 
-    /** Is this an ME terminal screen with a search field? */
+    /** Is this a storage terminal's screen with a search field? */
     static boolean isTerminal(Screen screen) {
-        return screen != null && screen.getClass().getName().startsWith(TERMINALS) && field(screen) != null;
+        return field(screen) != null;
     }
 
     private static EditBox field(Screen screen) {
-        for (GuiEventListener child : screen.children()) if (child instanceof EditBox box) return box;
-        return null;
+        if (screen == null) return null;
+        Object named = null;
+        if (Reflect.is(screen, "com.refinedmods.refinedstorage.screen.grid.GridScreen")) {
+            named = Reflect.call(screen, "getSearchField");
+        } else if (Reflect.is(screen, "com.refinedmods.refinedstorage.common.grid.screen.AbstractGridScreen")
+                || Reflect.is(screen, "com.tom.storagemod.screen.AbstractStorageTerminalScreen")
+                || Reflect.is(screen, "com.tom.storagemod.gui.AbstractStorageTerminalScreen")) {
+            named = Reflect.field(screen, "searchField");
+        } else {
+            for (Class<?> c = screen.getClass(); c != null; c = c.getSuperclass()) { // add-ons extend AE2's screens
+                if (!c.getName().startsWith(AE2)) continue;
+                for (GuiEventListener child : screen.children()) if (child instanceof EditBox box) return box;
+                return null;
+            }
+        }
+        return named instanceof EditBox box ? box : null;
     }
 
     /** Types a name into the terminal's search field (its own text is replaced). Returns false when there is no terminal. */
     static boolean type(Screen screen, String text) {
-        if (screen == null || !screen.getClass().getName().startsWith(TERMINALS)) return false;
         final EditBox box = field(screen);
         if (box == null) return false;
         box.setValue(text);
@@ -45,8 +59,8 @@ final class TerminalSearchSync {
     }
 
     public static void onTick() {
-        final Screen screen = Minecraft.getInstance().screen;
-        if (screen == null || !NEIConfig.SYNC_TERMINAL_SEARCH.get() || !screen.getClass().getName().startsWith(TERMINALS)) {
+        final Screen screen = NEIConfig.SYNC_TERMINAL_SEARCH.get() ? ApiHooks.firstLive(TerminalSearchSync::isTerminal) : null;
+        if (screen == null) {
             tracked = null;
             terminal = null;
             return;
@@ -58,12 +72,7 @@ final class TerminalSearchSync {
             lastNei = null;
         }
         if (terminal == null) {
-            for (GuiEventListener child : screen.children()) {
-                if (child instanceof EditBox box) {
-                    terminal = box;
-                    break;
-                }
-            }
+            terminal = field(screen);
             if (terminal == null) return;
         }
 
@@ -71,7 +80,7 @@ final class TerminalSearchSync {
         if (nei == null) return; // NEI has no search field on this screen
         final String text = terminal.getValue();
 
-        if (lastTerminal == null) { // first sight: text AE2 remembered wins, else NEI's text is kept
+        if (lastTerminal == null) { // first sight: text the terminal remembered wins, else NEI's text is kept
             if (!text.isEmpty() && !text.equals(nei)) {
                 NEIClientEvents.searchFor(text);
                 nei = NEIClientEvents.searchText();

@@ -67,13 +67,20 @@ final class JeiViewer {
             }
         }
 
-        /** These recipes of a category; recipes NEI does not draw from JEI fall back to the focus, then to the whole type. */
+        /** These recipes of a category and no others. When none of them has an item to show, the focus is looked up instead. */
         @Override
         public <T> void showRecipes(IRecipeCategory<T> category, List<T> recipes, List<IFocus<?>> focuses) {
-            final List<RecipeView> views = NEIJeiPlugin.viewsOf(recipes);
-            if (ViewerCalls.showViews(views)) return;
-            if (!focuses.isEmpty()) show(focuses);
-            else showTypes(List.of(category.getRecipeType()));
+            final List<RecipeView> views = NEIJeiPlugin.viewsOf(category, recipes);
+            ItemStack about = ItemStack.EMPTY;
+            boolean uses = false;
+            for (IFocus<?> focus : focuses) {
+                about = asStack(focus.getTypedValue());
+                uses = focus.getRole() != RecipeIngredientRole.OUTPUT;
+                if (!about.isEmpty()) break;
+            }
+            if (!views.isEmpty()) ViewerCalls.showViews(views, about, uses);
+            else if (!focuses.isEmpty()) show(focuses);
+            else NotEnoughItems.LOGGER.info("NEI has none of the {} recipes of {} to show", recipes.size(), category.getRecipeType().getUid());
         }
 
         @Override
@@ -178,20 +185,48 @@ final class JeiViewer {
     }
 
     /**
+     * JEI's "ingredient under the mouse" for any screen ({@code IScreenHelper.getClickableIngredientUnderMouse}, which
+     * mods use for their own keys): finds what NEI's recipe window, crafting tree and panels show there, besides the
+     * container slots JEI finds itself.
+     */
+    static final class UnderMouse implements mezz.jei.api.gui.handlers.IGlobalGuiHandler {
+
+        private final IIngredientManager ingredients;
+
+        UnderMouse(IIngredientManager ingredients) {
+            this.ingredients = ingredients;
+        }
+
+        @Override
+        public Optional<? extends mezz.jei.api.runtime.IClickableIngredient<?>> getClickableIngredientUnderMouse(
+                mezz.jei.api.gui.builder.IClickableIngredientFactory factory, double mouseX, double mouseY) {
+            final ItemStack stack = ViewerCalls.neiHovered();
+            if (stack.isEmpty()) return Optional.empty();
+            // the box is the slot's size around the mouse: JEI only uses it to highlight the ingredient
+            return typed(ingredients, stack).flatMap(t -> clickable(factory, t, (int) mouseX - 8, (int) mouseY - 8));
+        }
+
+        private static <T> Optional<mezz.jei.api.runtime.IClickableIngredient<?>> clickable(
+                mezz.jei.api.gui.builder.IClickableIngredientFactory factory, ITypedIngredient<T> typed, int x, int y) {
+            return factory.createBuilder(typed).buildWithArea(x, y, 16, 16).map(c -> c);
+        }
+    }
+
+    /**
      * Items a mod takes out of JEI's list while the game runs (AE2's debug tools, NTM's hidden items) leave NEI's item
      * panel, and come back when the mod adds them again. What this hid is shown again when the runtime goes away. The
      * work is done on the client thread (where NEI's item list is filtered), whichever thread the mod called JEI on.
      */
     static final class Hider implements IIngredientManager.IIngredientListener {
 
-        private final List<ItemStack> hidden = new ArrayList<>();
+        private final java.util.Set<ItemStack> hidden = net.minecraft.world.item.ItemStackLinkedSet.createTypeAndTagSet();
 
         @Override
         public <V> void onIngredientsAdded(IIngredientHelper<V> helper, Collection<ITypedIngredient<V>> added) {
             final List<ItemStack> stacks = stacks(added);
             if (stacks.isEmpty()) return;
             onClient(() -> {
-                hidden.removeIf(h -> stacks.stream().anyMatch(s -> ItemStack.isSameItemSameTags(h, s)));
+                for (int i = 0, n = stacks.size(); i < n; i++) hidden.remove(stacks.get(i));
                 codechicken.nei.api.API.unhideItems(stacks);
             });
         }
@@ -237,6 +272,22 @@ final class JeiViewer {
         }
         if (codechicken.nei.item.IngredientCarrier.is(stack)) return Optional.ofNullable(IngredientCarriers.typedOf(ingredients, stack));
         return ingredients.createTypedIngredient(VanillaTypes.ITEM_STACK, stack).map(t -> t);
+    }
+
+    /**
+     * The focus JEI's own window gives a page opened with a lookup of this stack: a result for recipes, an ingredient or
+     * a machine for uses. Null when the stack is nothing JEI knows.
+     */
+    static mezz.jei.api.recipe.IFocusGroup focusGroup(IIngredientManager ingredients, ItemStack stack, boolean uses) {
+        if (jeiHelpers == null) return null;
+        final ITypedIngredient<?> typed = typed(ingredients, stack).orElse(null);
+        if (typed == null) return null;
+        final var factory = jeiHelpers.getFocusFactory();
+        final RecipeIngredientRole machine = RecipeIngredientRole.CATALYST;
+        final List<IFocus<?>> focuses = uses
+                ? List.of(factory.createFocus(RecipeIngredientRole.INPUT, typed), factory.createFocus(machine, typed))
+                : List.of(factory.createFocus(RecipeIngredientRole.OUTPUT, typed));
+        return factory.createFocusGroup(focuses);
     }
 
     /** The loader's fluid ingredient (one bucket) for a fluid NEI shows as a display item. */

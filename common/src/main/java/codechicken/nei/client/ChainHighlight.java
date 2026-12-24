@@ -34,7 +34,10 @@ final class ChainHighlight {
         if (ids.isEmpty()) return;
         final int color = NEIConfig.color(NEIConfig.HIGHLIGHT_CHAIN_COLOR);
         final var slots = container.getMenu().slots;
-        for (int i = 0; i < slots.size() - 36; i++) { // the storage's own slots, not the player's inventory
+        final var own = new java.util.BitSet();
+        ContainerPull.playerSlots(container.getMenu()).forEach(own::set);
+        for (int i = 0; i < slots.size(); i++) { // the storage's own slots, not the player's inventory
+            if (own.get(i)) continue;
             final Slot slot = slots.get(i);
             final ItemStack stack = slot.getItem();
             if (stack.isEmpty() || !ids.contains(codechicken.nei.item.FluidDisplay.idOf(stack))) continue;

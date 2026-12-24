@@ -18,6 +18,19 @@ final class KeyInput {
     private KeyInput() {}
 
     public static void onKeyPressed(ScreenEv event) {
+        pressed(event);
+        // The recipe window stands in for the inventory: a key nothing took must not reach its hidden slots (Q, number
+        // keys). As on NEI's recipe screen, Escape and the inventory key go back to the inventory.
+        final Screen screen = event.getScreen();
+        if (event.isCanceled() || !activeScreen(screen) || overlayFor(screen) == null) return;
+        final InputConstants.Key key = event.getKeyEvent().asKey();
+        if (event.getKeyEvent().key() == GLFW_KEY_ESCAPE || NEIKeys.is(Minecraft.getInstance().options.keyInventory, key)) {
+            overlay = null;
+        }
+        event.setCanceled(true);
+    }
+
+    private static void pressed(ScreenEv event) {
         final Screen screen = event.getScreen();
         if (!activeScreen(screen)) return;
 
@@ -65,6 +78,7 @@ final class KeyInput {
             if (key.key() == GLFW_KEY_ESCAPE || !treeWindow.searchFocused()
                     && NEIKeys.is(Minecraft.getInstance().options.keyInventory, pressed)) {
                 if (overlayFor(screen) != null) overlay = null;
+                else if (key.key() == GLFW_KEY_ESCAPE && treeWindow.closePopup()) return;
                 else tree = null;
                 return;
             }
@@ -77,7 +91,7 @@ final class KeyInput {
             if (AutoFocus.active()) {
                 if (overlayFor(screen) != null || screen.getFocused() instanceof EditBox box && box.isFocused()) {
                     AutoFocus.cancel();
-                } else if (searchBox != null && AutoFocus.onKey(key.key(), HotkeyHelp.isCtrlDown(), HotkeyHelp.isAltDown(),
+                } else if (searchBox != null && PanelLayout.searchVisible && AutoFocus.onKey(key.key(), HotkeyHelp.isCtrlDown(), HotkeyHelp.isAltDown(),
                         NEIKeys.is(Minecraft.getInstance().options.keyInventory, pressed)) == AutoFocus.Key.TYPE) {
                     // NEI's autofocus: the first typing key goes to the search field, not to the inventory (E, number keys)
                     searchBox.setFocused(true);
@@ -114,11 +128,21 @@ final class KeyInput {
             }
 
             // Any other text box (e.g. the creative inventory's own search) keeps its keys.
-            if (screen.getFocused() instanceof EditBox) return;
+            if (overlayFor(screen) == null && screen.getFocused() instanceof EditBox) return;
+        }
+
+        // a recipe's own input handler (JEI's addInputHandler) gets the keys pressed over it before NEI, except the two that
+        // close the window: GregTech's recipes are screens of their own (LDLib) and close the player's inventory on them
+        final RecipeOverlay recipes = overlayFor(screen);
+        if (recipes != null && key.key() != GLFW_KEY_ESCAPE && !NEIKeys.is(Minecraft.getInstance().options.keyInventory, pressed)
+                && recipes.recipeKey(lastMouseX, lastMouseY,
+                new codechicken.nei.recipe.RecipeView.Drawn.Input(pressed, key.modifiers(), null))) {
+            event.setCanceled(true);
+            return;
         }
 
         // NEI's gui.search: the key (without modifiers; Shift + F is the favorite key) focuses the search field
-        if (treeWindow == null && searchBox != null && active(screen) && !HotkeyHelp.isShiftDown()
+        if (treeWindow == null && searchBox != null && PanelLayout.searchVisible && active(screen) && !HotkeyHelp.isShiftDown()
                 && !HotkeyHelp.isCtrlDown() && NEIKeys.is(NEIKeys.FOCUS_SEARCH, pressed)) {
             searchBox.setFocused(true);
             skipChar = true; // the "f" that follows must not be typed into the field
@@ -127,13 +151,29 @@ final class KeyInput {
         }
 
         // NEI's Shift + drop key over a slot: throw every stack of that kind in the zone (see FastTransfer)
-        if (treeWindow == null && HotkeyHelp.isShiftDown() && NEIKeys.is(Minecraft.getInstance().options.keyDrop, pressed)
+        if (treeWindow == null && overlayFor(screen) == null && HotkeyHelp.isShiftDown()
+                && NEIKeys.is(Minecraft.getInstance().options.keyDrop, pressed)
                 && FastTransfer.shiftDrop((AbstractContainerScreen<?>) screen)) {
             event.setCanceled(true);
             return;
         }
 
         KeyHotkeys.handle(event, screen, key, pressed, treeWindow);
+    }
+
+    /** Whether the next key would be typed into one of NEI's text fields. In the order {@link #onCharTyped} asks them. */
+    static boolean typing(Screen screen) {
+        if (!active(screen)) return false;
+        final ModalWindow modalWindow = presetsFor(screen);
+        if (modalWindow != null) return modalWindow.typingBox() != null;
+        final RecipeOverlay recipes = overlayFor(screen);
+        if (recipes != null && recipes.searchFocused()) return true;
+        final CraftingTreeOverlay treeWindow = treeFor(screen);
+        if (treeWindow != null) return treeWindow.searchFocused();
+        if (QUANTITY.focused()) return true;
+        if (searchBox == null) return false;
+        return searchBox.isFocused() || PanelLayout.searchVisible && AutoFocus.active() && recipes == null
+                && !(screen.getFocused() instanceof EditBox box && box.isFocused());
     }
 
     public static void onKeyReleased(ScreenEv event) {
@@ -143,6 +183,12 @@ final class KeyInput {
     }
 
     public static void onCharTyped(ScreenEv event) {
+        typed(event);
+        // nor is anything typed into a text box of the inventory the recipe window hides
+        if (!event.isCanceled() && active(event.getScreen()) && overlayFor(event.getScreen()) != null) event.setCanceled(true);
+    }
+
+    private static void typed(ScreenEv event) {
         if (!active(event.getScreen())) return;
         if (skipChar) {
             skipChar = false;

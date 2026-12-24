@@ -23,6 +23,15 @@ public interface IBookmarkContainerHandler {
         return stacks;
     }
 
+    /**
+     * Whether the items go to the player's inventory, so that NEI pulls nothing without a free slot there and never more
+     * than the free slots hold. Return false when they go somewhere else: the handler then gets the full amounts and checks
+     * the room itself.
+     */
+    default boolean needsInventoryRoom(AbstractContainerScreen<?> screen) {
+        return true;
+    }
+
     /** Moves these stacks (item and wanted count) from the container to the player's inventory. */
     void pullBookmarkItemsFromContainer(AbstractContainerScreen<?> screen, List<ItemStack> wanted);
 }

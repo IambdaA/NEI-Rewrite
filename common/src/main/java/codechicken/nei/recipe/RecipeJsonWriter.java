@@ -31,8 +31,9 @@ import net.minecraft.world.item.ItemStack;
  * {@code results}. A slot is {@code name} (the item's registry id), {@code Count}, {@code components} (the stack's NBT
  * tag as SNBT text, when it has one; 1.20.1 has no data components), and {@code anyOf} (every accepted stack, without
  * Count) when the slot takes more than one. An ingredient of a crafting grid has {@code returns} (its crafting remainder)
- * when the item leaves one. A fluid also has {@code fluid} (its id) and {@code amount} (millibuckets). Chances are not
- * written: the recipe view keeps none.
+ * when the item leaves one. A fluid also has {@code fluid} (its id) and {@code amount} (millibuckets). A result that drops
+ * only sometimes has {@code chance} (a fraction, null when unknown); an input a craft does not use up has
+ * {@code notConsumed}, and one that leaves something behind has {@code leaves}.
  */
 public final class RecipeJsonWriter {
 
@@ -139,8 +140,19 @@ public final class RecipeJsonWriter {
         final JsonArray ingredients = new JsonArray();
         final JsonArray results = new JsonArray();
         for (SlotView slot : view.slots()) {
-            if (slot.output()) results.add(slotJson(slot.options(), false));
-            else ingredients.add(slotJson(slot.options(), grid));
+            final JsonObject one = slotJson(slot.options(), !slot.output() && grid);
+            if (slot.output()) {
+                // a result that drops only sometimes: its chance (null in the file when the recipe's mod does not say how often)
+                if (slot.chanced()) {
+                    if (slot.chanceKnown()) one.addProperty("chance", slot.chance());
+                    else one.add("chance", com.google.gson.JsonNull.INSTANCE);
+                }
+                results.add(one);
+            } else {
+                if (!slot.consumed()) one.addProperty("notConsumed", true);
+                if (!slot.remainder().isEmpty()) one.add("leaves", stackJson(slot.remainder(), true));
+                ingredients.add(one);
+            }
         }
         final JsonObject json = new JsonObject();
         json.addProperty("handler", view.title());

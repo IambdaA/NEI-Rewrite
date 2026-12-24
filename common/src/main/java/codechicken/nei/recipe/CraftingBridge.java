@@ -6,7 +6,8 @@ import net.minecraft.world.inventory.AbstractContainerMenu;
 
 /**
  * Lets NEI's own crafting recipes (vanilla crafting, read from the synced recipes) be placed by a mod's crafting screen
- * (an AE2 crafting terminal, a backpack's crafting upgrade ...) through JEI's recipe transfer handlers. The JEI bridge
+ * (an AE2 crafting terminal, a backpack's crafting upgrade ...) through JEI's recipe transfer handlers. It also reads
+ * where a menu's crafting grid is from what its mod registered with JEI. The JEI bridge
  * ({@code jei.NEIJeiPlugin}) registers the provider while JEI runs; without JEI there is none and only the vanilla
  * crafting table and the 2 x 2 inventory grid work ({@code client.RecipeTransfer}).
  */
@@ -20,6 +21,25 @@ public final class CraftingBridge {
 
         /** Places the recipe; returns null on success, else a message for the player. */
         String transfer(AbstractContainerMenu menu, Player player, RecipeView view, boolean max);
+
+        /** The grid of a menu whose mod registered it with JEI, or null. */
+        Grid grid(AbstractContainerMenu menu);
+    }
+
+    /**
+     * A menu's crafting grid, as indexes into {@code menu.slots}.
+     *
+     * @param result the result slot, or -1 when it is not known
+     * @param cells  the grid's cells, row by row
+     */
+    public record Grid(int result, int width, int height, int[] cells) {
+
+        /** A grid whose cells follow each other from {@code first}. */
+        public static Grid rows(int result, int first, int width, int height) {
+            final int[] cells = new int[width * height];
+            for (int i = 0; i < cells.length; i++) cells[i] = first + i;
+            return new Grid(result, width, height, cells);
+        }
     }
 
     private static volatile Provider provider;
@@ -49,6 +69,12 @@ public final class CraftingBridge {
 
     public static void clear(Provider p) {
         if (provider == p) provider = null;
+    }
+
+    /** The grid JEI knows for this menu, or null. */
+    public static Grid grid(AbstractContainerMenu menu) {
+        final Provider p = provider;
+        return p == null ? null : p.grid(menu);
     }
 
     public static RecipeView.Drawn.Transfer state(AbstractContainerMenu menu, RecipeView view) {

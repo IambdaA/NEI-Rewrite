@@ -8,7 +8,10 @@ import java.util.Map;
 
 import org.joml.Matrix4f;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
 import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.blaze3d.vertex.VertexBuffer;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 
 import codechicken.nei.NEIConfig;
@@ -56,8 +59,8 @@ final class MobOverlay {
     private static final int RED = 0xFFFF0000;
     private static final int YELLOW = 0xFFFFFF00;
 
-    /** One spawn spot: its block, the level height of its top (a snow layer lifts it) and which colour. */
-    private record Cell(int bx, int by, int bz, double y, boolean night) {
+    /** One spawn spot: its block, the level height of its top (a snow layer lifts it), colour, and Connected-style edge mask (1=W, 2=E, 4=N, 8=S). */
+    private record Cell(int bx, int by, int bz, double y, boolean night, byte edges) {
 
         double x() {
             return bx;
@@ -77,6 +80,13 @@ final class MobOverlay {
     /** The blocks of {@link #CELLS} by position, true where mobs spawn only at night: the Connected style looks up neighbours here. */
     private static final Map<Long, Boolean> BY_POS = new HashMap<>();
     private static long builtAt = -1000L;
+    private static int cellsVersion;
+    private static VertexBuffer mobVbo;
+    private static RenderType mobVboType;
+    private static int mobVboVersion = -1;
+    private static int mobVboStyle = -1;
+    private static int mobVboOx, mobVboOy, mobVboOz;
+    private static boolean mobVboDisabled;
     // a scan in progress: it fills scanOut a few columns per tick, and replaces CELLS when it is done
     private static int scanIndex = -1;
     private static int scanReach, scanVert;
@@ -146,6 +156,13 @@ final class MobOverlay {
     private static void clear() {
         CELLS.clear();
         BY_POS.clear();
+        cellsVersion++;
+        if (mobVbo != null) {
+            mobVbo.close();
+            mobVbo = null;
+            mobVboType = null;
+        }
+        mobVboVersion = -1;
         scanIndex = -1;
         scanOut = null;
         scanCenter = null;
@@ -175,44 +192,122 @@ final class MobOverlay {
             } else {
                 sink.quad(x, z, x + 1, z + 1, c.y(), withAlpha(rgb, TINT_ALPHA));
                 final int mark = withAlpha(rgb, MARK_ALPHA);
-                final Boolean mode = c.night();
-                // an outline strip along each side where the next block is not part of the same area
-                if (!mode.equals(BY_POS.get(key(c.bx() - 1, c.by(), c.bz())))) sink.quad(x, z, x + OUTLINE, z + 1, c.y(), mark);
-                if (!mode.equals(BY_POS.get(key(c.bx() + 1, c.by(), c.bz())))) sink.quad(x + 1 - OUTLINE, z, x + 1, z + 1, c.y(), mark);
-                if (!mode.equals(BY_POS.get(key(c.bx(), c.by(), c.bz() - 1)))) sink.quad(x, z, x + 1, z + OUTLINE, c.y(), mark);
-                if (!mode.equals(BY_POS.get(key(c.bx(), c.by(), c.bz() + 1)))) sink.quad(x, z + 1 - OUTLINE, x + 1, z + 1, c.y(), mark);
+                final byte edges = c.edges();
+                // an outline strip along each side where the next block is not part of the same area (precomputed at scan end)
+                if ((edges & 1) != 0) sink.quad(x, z, x + OUTLINE, z + 1, c.y(), mark);
+                if ((edges & 2) != 0) sink.quad(x + 1 - OUTLINE, z, x + 1, z + 1, c.y(), mark);
+                if ((edges & 4) != 0) sink.quad(x, z, x + 1, z + OUTLINE, c.y(), mark);
+                if ((edges & 8) != 0) sink.quad(x, z + 1 - OUTLINE, x + 1, z + 1, c.y(), mark);
             }
         }
     }
 
     /**
      * Draws the marks. {@code pose} is the level's pose (rotated by the camera, not moved); {@code camera} the camera's
-     * position in the world.
+     * position in the world. Cached in a static VBO rebuilt only when the 10-tick scan or style changes.
      */
     static void renderWorld(PoseStack pose, Vec3 camera) {
         if (!on || CELLS.isEmpty()) return;
+        final int style = NEIConfig.MOB_STYLE.getAsInt();
+        if (!mobVboDisabled) {
+            if (mobVbo == null || mobVboVersion != cellsVersion || mobVboStyle != style) {
+                bakeVbo(style);
+            }
+            if (mobVbo != null && mobVboType != null) {
+                final Matrix4f mv = new Matrix4f(RenderSystem.getModelViewMatrix())
+                        .mul(pose.last().pose())
+                        .translate((float) (mobVboOx - camera.x), (float) (mobVboOy - camera.y), (float) (mobVboOz - camera.z));
+                final Matrix4f proj = RenderSystem.getProjectionMatrix();
+                mobVboType.setupRenderState();
+                try {
+                    final var shader = RenderSystem.getShader();
+                    if (shader != null) {
+                        mobVbo.bind();
+                        mobVbo.drawWithShader(mv, proj, shader);
+                        VertexBuffer.unbind();
+                    }
+                } finally {
+                    mobVboType.clearRenderState();
+                }
+                return;
+            }
+        }
         final var buffers = Minecraft.getInstance().renderBuffers().bufferSource();
         final PoseStack.Pose last = pose.last();
         final Matrix4f matrix = last.pose();
-        draw(new Sink() {
-            @Override
-            public void line(double x1, double y1, double z1, double x2, double y2, double z2, int argb) {
-                MobOverlay.line(buffers.getBuffer(RenderType.lines()), last, matrix, x1 - camera.x, y1 - camera.y, z1 - camera.z, x2 - camera.x, y2 - camera.y, z2 - camera.z, argb);
-            }
+        final RenderType type = style == 0 ? RenderType.lines() : RenderType.debugQuads();
+        final VertexConsumer vc = buffers.getBuffer(type);
+        emitInto(vc, last, matrix, camera.x, camera.y, camera.z, style);
+        buffers.endBatch(type);
+    }
 
-            @Override
-            public void quad(double x0, double z0, double x1, double z1, double y, int argb) {
-                final float ax = (float) (x0 - camera.x), bx = (float) (x1 - camera.x), cy = (float) (y - camera.y);
-                final float az = (float) (z0 - camera.z), bz = (float) (z1 - camera.z);
-                final VertexConsumer quads = buffers.getBuffer(RenderType.debugQuads()); // asked each time: a buffer is ended when another type is asked for
-                vertex(quads, matrix, ax, cy, az, argb);
-                vertex(quads, matrix, ax, cy, bz, argb);
-                vertex(quads, matrix, bx, cy, bz, argb);
-                vertex(quads, matrix, bx, cy, az, argb);
+    private static void bakeVbo(int style) {
+        if (mobVbo != null) {
+            mobVbo.close();
+            mobVbo = null;
+            mobVboType = null;
+        }
+        final Cell first = CELLS.get(0);
+        mobVboOx = first.bx();
+        mobVboOy = first.by();
+        mobVboOz = first.bz();
+        final RenderType type = style == 0 ? RenderType.lines() : RenderType.debugQuads();
+        final PoseStack id = new PoseStack();
+        final PoseStack.Pose last = id.last();
+        final Matrix4f matrix = last.pose();
+        try {
+            final BufferBuilder bb = new BufferBuilder(Math.max(256, CELLS.size() * 256));
+            bb.begin(type.mode(), type.format());
+            emitInto(bb, last, matrix, mobVboOx, mobVboOy, mobVboOz, style);
+            final BufferBuilder.RenderedBuffer rb = bb.endOrDiscardIfEmpty();
+            if (rb == null) return;
+            final VertexBuffer vbo = new VertexBuffer(VertexBuffer.Usage.STATIC);
+            vbo.bind();
+            vbo.upload(rb);
+            VertexBuffer.unbind();
+            mobVbo = vbo;
+            mobVboType = type;
+            mobVboVersion = cellsVersion;
+            mobVboStyle = style;
+        } catch (RuntimeException e) {
+            mobVboDisabled = true;
+            NotEnoughItems.LOGGER.warn("NEI mob overlay VBO disabled, falling back to live rendering: {}", e.toString());
+        }
+    }
+
+    private static void emitInto(VertexConsumer vc, PoseStack.Pose last, Matrix4f matrix,
+            double ox, double oy, double oz, int style) {
+        for (int i = 0, n = CELLS.size(); i < n; i++) {
+            final Cell c = CELLS.get(i);
+            final int rgb = c.night() ? YELLOW : RED;
+            final double x = c.x();
+            final double z = c.z();
+            if (style == 0) {
+                line(vc, last, matrix, x - ox, c.y() - oy, z - oz, x + 1 - ox, c.y() - oy, z + 1 - oz, rgb);
+                line(vc, last, matrix, x + 1 - ox, c.y() - oy, z - oz, x - ox, c.y() - oy, z + 1 - oz, rgb);
+            } else if (style == 2) {
+                emitQuad(vc, matrix, x + 0.5 - SQUARE_HALF - ox, z + 0.5 - SQUARE_HALF - oz,
+                        x + 0.5 + SQUARE_HALF - ox, z + 0.5 + SQUARE_HALF - oz, c.y() - oy, withAlpha(rgb, MARK_ALPHA));
+            } else {
+                final double y = c.y() - oy;
+                emitQuad(vc, matrix, x - ox, z - oz, x + 1 - ox, z + 1 - oz, y, withAlpha(rgb, TINT_ALPHA));
+                final int mark = withAlpha(rgb, MARK_ALPHA);
+                final byte edges = c.edges();
+                if ((edges & 1) != 0) emitQuad(vc, matrix, x - ox, z - oz, x + OUTLINE - ox, z + 1 - oz, y, mark);
+                if ((edges & 2) != 0) emitQuad(vc, matrix, x + 1 - OUTLINE - ox, z - oz, x + 1 - ox, z + 1 - oz, y, mark);
+                if ((edges & 4) != 0) emitQuad(vc, matrix, x - ox, z - oz, x + 1 - ox, z + OUTLINE - oz, y, mark);
+                if ((edges & 8) != 0) emitQuad(vc, matrix, x - ox, z + 1 - OUTLINE - oz, x + 1 - ox, z + 1 - oz, y, mark);
             }
-        });
-        buffers.endBatch(RenderType.lines());
-        buffers.endBatch(RenderType.debugQuads());
+        }
+    }
+
+    private static void emitQuad(VertexConsumer vc, Matrix4f matrix, double x0, double z0, double x1, double z1, double y, int argb) {
+        final float ax = (float) x0, bx = (float) x1, cy = (float) y;
+        final float az = (float) z0, bz = (float) z1;
+        vertex(vc, matrix, ax, cy, az, argb);
+        vertex(vc, matrix, ax, cy, bz, argb);
+        vertex(vc, matrix, bx, cy, bz, argb);
+        vertex(vc, matrix, bx, cy, az, argb);
     }
 
     private static void vertex(VertexConsumer out, Matrix4f matrix, float x, float y, float z, int argb) {
@@ -265,13 +360,27 @@ final class MobOverlay {
                 pos.set(x, y, z);
                 final int mode = spawnMode(level, pos, blockLimit);
                 if (mode == 0) continue;
-                scanOut.add(new Cell(x, y, z, y + yOffset(level, pos), mode == 1));
+                scanOut.add(new Cell(x, y, z, y + yOffset(level, pos), mode == 1, (byte) 0));
             }
         }
-        if (scanIndex >= side * side) { // done: show it
-            CELLS = scanOut;
+        if (scanIndex >= side * side) { // done: precompute Connected-style neighbour edges once, then swap
             BY_POS.clear();
-            for (Cell c : CELLS) BY_POS.put(key(c.bx(), c.by(), c.bz()), c.night());
+            for (int i = 0, n = scanOut.size(); i < n; i++) {
+                final Cell c = scanOut.get(i);
+                BY_POS.put(key(c.bx(), c.by(), c.bz()), c.night());
+            }
+            for (int i = 0, n = scanOut.size(); i < n; i++) {
+                final Cell c = scanOut.get(i);
+                final Boolean mode = c.night();
+                int edges = 0;
+                if (!mode.equals(BY_POS.get(key(c.bx() - 1, c.by(), c.bz())))) edges |= 1;
+                if (!mode.equals(BY_POS.get(key(c.bx() + 1, c.by(), c.bz())))) edges |= 2;
+                if (!mode.equals(BY_POS.get(key(c.bx(), c.by(), c.bz() - 1)))) edges |= 4;
+                if (!mode.equals(BY_POS.get(key(c.bx(), c.by(), c.bz() + 1)))) edges |= 8;
+                scanOut.set(i, new Cell(c.bx(), c.by(), c.bz(), c.y(), c.night(), (byte) edges));
+            }
+            CELLS = scanOut;
+            cellsVersion++;
             scanOut = null;
             scanIndex = -1;
         }

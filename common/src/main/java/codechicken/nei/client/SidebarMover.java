@@ -116,6 +116,10 @@ final class SidebarMover {
     // The screen's own methods are protected before 1.21 and have other names in each loader's game files.
     private static final String[] REMOVE = { "removeWidget", "m_169411_", "method_37066" };
     private static final String[] ADD = { "addRenderableWidget", "m_142416_", "method_37063" };
+    private static java.lang.reflect.Method removeMethod;
+    private static java.lang.reflect.Method addMethod;
+    private static boolean removeLookedUp;
+    private static boolean addLookedUp;
 
     private static java.lang.reflect.Method screenMethod(String[] names) {
         for (String n : names) {
@@ -131,7 +135,11 @@ final class SidebarMover {
     }
 
     private static boolean detach(Screen screen, AbstractWidget w) {
-        final var m = screenMethod(REMOVE);
+        if (!removeLookedUp) {
+            removeMethod = screenMethod(REMOVE);
+            removeLookedUp = true;
+        }
+        final var m = removeMethod;
         if (m == null) {
             NotEnoughItems.LOGGER.warn("NEI cannot move FTB Library's sidebar buttons: Screen has no removeWidget here");
             return false;
@@ -147,7 +155,11 @@ final class SidebarMover {
     }
 
     private static void attach(Screen screen, AbstractWidget w) {
-        final var m = screenMethod(ADD);
+        if (!addLookedUp) {
+            addMethod = screenMethod(ADD);
+            addLookedUp = true;
+        }
+        final var m = addMethod;
         if (m == null) return;
         try {
             m.invoke(screen, w);
@@ -165,18 +177,24 @@ final class SidebarMover {
             g.pose().translate(dx, dy, 0);
             widget.render(g, mx - dx, my - dy, partial);
             g.pose().popPose();
+            Gfx.layer(g); // clear high Z (e.g. FTB Library's Z=500) so later tooltips and panels aren't depth-culled
         } finally {
             regroup.undo();
         }
     }
 
+    /** Whether the point is on the buttons' new place on this screen. */
+    static boolean over(Screen screen, double mx, double my) {
+        return moved && widget != null && widgetScreen == screen
+                && mx >= target[0] && my >= target[1] && mx < target[0] + target[2] && my < target[1] + target[3];
+    }
+
     /** A click on the buttons' new place goes to the widget; true when it took it. */
     static boolean click(ScreenEv event) {
         final Screen screen = event.getScreen();
-        if (!moved || widget == null || widgetScreen != screen) return false;
         final double mx = event.getMouseX();
         final double my = event.getMouseY();
-        if (mx < target[0] || my < target[1] || mx >= target[0] + target[2] || my >= target[1] + target[3]) return false;
+        if (!over(screen, mx, my)) return false;
         {
             return widget.mouseClicked(mx - dx, my - dy, event.getButton()) || true;
         }
@@ -190,6 +208,14 @@ final class SidebarMover {
     private static final class Regroup {
 
         private static final Regroup NONE = new Regroup(null, null);
+        private static boolean handlesReady;
+        private static Object managerInstance;
+        private static java.lang.reflect.Method managerGetGroups;
+        private static java.lang.reflect.Method buttonVisible;
+        private static Class<?> cachedGroupClass;
+        private static java.lang.reflect.Method groupGetId;
+        private static java.lang.reflect.Method groupGetButtons;
+        private static java.lang.reflect.Constructor<?> groupMake;
         private final List<Object> groups;
         private final List<Object> saved;
 
@@ -201,24 +227,34 @@ final class SidebarMover {
         @SuppressWarnings("unchecked")
         static Regroup apply() {
             try {
-                final Class<?> manager = Class.forName("dev.ftb.mods.ftblibrary.sidebar.SidebarButtonManager");
-                final Object instance = manager.getField("INSTANCE").get(null);
-                final List<Object> groups = (List<Object>) manager.getMethod("getGroups").invoke(instance);
+                if (!handlesReady) {
+                    handlesReady = true;
+                    final Class<?> manager = Class.forName("dev.ftb.mods.ftblibrary.sidebar.SidebarButtonManager");
+                    managerInstance = manager.getField("INSTANCE").get(null);
+                    managerGetGroups = manager.getMethod("getGroups");
+                    buttonVisible = Class.forName("dev.ftb.mods.ftblibrary.sidebar.SidebarButton").getMethod("isActuallyVisible");
+                }
+                if (managerGetGroups == null) return NONE;
+                final List<Object> groups = (List<Object>) managerGetGroups.invoke(managerInstance);
                 if (groups.isEmpty()) return NONE;
                 final List<Object> saved = new java.util.ArrayList<>(groups);
                 final Object first = saved.get(0);
                 final Class<?> groupClass = first.getClass();
-                final var make = groupClass.getConstructor(groupClass.getMethod("getId").getReturnType(), int.class, boolean.class);
-                final var getButtons = groupClass.getMethod("getButtons");
-                final var visible = Class.forName("dev.ftb.mods.ftblibrary.sidebar.SidebarButton").getMethod("isActuallyVisible");
+                if (groupClass != cachedGroupClass) {
+                    groupGetId = groupClass.getMethod("getId");
+                    groupMake = groupClass.getConstructor(groupGetId.getReturnType(), int.class, boolean.class);
+                    groupGetButtons = groupClass.getMethod("getButtons");
+                    cachedGroupClass = groupClass;
+                }
                 final List<Object> shown = new java.util.ArrayList<>();
                 for (Object g : saved) {
-                    for (Object b : (List<Object>) getButtons.invoke(g)) if ((Boolean) visible.invoke(b)) shown.add(b);
+                    for (Object b : (List<Object>) groupGetButtons.invoke(g)) if ((Boolean) buttonVisible.invoke(b)) shown.add(b);
                 }
+                final Object firstId = groupGetId.invoke(first);
                 final List<Object> rows = new java.util.ArrayList<>();
                 for (int i = 0; i < shown.size(); i += 2) {
-                    final Object row = make.newInstance(groupClass.getMethod("getId").invoke(first), rows.size(), true);
-                    final List<Object> in = (List<Object>) getButtons.invoke(row);
+                    final Object row = groupMake.newInstance(firstId, rows.size(), true);
+                    final List<Object> in = (List<Object>) groupGetButtons.invoke(row);
                     in.add(shown.get(i));
                     if (i + 1 < shown.size()) in.add(shown.get(i + 1));
                     rows.add(row);

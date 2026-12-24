@@ -64,6 +64,8 @@ final class ForgeClient {
         // the same for its panels)
         bus.addListener(EventPriority.HIGHEST, (net.minecraftforge.client.event.ContainerScreenEvent.Render.Background e) ->
                 ClientHooks.renderBackground(e.getContainerScreen(), e.getGuiGraphics()));
+        bus.addListener((net.minecraftforge.client.event.ContainerScreenEvent.Render.Foreground e) ->
+                ClientHooks.renderSlots(e.getContainerScreen(), e.getGuiGraphics()));
         // one tooltip, as in NEI: while the Alt hotkey box is up it replaces vanilla's tooltip for the slot (as JEI does for its own)
         bus.addListener(EventPriority.HIGHEST, (net.minecraftforge.client.event.RenderTooltipEvent.Pre e) -> {
             if (ClientHooks.suppressVanillaTooltip()) e.setCanceled(true);

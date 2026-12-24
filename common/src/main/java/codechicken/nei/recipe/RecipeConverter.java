@@ -32,13 +32,69 @@ final class RecipeConverter {
     private static final int OUT_Y = 1;
     private static final int MAX_OPTIONS = 100;
 
+    private record StackKey(Item item, int count, net.minecraft.nbt.CompoundTag tag) {}
+
+    private static volatile Interner<ItemStack> interner;
+
     /** The fuel slot's stacks for the registries they were made for: getFuel() builds its whole map on every call. */
     private static volatile Object fuelsFor;
 
+    /**
+     * What fits the template, base and addition slot of each smithing recipe, kept from one index build to the next: a
+     * recipe that names none of its stacks is tried with every item of the game, seconds of work in a big pack. Index
+     * thread only.
+     */
+    private static final java.util.Map<Recipe<?>, List<List<ItemStack>>> FITTING = new java.util.IdentityHashMap<>();
+    /** The recipe list and the JEI load {@link #FITTING} is for: new recipes or tags always bring a new one of either. */
+    private static java.lang.ref.WeakReference<List<Recipe<?>>> fittingRecipes = new java.lang.ref.WeakReference<>(null);
+    private static int fittingLoad;
+
+    private static void keepFitting(List<Recipe<?>> recipes) {
+        final int load = RecipeSources.loads();
+        if (recipes == fittingRecipes.get() && load == fittingLoad) return;
+        FITTING.clear();
+        fittingRecipes = new java.lang.ref.WeakReference<>(recipes); // only the smithing recipes outlive their world, in FITTING
+        fittingLoad = load;
+    }
+
+    /** Index thread, while JEI loads: finds what fits the smithing recipes, so that the index build has it already. */
+    static void readAhead(List<Recipe<?>> recipes, java.util.function.BooleanSupplier current) {
+        if (!current.getAsBoolean()) return; // it waited behind a build, and what is kept is for newer recipes
+        keepFitting(recipes);
+        for (Recipe<?> recipe : recipes) {
+            if (!current.getAsBoolean()) return; // another world, other recipes, or JEI starts over
+            if (!(recipe instanceof SmithingRecipe smithing)) continue;
+            try {
+                fitting(smithing);
+            } catch (RuntimeException | LinkageError e) {
+                // the index build tries it again and reports it
+            }
+        }
+    }
+
     /** A new index build: the fuels are read again once (a /reload can change them), and the last world's are let go. */
-    static void newBuild() {
+    static void newBuild(List<Recipe<?>> recipes) {
+        keepFitting(recipes);
         fuelsFor = null;
         fuels = List.of();
+        interner = new Interner<>();
+    }
+
+    /** Releases build-scoped interning tables once vanilla recipe conversion finishes. */
+    static void endBuild() {
+        interner = null;
+    }
+
+    private static ItemStack share(ItemStack stack) {
+        final Interner<ItemStack> in = interner;
+        if (in == null || stack.isEmpty()) return stack;
+        final StackKey key = new StackKey(stack.getItem(), stack.getCount(), stack.getTag());
+        return in.value(key, stack::copy);
+    }
+
+    private static List<ItemStack> shareList(List<ItemStack> list) {
+        final Interner<ItemStack> in = interner;
+        return in == null ? list : in.list(list);
     }
     private static volatile List<ItemStack> fuels = List.of();
 
@@ -103,39 +159,61 @@ final class RecipeConverter {
             // them in fields). Trying every item in the game took 13 s in All the Mods 9 Expert, so that is only done for
             // a slot none of them fits.
             fixedTitle = "Smithing";
-            final List<ItemStack> candidates = ingredientStacks(recipe);
-            addMatching(slots, 0, 1, smithing::isTemplateIngredient, candidates);
-            addMatching(slots, 1, 1, smithing::isBaseIngredient, candidates);
-            addMatching(slots, 2, 1, smithing::isAdditionIngredient, candidates);
+            final List<List<ItemStack>> fitting = fitting(smithing);
+            for (int i = 0; i < 3; i++) {
+                final List<ItemStack> options = new ArrayList<>();
+                for (ItemStack stack : fitting.get(i)) options.add(share(stack));
+                if (!options.isEmpty()) slots.add(new SlotView(i, 1, shareList(options), false, true));
+            }
         } else {
             return null;
         }
 
         final ItemStack result = recipe.getResultItem(access);
         if (result == null || result.isEmpty()) return null;
-        slots.add(new SlotView(OUT_X, OUT_Y, List.of(result.copy()), true, true));
+        slots.add(new SlotView(OUT_X, OUT_Y, shareList(List.of(share(result))), true, true));
 
         final ItemStack station = recipe.getToastSymbol();
         // Cooking recipes cover smelting, blasting, smoking and campfires, so they are named by their station.
-        final String stationName = station.isEmpty() ? null : station.getHoverName().getString();
-        final String title = fixedTitle != null ? fixedTitle : stationName != null ? stationName : "Recipe";
+        final String title = fixedTitle != null ? fixedTitle : !station.isEmpty() ? station.getHoverName().getString() : "Recipe";
 
         return new RecipeView(title, station, List.copyOf(slots), info, crafting);
     }
 
-    private static void addMatching(List<SlotView> slots, int gx, int gy, Predicate<ItemStack> fits, List<ItemStack> candidates) {
+    /** The stacks that fit the template, base and addition slot of a smithing recipe. */
+    private static List<List<ItemStack>> fitting(SmithingRecipe smithing) {
+        List<List<ItemStack>> known = FITTING.get(smithing);
+        if (known == null) {
+            final List<ItemStack> candidates = ingredientStacks(smithing);
+            known = List.of(matching(smithing::isTemplateIngredient, candidates), matching(smithing::isBaseIngredient, candidates),
+                    matching(smithing::isAdditionIngredient, candidates));
+            FITTING.put(smithing, known);
+        }
+        return known;
+    }
+
+    private static List<ItemStack> matching(Predicate<ItemStack> fits, List<ItemStack> candidates) {
         final List<ItemStack> options = new ArrayList<>();
         for (ItemStack stack : candidates) {
-            if (fits.test(stack) && options.stream().noneMatch(o -> ItemStack.isSameItemSameTags(o, stack))) options.add(stack.copy());
+            if (fits.test(stack)) {
+                boolean dup = false;
+                for (int i = 0, n = options.size(); i < n; i++) {
+                    if (ItemStack.isSameItemSameTags(options.get(i), stack)) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) options.add(stack);
+            }
             if (options.size() >= MAX_OPTIONS) break;
         }
         if (options.isEmpty()) {
             for (ItemStack stack : everyItem()) {
-                if (fits.test(stack)) options.add(stack.copy());
+                if (fits.test(stack)) options.add(stack);
                 if (options.size() >= MAX_OPTIONS) break;
             }
         }
-        if (!options.isEmpty()) slots.add(new SlotView(gx, gy, options, false, true));
+        return options;
     }
 
     private static final java.util.Map<Class<?>, List<java.lang.reflect.Field>> INGREDIENT_FIELDS = new java.util.concurrent.ConcurrentHashMap<>();
@@ -175,11 +253,11 @@ final class RecipeConverter {
         if (ingredient == null || ingredient.isEmpty()) return false;
         final List<ItemStack> options = new ArrayList<>();
         for (ItemStack stack : ingredient.getItems()) {
-            if (!stack.isEmpty()) options.add(stack);
+            if (!stack.isEmpty()) options.add(share(stack));
             if (options.size() >= MAX_OPTIONS) break;
         }
         if (options.isEmpty()) return false;
-        slots.add(new SlotView(gx, gy, options, output, indexed));
+        slots.add(new SlotView(gx, gy, shareList(options), output, indexed));
         return true;
     }
 }

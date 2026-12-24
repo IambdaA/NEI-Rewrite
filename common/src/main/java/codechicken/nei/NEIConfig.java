@@ -35,10 +35,10 @@ public final class NEIConfig {
     }
 
     /** The language key of what the greyed out button or field of a {@link Kind#STUB} / {@link Kind#STUB_FIELD} option says (NEI's default). */
-    public static final Map<Option, String> STUB_TEXT = new java.util.HashMap<>();
+    public static final Map<Option, String> STUB_TEXT = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** What the button of a {@link Kind#ACTION} row does. */
-    public static final Map<Option, Runnable> ACTIONS = new java.util.HashMap<>();
+    public static final Map<Option, Runnable> ACTIONS = new java.util.concurrent.ConcurrentHashMap<>();
 
     /** Rows that only show when this mod is installed. */
     public static final Map<Option, String> NEEDS_MOD = new java.util.HashMap<>();
@@ -91,7 +91,7 @@ public final class NEIConfig {
 
     /** Section id to the language key of its name, in screen order ({@link #sectionName}). */
     public static final Map<String, String> SECTIONS = new LinkedHashMap<>();
-    public static final List<Option> OPTIONS = new ArrayList<>();
+    public static final List<Option> OPTIONS = new java.util.concurrent.CopyOnWriteArrayList<>(); // mods add dumps while they load
 
     /** The translated name of a section, or {@code fallback} when it has none. */
     public static String sectionName(String id, String fallback) {
@@ -149,6 +149,10 @@ public final class NEIConfig {
             .comment("NEI's inventory.gamemodes: the gamemodes the gamemode button cycles through besides survival (creative, creative+, adventure), comma separated. Changed in Inventory > Gamemodes.")
             .define("gamemodes", "creative, creative+, adventure");
 
+    public static final Cfg.BooleanValue LOAD_LIST_BEFORE_WORLD = BUILDER
+            .comment("Make the item list while the world loads, so the item panel is ready the moment you join. The world takes longer to open, a lot longer in a big pack. Off: the list is made in small parts in the first seconds after you join.")
+            .define("loadListBeforeWorld", false);
+
     public static final Cfg.BooleanValue SHOW_HOTKEYS = BUILDER
             .comment("NEI's inventory.showHotkeys: holding Alt over an item shows the list of its hotkeys.")
             .define("showHotkeys", true);
@@ -204,19 +208,15 @@ public final class NEIConfig {
             .comment("Show what you can craft from your inventory (crafting table and inventory grid recipes).")
             .define("craftablesPanel", false);
 
-    /** 0 Off, 1 Icon, 2 Highlight. NEI's {@code inventory.guirecipe.itemPresenceOverlay} (NEI's default is 1). */
+    /** 0 Off, 1 Icon, 2 Highlight, 3 JEI. NEI's {@code inventory.guirecipe.itemPresenceOverlay}; 1 is NEI's default, 3 is ours. */
     public static final Cfg.IntValue PRESENCE_OVERLAY = BUILDER
-            .comment("Ingredients on the \"+\" button's recipe while the mouse is on it: 0 Off, 1 Icon (a cross / tick in the corner of the slot), 2 Highlight (red / green slot). NEI's own default is Icon.")
-            .defineInRange("itemPresenceOverlay", 2, 0, 2);
+            .comment("Ingredients on the \"+\" button's recipe while the mouse is on it: 0 Off, 1 Icon (a cross / tick in the corner of the slot), 2 Highlight (red / green slot), 3 JEI (missing slots red, as in JEI).")
+            .defineInRange("itemPresenceOverlay", 1, 0, 3);
 
     /** 0 top left, 1 top right, 2 bottom left, 3 bottom right, 4 centre. GTNH's {@code inventory.guirecipe.itemPresenceIconPosition}. */
     public static final Cfg.IntValue PRESENCE_ICON_POSITION = BUILDER
             .comment("Where the Icon form of the item overlay puts its tick or cross in the slot: 0 top left, 1 top right, 2 bottom left, 3 bottom right, 4 centre.")
             .defineInRange("itemPresenceIconPosition", 3, 0, 4);
-
-    public static final Cfg.BooleanValue RECIPE_GHOST = BUILDER
-            .comment("While the mouse is on a crafting recipe's \"+\", draw the ingredients faded over the open screen's crafting grid. The recipe window covers that grid, so this is off by default.")
-            .define("recipeGhostItems", false);
 
     public static final Cfg.BooleanValue FLUID_MB_ONLY = BUILDER
             .comment("Show fluid amounts always in millibuckets (2500mB) instead of buckets from 1000 on (2.5B). Off by default.")
@@ -348,8 +348,12 @@ public final class NEIConfig {
             .comment("Put quotes around an item name with spaces when it is sent to the search (Shift + click on an item of the Subsets menu).")
             .define("quoteDropItemName", true);
 
+    public static final Cfg.IntValue SEARCH_PINYIN = BUILDER
+            .comment("Find Chinese item names by typing pinyin without tones, whole or first letters only: 0 Auto (when the game's language is Chinese), 1 Yes, 2 No.")
+            .defineInRange("pinyin", 0, 0, 2);
+
     public static final Cfg.BooleanValue SYNC_TERMINAL_SEARCH = BUILDER
-            .comment("Keep the item search and the search field of an Applied Energistics terminal the same (AE2's \"sync with JEI\", done with NEI's search).")
+            .comment("Keep the item search and the search field of a storage terminal (AE2, Refined Storage, Tom's Simple Storage) the same, as AE2's \"sync with JEI\" does.")
             .define("syncTerminalSearch", true);
 
     static {
@@ -465,6 +469,20 @@ public final class NEIConfig {
             .comment("NEI's inventory.bookmarks.craftingTreeZoomWithoutModifier: zoom the crafting tree with the mouse wheel without holding Ctrl.")
             .define("craftingTreeZoomWithoutModifier", false);
 
+    // What the crafting tree's toolbar was left at; every tree opens with it. No rows in the options: the toolbar sets them.
+    public static final Cfg.BooleanValue TREE_INVENTORY_SNAPSHOT = BUILDER
+            .comment("NEI's craftingTree.useInventorySnapshot: the crafting tree counts what the player has. Its toolbar button sets this.")
+            .define("craftingTreeUseInventorySnapshot", false);
+    public static final Cfg.IntValue TREE_COLLAPSE_MODE = BUILDER
+            .comment("NEI's craftingTree.collapseMode: 0 everything open, 1 boxes with nothing left to craft closed, 2 all closed. Its toolbar button sets this.")
+            .defineInRange("craftingTreeCollapseMode", 0, 0, 2);
+    public static final Cfg.BooleanValue TREE_STATS_VISIBLE = BUILDER
+            .comment("NEI's craftingTree.statsVisible: the crafting tree shows its totals. Its toolbar button sets this.")
+            .define("craftingTreeStatsVisible", true);
+    public static final Cfg.IntValue TREE_STATS_SECTIONS = BUILDER
+            .comment("NEI's craftingTree.statsSections: which parts of the totals show, one bit for each in the order of the menu. The menu sets this.")
+            .defineInRange("craftingTreeStatsSections", 127, 0, 127);
+
     public static final Cfg.BooleanValue SEARCH_CENTERED = BUILDER
             .comment("NEI's inventory.search.widgetPosition: true = the search field at the bottom centre of the screen, false = under the item list, left of the quantity field.")
             .define("searchWidgetCentered", true);
@@ -509,6 +527,10 @@ public final class NEIConfig {
     public static final Cfg.BooleanValue RECIPE_CACHE = BUILDER
             .comment("On: NEI keeps a copy of the recipes it read from JEI in the game folder (cache/nei) and, when you join the same world again, lets you search and look up recipes from that copy while JEI is still loading. JEI's own read then replaces it. A changed mod list, script or config file makes NEI ignore the copy. Counts from the next world you join.")
             .define("recipeCache", false);
+
+    public static final Cfg.BooleanValue RECIPE_LIGHT_READ = BUILDER
+            .comment("On: NEI reads JEI's recipes without building JEI's recipe layout of each one (only what the recipe index needs). Faster joins in big packs; a recipe's layout is still made by JEI the first time you open it. A category the shortcut can't read is read the old way. Counts from the next world you join.")
+            .define("recipeLightRead", false);
 
     // ---- Commands (NEI's command.*): what the toolbar sends; a template that does not start with / turns its button off ----
     public static final Cfg.StringValue COMMAND_GAMEMODE = BUILDER
@@ -732,7 +754,7 @@ public final class NEIConfig {
     OPTIONS.add(new Option("history", "nei.options.history_world", "nei.options.history_world.tip", HISTORY_WORLD, Kind.BOOL, 0, 0));
     OPTIONS.add(new Option("subsets", "nei.options.subsets_enabled", "nei.options.subsets_enabled.tip", SUBSETS_ENABLED, Kind.BOOL, 0, 0));
     OPTIONS.add(new Option("subsets", "nei.options.subsets_on_top", "nei.options.subsets_on_top.tip", SUBSETS_ON_TOP, Kind.BOOL, 0, 0));
-    CHOICES.put(PRESENCE_OVERLAY, new String[] { "nei.options.value.none", "nei.options.value.icon", "nei.options.value.background" });
+    CHOICES.put(PRESENCE_OVERLAY, new String[] { "nei.options.value.none", "nei.options.value.icon", "nei.options.value.background", "nei.options.value.jei" });
     CHOICES.put(UI_STYLE, new String[] { "nei.options.value.ntnh_approximate", "nei.options.value.gtnh_modernity", "nei.options.value.vanilla" });
     OPTIONS.add(new Option(null, "nei.options.ui_style", "nei.options.ui_style.tip", UI_STYLE, Kind.CHOICE, 0, 2));
     CHOICES.put(SEARCH_PATTERN_MODE, new String[] { "nei.options.value.plain", "nei.options.value.extended", "nei.options.value.regex", "nei.options.value.extendedplus" });
@@ -753,8 +775,7 @@ public final class NEIConfig {
     OPTIONS.add(new Option("search", "nei.options.search_quote_drop", "nei.options.search_quote_drop.tip", SEARCH_QUOTE_DROP, Kind.BOOL, 0, 0));
     OPTIONS.add(new Option("craftables", "nei.options.craftables_enabled", "nei.options.craftables_enabled.tip", CRAFTABLES_ENABLED, Kind.BOOL, 0, 0));
     OPTIONS.add(new Option("craftables", "nei.options.craftables_rows", "nei.options.craftables_rows.tip", CRAFTABLES_ROWS, Kind.INT, 1, 5));
-    OPTIONS.add(new Option("recipe", "nei.options.presence_overlay", "nei.options.presence_overlay.tip", PRESENCE_OVERLAY, Kind.CHOICE, 0, 2));
-    OPTIONS.add(new Option("recipe", "nei.options.recipe_ghost", "nei.options.recipe_ghost.tip", RECIPE_GHOST, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option("recipe", "nei.options.presence_overlay", "nei.options.presence_overlay.tip", PRESENCE_OVERLAY, Kind.CHOICE, 0, 3));
     OPTIONS.add(new Option("recipe", "nei.options.fluid_mb_only", "nei.options.fluid_mb_only.tip", FLUID_MB_ONLY, Kind.BOOL, 0, 0));
     OPTIONS.add(new Option("recipe", "nei.options.favorite_any_result", "nei.options.favorite_any_result.tip", FAVORITE_ANY_RESULT, Kind.BOOL, 0, 0));
     OPTIONS.add(new Option("recipe", "nei.options.favorite_wheel", "nei.options.favorite_wheel.tip", FAVORITE_WHEEL, Kind.BOOL, 0, 0));
@@ -777,10 +798,22 @@ public final class NEIConfig {
     OPTIONS.add(new Option("highlight", "nei.options.hud_x", "nei.options.hud_x.tip", HUD_X, Kind.INT, 0, 10000));
     OPTIONS.add(new Option("highlight", "nei.options.hud_y", "nei.options.hud_y.tip", HUD_Y, Kind.INT, 0, 10000));
     OPTIONS.add(new Option(null, "nei.options.hotkeys_help_text", "nei.options.hotkeys_help_text.tip", HOTKEYS_HELP_TEXT, Kind.BOOL, 0, 0));
+    OPTIONS.add(new Option(null, "nei.options.load_list_before_world", "nei.options.load_list_before_world.tip", LOAD_LIST_BEFORE_WORLD, Kind.BOOL, 0, 0));
     OPTIONS.add(new Option(null, "nei.options.show_hotkeys", "nei.options.show_hotkeys.tip", SHOW_HOTKEYS, Kind.BOOL, 0, 0));
     layoutLikeNei();
     }
 
+
+    /** The code of the game's language; {@code ClientHooks.setup} connects it (the unit tests have no game to ask). */
+    public static java.util.function.Supplier<String> GAME_LANGUAGE = () -> "";
+
+    /** Whether names are also searched by pinyin: as set, or with Auto when the game's language is a Chinese one. */
+    public static boolean pinyinSearch() {
+        final int mode = SEARCH_PINYIN.getAsInt();
+        if (mode != 0) return mode == 1;
+        final String language = GAME_LANGUAGE.get();
+        return language.startsWith("zh_") || language.equals("lzh");
+    }
 
     /**
      * NEI's Search Format button: Old Format sets the space mode to Space, the mod name, tooltip, id and tag modes to Always
@@ -930,6 +963,8 @@ public final class NEIConfig {
         put(old, search, SEARCH_ID_MODE, "nei.options.search_id_mode", null, null);
         put(old, search, SEARCH_TAG_MODE, "nei.options.search_tag_mode", null, null); // NEI: OreDict Search
         put(old, search, SEARCH_SUBSET_MODE, "nei.options.search_subset_mode", null, null);
+        choice(search, "nei.options.search_pinyin", "nei.options.search_pinyin.tip", SEARCH_PINYIN, "nei.options.value.auto", "nei.options.value.yes", "nei.options.value.no");
+        AFTER_CHANGE.put(SEARCH_PINYIN, () -> codechicken.nei.ItemList.refilter());
         put(old, search, SYNC_TERMINAL_SEARCH, "nei.options.sync_terminal_search", null, null);
         for (Cfg.ConfigValue<?> v : List.of(SEARCH_SPACE_MODE, SEARCH_MOD_MODE, SEARCH_TOOLTIP_MODE, SEARCH_ID_MODE,
                 SEARCH_TAG_MODE, SEARCH_SUBSET_MODE)) {
@@ -967,7 +1002,6 @@ public final class NEIConfig {
         bool(recipe, "nei.options.recipe_scroll_pages", "nei.options.recipe_scroll_pages.tip", RECIPE_SCROLL_PAGES, "nei.options.value.enabled", "nei.options.value.disabled");
         bool(recipe, "nei.options.recipe_freeze_cycle", "nei.options.recipe_freeze_cycle.tip", RECIPE_FREEZE_CYCLE, "nei.options.value.yes", "nei.options.value.no");
         bool(recipe, "nei.options.recipe_handler_info", "nei.options.recipe_handler_info.tip", RECIPE_HANDLER_INFO, "nei.options.value.enabled", "nei.options.value.disabled");
-        put(old, recipe, RECIPE_GHOST, "nei.options.recipe_ghost", null, null);
         put(old, recipe, FLUID_MB_ONLY, "nei.options.fluid_mb_only", null, null);
 
         put(old, "inventory.subsets", SUBSETS_ENABLED, "nei.options.subsets_enabled", "nei.options.value.enabled", "nei.options.value.disabled");
@@ -1032,6 +1066,7 @@ public final class NEIConfig {
         put(old, inv, WHEEL_TRANSFER, "nei.options.wheel_transfer", "nei.options.value.false", "nei.options.value.true");
         put(old, inv, WHEEL_TRANSFER_INVERT, "nei.options.wheel_transfer_invert", "nei.options.value.true", "nei.options.value.false");
         put(old, inv, HOTKEYS_HELP_TEXT, "nei.options.hotkeys_help_text", null, null);
+        put(old, inv, LOAD_LIST_BEFORE_WORLD, "nei.options.load_list_before_world", null, null);
         put(old, inv, SHOW_HOTKEYS, "nei.options.show_hotkeys", null, null);
         put(old, inv, QUANTITY_SHOW, "nei.options.quantity_show", null, null);
         old.remove(original(old, QUANTITY)); // NEI has no such row: the field under the item list sets it
@@ -1064,6 +1099,7 @@ public final class NEIConfig {
         bool("tools", "nei.options.jei_background_start", "nei.options.jei_background_start.tip_1_20_1", JEI_BACKGROUND_START, "nei.options.value.yes", "nei.options.value.no");
         number("tools", "nei.options.recipe_read_threads", "nei.options.recipe_read_threads.tip", RECIPE_READ_THREADS, 0, 64);
         bool("tools", "nei.options.recipe_cache", "nei.options.recipe_cache.tip", RECIPE_CACHE, "nei.options.value.yes", "nei.options.value.no");
+        bool("tools", "nei.options.recipe_light_read", "nei.options.recipe_light_read.tip", RECIPE_LIGHT_READ, "nei.options.value.yes", "nei.options.value.no");
         final String dump = "tools.dump";
         for (String name : new String[] { "Item", "Block", "Potion", "Enchantment", "Biome", "Item Panel", "NEI Handlers" }) {
             final String id = "nei.options.dump." + name.toLowerCase().replace(' ', '_');
@@ -1125,6 +1161,26 @@ public final class NEIConfig {
         }
     }
 
+    /** A row a mod adds after NEI's own dumps ({@code API.addDataDump}); the returned runnable takes it away again. */
+    public static synchronized Runnable addDump(String label, String tip, Runnable write) {
+        final Option o = new Option("tools.dump", label, tip, null, Kind.ACTION, 0, 0);
+        STUB_TEXT.put(o, "nei.options.value.dump");
+        ACTIONS.put(o, write);
+        if (!OPTIONS.contains(o)) {
+            int at = OPTIONS.size();
+            while (at > 0 && !"tools.dump".equals(OPTIONS.get(at - 1).section())) at--;
+            OPTIONS.add(at, o);
+        }
+        return () -> {
+            synchronized (NEIConfig.class) {
+                if (ACTIONS.get(o) != write) return; // another dump took the name since
+                OPTIONS.remove(o);
+                ACTIONS.remove(o);
+                STUB_TEXT.remove(o);
+            }
+        };
+    }
+
     /** NEI's dump file names: the option's last name part plus .csv (item.csv, itempanel.csv, handlers.csv ...). */
     private static String dumpFile(String name, int mode) {
         return switch (name) {
@@ -1171,11 +1227,19 @@ public final class NEIConfig {
         return mode == 2 || mode == 1 && entries(UTILITIES).contains(utility);
     }
 
+    private record CachedColor(String raw, int argb) {}
+
+    private static final Map<Cfg.StringValue, CachedColor> COLOR_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
     /** A colour option as an ARGB int; a damaged value gives opaque white. */
     public static int color(Cfg.StringValue option) {
         final String s = option.get();
-        if (s == null || !COLOR.matcher(s).matches()) return 0xFFFFFFFF;
-        return (int) Long.parseLong(s.substring(1), 16);
+        if (s == null) return 0xFFFFFFFF;
+        final CachedColor hit = COLOR_CACHE.get(option);
+        if (hit != null && hit.raw() == s) return hit.argb();
+        final int parsed = COLOR.matcher(s).matches() ? (int) Long.parseLong(s.substring(1), 16) : 0xFFFFFFFF;
+        COLOR_CACHE.put(option, new CachedColor(s, parsed));
+        return parsed;
     }
 
     /** Settings the keyboard and wheel change fast (zoom, quantity) are written to the file a moment after the last change. */

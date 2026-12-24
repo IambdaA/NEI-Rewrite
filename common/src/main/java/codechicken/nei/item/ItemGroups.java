@@ -1,7 +1,7 @@
 package codechicken.nei.item;
 
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,12 +19,16 @@ public final class ItemGroups {
     public static final class Arranged<T> {
 
         public final List<T> shown = new ArrayList<>();
-        /** Shown position to group index. */
-        public final Map<Integer, Integer> groupOf = new HashMap<>();
+        /** Shown position to group index, or -1 (primitive array to avoid per-slot boxing every frame). */
+        public int[] groupOf = new int[0];
         /** Group index to all of its items (also those not shown). */
         public final Map<Integer, List<T>> members = new LinkedHashMap<>();
         /** Only one group is in the list and nothing else: it is shown open and cannot be collapsed. */
         public boolean forceExpand;
+
+        public int groupAt(int index) {
+            return index >= 0 && index < groupOf.length ? groupOf[index] : -1;
+        }
     }
 
     /**
@@ -37,9 +41,13 @@ public final class ItemGroups {
         final Arranged<T> out = new Arranged<>();
         final Set<Integer> emitted = new HashSet<>();
         boolean outside = false;
+        final int n = items.size();
+        final int[] itemGroup = new int[n];
 
-        for (T item : items) {
+        for (int i = 0; i < n; i++) {
+            final T item = items.get(i);
             final int g = groupOf.applyAsInt(item);
+            itemGroup[i] = g;
             if (g < 0) outside = true;
             else out.members.computeIfAbsent(g, k -> new ArrayList<>()).add(item);
         }
@@ -48,28 +56,33 @@ public final class ItemGroups {
         if (!outside && out.members.size() == 1) {
             final int g = out.members.keySet().iterator().next();
             out.shown.addAll(items);
-            for (int i = 0; i < items.size(); i++) out.groupOf.put(i, g);
+            out.groupOf = new int[n];
+            Arrays.fill(out.groupOf, g);
             out.forceExpand = true;
             return out;
         }
 
-        for (T item : items) {
-            final int g = groupOf.applyAsInt(item);
+        final int[] groups = new int[n];
+        int len = 0;
+        for (int i = 0; i < n; i++) {
+            final int g = itemGroup[i];
             if (g < 0) {
-                out.shown.add(item);
+                groups[len++] = -1;
+                out.shown.add(items.get(i));
             } else if (emitted.add(g)) {
                 final List<T> all = out.members.get(g);
                 if (expanded.test(g)) {
                     for (T member : all) {
-                        out.groupOf.put(out.shown.size(), g);
+                        groups[len++] = g;
                         out.shown.add(member);
                     }
                 } else {
-                    out.groupOf.put(out.shown.size(), g);
-                    out.shown.add(item);
+                    groups[len++] = g;
+                    out.shown.add(items.get(i));
                 }
             }
         }
+        out.groupOf = len == groups.length ? groups : Arrays.copyOf(groups, len);
         return out;
     }
 }

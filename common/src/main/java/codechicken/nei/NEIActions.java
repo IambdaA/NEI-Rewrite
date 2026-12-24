@@ -34,9 +34,18 @@ public final class NEIActions {
             final ItemStack bucket = bucketOf(entry.stack);
             if (bucket.isEmpty()) return false;
             final String id = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(bucket.getItem()).toString();
-            return giveStack(bucket, id, Math.min(count, bucket.getMaxStackSize()), screen);
+            return tellGiven(bucket, giveStack(bucket, id, Math.min(count, bucket.getMaxStackSize()), screen));
         }
-        return giveStack(entry.stack, entry.registryId, count, screen);
+        return tellGiven(entry.stack, giveStack(entry.stack, entry.registryId, count, screen));
+    }
+
+    /** Tells {@code API.onItemAction} about a give of {@code count} items; false when nothing was given. */
+    private static boolean tellGiven(ItemStack stack, long count) {
+        if (count <= 0) return false;
+        final ItemStack copy = stack.copy();
+        copy.setCount((int) Math.min(count, Integer.MAX_VALUE));
+        codechicken.nei.client.ApiHooks.did(codechicken.nei.api.ItemAction.Type.GIVE, copy);
+        return true;
     }
 
     /**
@@ -74,6 +83,7 @@ public final class NEIActions {
             for (long left = count; left > 0; left -= perCommand) {
                 NEIConfig.runCommand(NEIConfig.COMMAND_ITEM, player.getName().getString(), plain, Math.min(left, perCommand), 0, parts, plain);
             }
+            tellGiven(stack, count);
             given++;
         }
         return given;
@@ -87,11 +97,11 @@ public final class NEIActions {
         return bucket == null || bucket == net.minecraft.world.item.Items.AIR ? ItemStack.EMPTY : new ItemStack(bucket);
     }
 
-    private static boolean giveStack(ItemStack given, String registryId, int count, Screen screen) {
+    private static int giveStack(ItemStack given, String registryId, int count, Screen screen) {
         if (screen instanceof CreativeModeInventoryScreen creative) {
             final ItemStack stack = Stacks.withCount(given, Math.min(count, given.getMaxStackSize()));
             creative.getMenu().setCarried(stack);
-            return true;
+            return stack.getCount();
         }
 
         if (codechicken.nei.client.CreativePlus.isScreen(screen)) { // NEI: item spawn slots 0-53 of the extended inventory
@@ -99,13 +109,13 @@ public final class NEIActions {
         }
 
         final LocalPlayer player = Minecraft.getInstance().player;
-        if (player == null) return false;
+        if (player == null) return 0;
 
         // NEI's command.item: {0} player, {1} id, {2} amount, {3} damage, {4} components, {5} name
-        if (!NEIConfig.commandSet(NEIConfig.COMMAND_ITEM)) return false;
+        if (!NEIConfig.commandSet(NEIConfig.COMMAND_ITEM)) return 0;
         final String id = codechicken.nei.item.FluidDisplay.plainId(registryId);
         NEIConfig.runCommand(NEIConfig.COMMAND_ITEM, player.getName().getString(), id, count, 0, components(given), id);
-        return true;
+        return count;
     }
 
     /**

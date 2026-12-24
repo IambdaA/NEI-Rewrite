@@ -12,6 +12,7 @@ import java.util.Set;
 import codechicken.nei.Bookmarks;
 import codechicken.nei.Favorites;
 import codechicken.nei.ItemList;
+import codechicken.nei.bookmark.BookmarkGrid;
 import codechicken.nei.bookmark.BookmarkGrid.RecipeItem;
 import codechicken.nei.bookmark.BookmarkGrid.RecipeSpec;
 import codechicken.nei.item.ItemEntry;
@@ -38,14 +39,26 @@ final class RecipeBookmarks {
         return codechicken.nei.item.FluidDisplay.idOf(stack);
     }
 
-    /** A stable id for the recipe: its type plus what it makes and uses. */
+    private static final Map<RecipeView, String> KEY_CACHE = new IdentityHashMap<>();
+    private static int keyCacheRevision = -1;
+
+    /** A stable id for the recipe: its type plus what it makes and uses. Cached per view identity. */
     static String key(RecipeView view) {
+        final int rev = RecipeIndex.revision();
+        if (rev != keyCacheRevision || KEY_CACHE.size() > 65536) {
+            KEY_CACHE.clear();
+            keyCacheRevision = rev;
+        }
+        String cached = KEY_CACHE.get(view);
+        if (cached != null) return cached;
         final StringBuilder sb = new StringBuilder(view.title().replace(' ', '_')).append('@');
         for (SlotView s : view.slots()) {
             sb.append(s.output() ? 'o' : 'i').append(s.gx()).append(',').append(s.gy()).append('=')
                     .append(id(s.options().get(0))).append('x').append(s.options().get(0).getCount()).append(';');
         }
-        return Integer.toHexString(sb.toString().hashCode()) + "_" + Integer.toHexString(sb.length());
+        cached = Integer.toHexString(sb.toString().hashCode()) + "_" + Integer.toHexString(sb.length());
+        KEY_CACHE.put(view, cached);
+        return cached;
     }
 
     /** The ids of everything a slot accepts, without repeats. */
@@ -53,11 +66,6 @@ final class RecipeBookmarks {
         final Set<String> ids = new LinkedHashSet<>();
         for (ItemStack s : slot.options()) if (!s.isEmpty()) ids.add(id(s));
         return new ArrayList<>(ids);
-    }
-
-    private static int countOf(SlotView slot, String id) {
-        for (ItemStack s : slot.options()) if (!s.isEmpty() && id(s).equals(id)) return Math.max(1, s.getCount());
-        return 1;
     }
 
     /** Slots that count as ingredients: not results, and not the slots that are not indexed (fuel). */
@@ -114,26 +122,18 @@ final class RecipeBookmarks {
      * @param chosen the item picked for a slot that accepts several; slots not in the map use their first
      */
     static List<RecipeItem> ingredients(RecipeView view, Map<SlotView, String> chosen) {
-        final Map<String, List<String>> options = new LinkedHashMap<>();
-        final List<SlotView> slots = new ArrayList<>();
+        final List<BookmarkGrid.SlotUse> slots = new ArrayList<>();
 
         for (SlotView s : view.slots()) {
             if (!isIngredient(s)) continue;
-            final List<String> ids = optionIds(s);
-            if (ids.isEmpty()) continue;
-            final String pick = chosen != null && chosen.containsKey(s) && ids.contains(chosen.get(s)) ? chosen.get(s)
-                    : ids.get(0);
-            slots.add(s);
-            options.putIfAbsent(pick, ids);
+            final Map<String, Integer> accepts = new LinkedHashMap<>();
+            for (ItemStack stack : s.options()) if (!stack.isEmpty()) accepts.putIfAbsent(id(stack), Math.max(1, stack.getCount()));
+            if (accepts.isEmpty()) continue;
+            final String pick = chosen != null && chosen.containsKey(s) && accepts.containsKey(chosen.get(s)) ? chosen.get(s)
+                    : accepts.keySet().iterator().next();
+            slots.add(new BookmarkGrid.SlotUse(pick, accepts, s.consumed()));
         }
-
-        final List<RecipeItem> out = new ArrayList<>();
-        for (Map.Entry<String, List<String>> e : options.entrySet()) {
-            int sum = 0;
-            for (SlotView s : slots) if (optionIds(s).contains(e.getKey())) sum += countOf(s, e.getKey());
-            out.add(new RecipeItem(e.getKey(), sum, e.getValue()));
-        }
-        return out;
+        return BookmarkGrid.mergeSlots(slots);
     }
 
     static RecipeSpec spec(RecipeView view, Map<SlotView, String> chosen, ItemStack onlyResult) {
@@ -180,7 +180,7 @@ final class RecipeBookmarks {
         final ItemEntry entry = ItemList.find(itemId);
         if (entry == null) return null;
         String found = null;
-        for (RecipeView v : RecipeIndex.recipesFor(entry.stack.getItem())) {
+        for (RecipeView v : RecipeIndex.makersOf(entry.stack.getItem())) {
             final String k = key(v);
             if (Favorites.itemOf(k) == null || k.equals(found)) continue;
             if (found != null) return null; // two favorited recipes make it: not guessed (Shift + F on its slot in the recipe picks one)
@@ -197,13 +197,12 @@ final class RecipeBookmarks {
 
     // ---- generated favorites (NEI's generateSingleRecipeFavorites) ----
 
-    private static Map<String, String> generated = Map.of();
+    private static Map<String, String> generated = new java.util.HashMap<>();
     private static int generatedStamp = -1;
 
     /**
-     * NEI's {@code getGeneratedFavorite}: with the option on, the one recipe of an item that exactly one recipe makes. NEI works
-     * this out in a background task over every handler; here it is read off the recipe index on first use after the index was
-     * (re)built and kept until it is dropped.
+     * NEI's {@code getGeneratedFavorite}: with the option on, the one recipe of an item that exactly one recipe makes.
+     * Computed lazily per item on demand so hovering an item never stalls the client thread over the whole item list.
      */
     static String generatedKeyFor(String itemId) {
         if (!codechicken.nei.NEIConfig.FAVORITES_ENABLED.getAsBoolean()
@@ -213,14 +212,20 @@ final class RecipeBookmarks {
         final int stamp = RecipeIndex.revision() * 31 + ItemList.totalCount();
         if (stamp != generatedStamp) {
             generatedStamp = stamp;
-            final Map<String, String> found = new java.util.HashMap<>();
-            for (ItemEntry entry : ItemList.all()) {
-                final List<RecipeView> recipes = RecipeIndex.recipesFor(entry.stack.getItem());
-                if (recipes.size() == 1) found.put(entry.registryId, key(recipes.get(0)));
-            }
-            generated = found;
+            generated.clear();
         }
-        return generated.get(itemId);
+        String found = generated.get(itemId);
+        if (found == null && !generated.containsKey(itemId)) {
+            if (ItemList.listed(itemId)) {
+                final ItemEntry entry = ItemList.find(itemId);
+                if (entry != null) {
+                    final List<RecipeView> recipes = RecipeIndex.makersOf(entry.stack.getItem());
+                    if (recipes.size() == 1) found = key(recipes.get(0));
+                }
+            }
+            generated.put(itemId, found);
+        }
+        return found;
     }
 
     /** Whether this recipe is the favorite of that item. */
@@ -234,7 +239,15 @@ final class RecipeBookmarks {
             toggleFavorite(view);
             return;
         }
-        Favorites.set(itemId, isFavoriteFor(view, itemId) ? null : key(view));
+        setFavorite(itemId, isFavoriteFor(view, itemId) ? null : key(view));
+    }
+
+    /** {@link Favorites#set} for a mark the player made or took away, which other mods hear about. */
+    private static void setFavorite(String itemId, String recipeKey) {
+        Favorites.set(itemId, recipeKey);
+        final ItemEntry entry = ItemList.find(itemId);
+        ApiHooks.did(recipeKey == null ? codechicken.nei.api.ItemAction.Type.UNFAVORITE
+                : codechicken.nei.api.ItemAction.Type.FAVORITE, entry == null ? ItemStack.EMPTY : entry.stack);
     }
 
     static boolean isFavorite(RecipeView view) {
@@ -245,7 +258,7 @@ final class RecipeBookmarks {
     static void toggleFavorite(RecipeView view) {
         final String item = favoriteItem(view);
         if (item == null) return;
-        Favorites.set(item, isFavorite(view) ? null : key(view));
+        setFavorite(item, isFavorite(view) ? null : key(view));
     }
 
     /** Key of a manual favorite item (NEI's FAVORITE_ITEM recipe id): the item is preferred in trees, no recipe. */
@@ -306,7 +319,7 @@ final class RecipeBookmarks {
     /** NEI's {@code FavoriteRecipes#toggleFavoriteItem}. */
     static void toggleFavoriteItem(String itemId) {
         final String current = Favorites.recipeOf(itemId);
-        Favorites.set(itemId, current != null && current.startsWith(FAV_ITEM) ? null : FAV_ITEM + itemId);
+        setFavorite(itemId, current != null && current.startsWith(FAV_ITEM) ? null : FAV_ITEM + itemId);
     }
 
     /** NEI's {@code bookmark.favorite} over an item: saves the tree of its favorite recipe. */

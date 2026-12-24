@@ -109,6 +109,12 @@ dependencies {
     }
 }
 
+// Mixin 0.17 made "at" of @ModifyArg and @Redirect a list, and a class compiled against it is written that way. The
+// MixinExtras in Fabric Loader before 0.19.5 cannot read it (ClassCastException, no recipes), so compile against the older Mixin.
+configurations.matching { it.name.endsWith('ompileClasspath') }.configureEach {
+    resolutionStrategy.force 'net.fabricmc:sponge-mixin:0.15.4+mixin.0.8.7'
+}
+
 // The JEI host (1.4): a nested jar with mod id "jei" that runs JEI's own library (MIT, by mezz) when JEI itself is not
 // installed; Fabric Loader prefers a jar in the mods folder over a nested one with the same id. It is built from JEI's
 // Fabric mod jar of jei_version (15.75.0.244; it needs mezz_config, which the host nests too), which is in intermediary names: its classes
@@ -174,6 +180,20 @@ if (jei_version != 'none') {
             include 'net/mezzdev/deduplicatingrunner/**' // JEI 15.75's core needs it (not shaded in its Fabric jar)
             exclude 'mezz/jei/library/load/PluginCaller.class'
             exclude 'mezz/jei/library/load/registration/RecipeRegistration.class'
+            exclude 'mezz/jei/common/ingredients/itemStacks/TypedItemStack.class'
+            exclude 'mezz/jei/common/ingredients/itemStacks/TypedItemStack$*.class'
+            exclude 'mezz/jei/library/recipes/RecipeManagerInternal.class'
+            exclude 'mezz/jei/library/recipes/RecipeManagerInternal$*.class'
+            exclude 'mezz/jei/library/recipes/collect/IngredientToRecipesMap.class'
+            exclude 'mezz/jei/library/recipes/collect/IngredientToRecipesMap$*.class'
+            exclude 'mezz/jei/library/recipes/collect/RecipeIngredientTable.class'
+            exclude 'mezz/jei/library/recipes/collect/RecipeIngredientTable$*.class'
+            exclude 'mezz/jei/library/recipes/collect/RecipeMap.class'
+            exclude 'mezz/jei/library/recipes/collect/RecipeMap$*.class'
+            exclude 'mezz/jei/library/plugins/vanilla/grindstone/GrindstoneRecipeMaker.class'
+            exclude 'mezz/jei/library/plugins/vanilla/grindstone/GrindstoneRecipeMaker$*.class'
+            exclude 'mezz/jei/library/plugins/vanilla/anvil/AnvilRecipeMaker.class'
+            exclude 'mezz/jei/library/plugins/vanilla/anvil/AnvilRecipeMaker$*.class'
             include 'mezz/jei/fabric/package-info.class', 'mezz/jei/fabric/platform/**', 'mezz/jei/fabric/events/**'
             include 'mezz/jei/fabric/network/**', 'mezz/jei/fabric/config/**', 'mezz/jei/fabric/input/**'
             include 'mezz/jei/fabric/ingredients/**', 'mezz/jei/fabric/startup/FabricPluginFinder*'

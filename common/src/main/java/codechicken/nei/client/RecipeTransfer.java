@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.Set;
 
 import codechicken.nei.Lang;
+import codechicken.nei.recipe.CraftingBridge;
+import codechicken.nei.recipe.CraftingBridge.Grid;
 import codechicken.nei.recipe.RecipeView;
 import codechicken.nei.recipe.RecipeView.SlotView;
 import net.minecraft.client.Minecraft;
@@ -27,7 +29,8 @@ import net.minecraft.world.item.ItemStack;
  * pick up a stack, right-click one item into the grid slot, and put the rest back), so the server sees ordinary
  * container clicks and no custom networking is needed. The ingredients do not have to be in the recipe book.
  *
- * Supported menus: the crafting table and the 2x2 grid in the player inventory.
+ * Supported menus: the crafting table, the 2x2 grid in the player inventory, a grid a mod declared with
+ * {@code API.addCraftingGrid} and one a mod registered with JEI.
  */
 final class RecipeTransfer {
 
@@ -39,22 +42,58 @@ final class RecipeTransfer {
      */
     record Result(int placed, int sets, Set<Integer> missing, String error) {}
 
-    private record Grid(int firstSlot, int width, int height) {}
-
     private RecipeTransfer() {}
 
+    /** The menu's crafting grid, or null. */
     private static Grid gridOf(AbstractContainerMenu menu) {
+        final Grid own = ownGrid(menu);
+        return own != null ? own : CraftingBridge.grid(menu);
+    }
+
+    /** A grid NEI knows itself: one a mod declared, or the crafting table's or inventory's. */
+    private static Grid ownGrid(AbstractContainerMenu menu) {
+        final Grid declared = ApiHooks.craftingGrid(menu);
+        if (declared != null) return declared;
         // Both menus put the result in slot 0 and the grid directly after it.
-        if (menu instanceof CraftingMenu) return new Grid(1, 3, 3);
-        if (menu instanceof InventoryMenu) return new Grid(1, 2, 2);
+        if (menu instanceof CraftingMenu) return Grid.rows(0, 1, 3, 3);
+        if (menu instanceof InventoryMenu) return Grid.rows(0, 1, 2, 2);
         return null;
+    }
+
+    /**
+     * True if the "+" fills this screen's grid by NEI's own clicks. A mod's transfer handler comes first, and so does
+     * JEI's for a grid only JEI knows.
+     */
+    static boolean movesItems(AbstractContainerScreen<?> screen) {
+        return ownGrid(screen.getMenu()) != null && !CraftingBridge.hasCustom(screen.getMenu());
+    }
+
+    /** True if a recipe can be shown faded in this screen's grid, whoever moves the items. */
+    static boolean showsOverlay(AbstractContainerScreen<?> screen) {
+        final AbstractContainerMenu menu = screen.getMenu();
+        // the crafting table with a mod's own handler keeps to the handler alone, as before
+        return movesItems(screen) || ApiHooks.craftingGrid(menu) != null || ownGrid(menu) == null && gridOf(menu) != null;
+    }
+
+    /** True if autocrafting can fill the grid and take the result. */
+    static boolean canCraft(AbstractContainerScreen<?> screen) {
+        final Grid grid = gridOf(screen.getMenu());
+        return grid != null && grid.result() >= 0;
+    }
+
+    /** The result slot of a screen {@link #canCraft} is true for. */
+    static Slot resultSlot(AbstractContainerScreen<?> screen) {
+        final Grid grid = gridOf(screen.getMenu());
+        return grid == null || grid.result() < 0 ? null : screen.getMenu().getSlot(grid.result());
     }
 
     /** The grid cell (column, row) an ingredient goes into, or null if the recipe does not fit the grid. */
     private static int[] target(RecipeView view, SlotView slot, int ordinal, Grid grid) {
         if (view.crafting() == RecipeView.Crafting.SHAPELESS) {
-            if (ordinal >= grid.width() * grid.height()) return null;
-            return new int[] { ordinal % grid.width(), ordinal / grid.width() };
+            // NEI puts them into the grid where its recipe page draws them
+            if (ordinal >= RecipeGrid.SHAPELESS_ORDER.length) return null;
+            final int[] cell = RecipeGrid.SHAPELESS_ORDER[ordinal];
+            return cell[0] < grid.width() && cell[1] < grid.height() ? cell : null;
         }
         if (slot.gx() >= grid.width() || slot.gy() >= grid.height()) return null;
         return new int[] { slot.gx(), slot.gy() };
@@ -67,25 +106,34 @@ final class RecipeTransfer {
 
     /**
      * NEI's {@code NEIClientUtils.presenceOverlay}: for each of the view's slots, whether the screen's slots hold an item for
-     * it. Every ingredient takes one item out of the pool, so a recipe needing three plates needs three. Output slots and
-     * slots the player cannot take from do not count; the result is null for screens without a crafting grid (an AE2
-     * terminal's items are not in its slots, so "missing" would be wrong there).
+     * it. Every ingredient takes one item out of the pool, so a recipe needing three plates needs three. Output slots, fuel
+     * and slots the player cannot take from do not count. The result is null where a screen without a crafting grid fills
+     * recipes through its mod and no mod has said what else is available: a storage terminal's items are not in its slots.
      */
     static boolean[] presence(AbstractContainerScreen<?> screen, RecipeView view) {
-        if (gridOf(screen.getMenu()) == null) return null;
         final Player player = Minecraft.getInstance().player;
         if (player == null) return null;
+        final List<ItemStack> extra = ApiHooks.available();
+        final AbstractContainerMenu menu = screen.getMenu();
+        // a mod's screen that a handler fills (a storage terminal) can hold its items outside the slots: no marks there
+        if (extra.isEmpty() && gridOf(menu) == null
+                && (view.drawn() != null || codechicken.nei.recipe.CraftingBridge.hasCustom(menu)
+                || !menu.getClass().getName().startsWith("net.minecraft.")
+                && codechicken.nei.recipe.CraftingBridge.state(menu, view) != RecipeView.Drawn.Transfer.NONE)) return null;
+        // the creative inventory's own slots are the item catalogue, not what the player has
+        final boolean creative = screen instanceof net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen;
 
         final List<ItemStack> pool = new ArrayList<>();
-        for (Slot s : screen.getMenu().slots) {
+        for (Slot s : creative ? player.inventoryMenu.slots : screen.getMenu().slots) {
             final ItemStack st = s.getItem();
             if (!st.isEmpty() && s.mayPlace(st) && s.mayPickup(player)) pool.add(st.copy());
         }
+        for (ItemStack st : extra) pool.add(st.copy());
 
         final boolean[] found = new boolean[view.slots().size()];
         for (int i = 0; i < found.length; i++) {
             final SlotView slot = view.slots().get(i);
-            if (slot.output()) continue;
+            if (slot.output() || !slot.indexed()) continue; // fuel is no ingredient
             for (ItemStack have : pool) {
                 if (have.getCount() <= 0) continue;
                 boolean match = false;
@@ -123,8 +171,8 @@ final class RecipeTransfer {
      * NEI's ghost items ({@code OverlayHandler.renderObjects}): what the "+" would put into the grid, drawn faded over the grid's
      * slots while the mouse is on the button. {@code pick} chooses the shown option of each ingredient.
      */
-    static void drawGhosts(net.minecraft.client.gui.GuiGraphics g, AbstractContainerScreen<?> screen, RecipeView view,
-            java.util.function.Function<SlotView, ItemStack> pick, boolean onlyEmpty) {
+    private static void drawGhosts(net.minecraft.client.gui.GuiGraphics g, AbstractContainerScreen<?> screen, RecipeView view,
+            java.util.function.Function<SlotView, ItemStack> pick) {
         final AbstractContainerMenu menu = screen.getMenu();
         final Grid grid = gridOf(menu);
         if (grid == null || !canTransfer(screen, view)) return;
@@ -133,13 +181,13 @@ final class RecipeTransfer {
         for (SlotView slot : view.slots()) {
             if (slot.output()) continue;
             final int[] cell = target(view, slot, ordinal++, grid);
-            final Slot dest = menu.slots.get(grid.firstSlot() + cell[1] * grid.width() + cell[0]);
-            if (onlyEmpty && dest.hasItem()) continue;
+            final Slot dest = menu.slots.get(grid.cells()[cell[1] * grid.width() + cell[0]]);
+            if (dest.hasItem()) continue;
             final int x = Frame.left(screen) + dest.x;
             final int y = Frame.top(screen) + dest.y;
             Draw.stack(g, pick.apply(slot), x, y);
-            // NEI's DefaultOverlayRenderer veils the item with 0x66555555; the hover ghost keeps its stronger veil
-            Gfx.fill(g, x, y, x + 16, y + 16, onlyEmpty ? 0x66555555 : 0x908B8B8B);
+            // NEI's DefaultOverlayRenderer veils the item with 0x66555555
+            Gfx.fill(g, x, y, x + 16, y + 16, 0x66555555);
         }
     }
 
@@ -165,7 +213,7 @@ final class RecipeTransfer {
             overlayScreen = null;
             return;
         }
-        drawGhosts(g, screen, overlayView, s -> overlayStacks.getOrDefault(s, s.options().get(0)), true);
+        drawGhosts(g, screen, overlayView, s -> overlayStacks.getOrDefault(s, s.options().get(0)));
     }
 
     private static void click(AbstractContainerMenu menu, int slot, int button, ClickType input) {
@@ -229,7 +277,7 @@ final class RecipeTransfer {
                 if (slot.output()) continue;
 
                 final int[] cell = target(view, slot, ordinal++, grid);
-                final int dest = grid.firstSlot() + cell[1] * grid.width() + cell[0];
+                final int dest = grid.cells()[cell[1] * grid.width() + cell[0]];
                 if (set > 0 && stays[dest]) continue;
                 int best = -1;
                 for (int src : sources) {
@@ -285,6 +333,7 @@ final class RecipeTransfer {
 
         int filled = 0;
         for (int i = 0; i < inCell.length; i++) if (inCell[i] > 0) filled++;
+        if (sets > 0 && missing.isEmpty()) PolymorphBridge.filled(screen, view);
         return new Result(filled, sets, missing, null);
     }
 
@@ -297,19 +346,18 @@ final class RecipeTransfer {
         final AbstractContainerMenu menu = screen.getMenu();
         final Grid grid = gridOf(menu);
         if (grid == null) return true;
-        for (int i = 0; i < grid.width() * grid.height(); i++) {
-            final int slotIndex = grid.firstSlot() + i;
+        for (final int slotIndex : grid.cells()) {
             if (!menu.slots.get(slotIndex).getItem().isEmpty()) click(menu, slotIndex, 0, ClickType.QUICK_MOVE);
         }
-        for (int i = 0; i < grid.width() * grid.height(); i++) {
-            if (!menu.slots.get(grid.firstSlot() + i).getItem().isEmpty()) return false;
+        for (final int slotIndex : grid.cells()) {
+            if (!menu.slots.get(slotIndex).getItem().isEmpty()) return false;
         }
         return true;
     }
 
     /** Shift-clicks the result slot: crafts as many sets as the grid holds. */
     static void takeResult(AbstractContainerScreen<?> screen) {
-        click(screen.getMenu(), 0, 0, ClickType.QUICK_MOVE);
+        click(screen.getMenu(), resultSlot(screen).index, 0, ClickType.QUICK_MOVE);
     }
 
     private static boolean matches(SlotView slot, ItemStack candidate) {

@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
@@ -34,6 +35,8 @@ final class SpawnerLook {
     private static Map<String, EntityType<?>> byName;
     /** The mob of each spawner stack of the list (by instance: the list keeps its stacks). */
     private static final Map<ItemStack, Optional<EntityType<?>>> MOBS = Collections.synchronizedMap(new WeakHashMap<>());
+    /** Cached spawn egg stack per mob (or {@link ItemStack#EMPTY} when the mob has no egg). */
+    private static final Map<EntityType<?>, ItemStack> EGGS = new ConcurrentHashMap<>();
 
     private SpawnerLook() {}
 
@@ -81,14 +84,24 @@ final class SpawnerLook {
         return result;
     }
 
-    /** The mob's spawn egg, drawn small over the middle of the spawner icon at {@code (x, y)}. */
-    static void badge(GuiGraphics g, ItemStack stack, int x, int y) {
+    /** The mob's spawn egg stack for a spawner, or {@link ItemStack#EMPTY} if the spawner has no mob or no egg. */
+    static ItemStack eggOf(ItemStack stack) {
         final EntityType<?> mob = mobOf(stack);
-        if (mob == null) return;
+        if (mob == null) return ItemStack.EMPTY;
+        return EGGS.computeIfAbsent(mob, SpawnerLook::lookupEgg);
+    }
+
+    private static ItemStack lookupEgg(EntityType<?> mob) {
         final ResourceLocation key = BuiltInRegistries.ENTITY_TYPE.getKey(mob);
         final ResourceLocation eggId = new ResourceLocation(key.getNamespace(), key.getPath() + "_spawn_egg");
-        if (!BuiltInRegistries.ITEM.containsKey(eggId)) return; // not every mob has an egg
-        final ItemStack egg = new ItemStack(BuiltInRegistries.ITEM.get(eggId));
+        if (!BuiltInRegistries.ITEM.containsKey(eggId)) return ItemStack.EMPTY; // not every mob has an egg
+        return new ItemStack(BuiltInRegistries.ITEM.get(eggId));
+    }
+
+    /** The mob's spawn egg, drawn small over the middle of the spawner icon at {@code (x, y)}. */
+    static void badge(GuiGraphics g, ItemStack stack, int x, int y) {
+        final ItemStack egg = eggOf(stack);
+        if (egg.isEmpty()) return;
         g.pose().pushPose();
         g.pose().translate(x + 4, y + 4, 0f);
         g.pose().scale(0.5f, 0.5f, 1f);

@@ -44,6 +44,7 @@ public final class NEINetwork {
                     (sender, payload) -> CheatServer.deleteAll(sender)),
             new ToServer<>(CheatPackets.Magnet.TYPE,
                     (sender, payload) -> CheatServer.setMagnet(sender, payload.on())),
+            new ToServer<>(FillRequest.TYPE, (sender, payload) -> MachineFill.handle(sender, payload)),
             new ToServer<>(CraftPackets.CraftRequest.TYPE,
                     (sender, payload) -> CraftServer.handle(sender, payload)));
 

@@ -6,6 +6,7 @@
   "client": [
     "ClientPacketListenerMixin",
     "ContainerScreenMixin",
+    "CreativeModeTabMixin",
     "GuiGraphicsMixin",
     "KeyMappingMixin",
     "KeyboardHandlerMixin",
