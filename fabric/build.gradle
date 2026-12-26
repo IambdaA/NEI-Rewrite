@@ -73,51 +73,32 @@ dependencies {
 // is not installed (a mod in the mods folder always wins over a nested one), so mods' JEI plugins work without JEI:
 // NEI's JEI bridge reads this runtime the way it reads JEI's.
 if (jei_version != 'none') {
+    // JEI 29.54 no longer nests its config library (mezz_config): mezz_config_version in gradle.properties names it
     configurations {
         jeiHostSource { transitive = false }
+        jeiConfigSource { transitive = false }
     }
     dependencies {
         jeiHostSource "mezz.jei:jei-${minecraft_version}-fabric:${jei_version}"
+        jeiConfigSource "net.mezzdev.config:mezz_config-${minecraft_version}-fabric:${mezz_config_version}"
     }
     sourceSets {
         jeihost {
             java.srcDir 'src/jeihost/java'
             java.srcDir '../common/src/jeihost/java'
-            compileClasspath += main.compileClasspath + configurations.jeiHostSource
+            compileClasspath += main.compileClasspath + configurations.jeiHostSource + configurations.jeiConfigSource
         }
-    }
-    // the name of JEI's nested mezz_config jar (JEI's config library, MIT, by mezz), which JEI's core needs
-    var mezzConfigJar = providers.provider {
-        var jei = new java.util.zip.ZipFile(configurations.jeiHostSource.singleFile)
-        try {
-            jei.entries().collect { it.name }.find { it ==~ /META-INF\/jars\/mezz_config-[^\/]+\.jar/ }.substring('META-INF/jars/'.length())
-        } finally {
-            jei.close()
-        }
-    }
-    // HostStarter, NEI's copy of JEI's JeiStarter, uses types from JEI's nested config library (mezz_config), so the
-    // host also compiles against that jar, taken out of JEI's jar
-    var jeiHostCompileLib = tasks.register('jeiHostCompileLib', Copy) {
-        from({ zipTree(configurations.jeiHostSource.singleFile) }) {
-            include 'META-INF/jarjar/mezz_config-*.jar', 'META-INF/jars/mezz_config-*.jar'
-            eachFile { path = name }
-        }
-        includeEmptyDirs = false
-        into layout.buildDirectory.dir('jeihost/compilelib')
-    }
-    sourceSets.jeihost.compileClasspath += fileTree(layout.buildDirectory.dir('jeihost/compilelib')) {
-        include '*.jar'
-        builtBy jeiHostCompileLib
     }
     var jeiHostMetadata = tasks.register('jeiHostMetadata', ProcessResources) {
         inputs.property 'jei_version', jei_version
-        inputs.files configurations.jeiHostSource
-        expand jei_version: jei_version, mezz_config_jar: "${-> mezzConfigJar.get()}"
+        inputs.files configurations.jeiConfigSource
+        expand jei_version: jei_version, mezz_config_jar: "${-> configurations.jeiConfigSource.singleFile.name}",
+                respawn_mixin: ' "ClientPacketListenerRespawnMixin",'
         from 'src/jeihost/templates'
         into layout.buildDirectory.dir('generated/jeiHostMetadata')
     }
-    // What of JEI's jar the host takes: the API, JEI's core (common, library), its Fabric platform code, the two mixins
-    // that tell JEI when the recipes have arrived and when the world is left, and its nested mezz_config. Not JEI's
+    // What of JEI's jar the host takes: the API, JEI's core (common, library), its Fabric platform code, the mixins
+    // that tell JEI when the recipes have arrived, when the player respawns and when the world is left, and mezz_config. Not JEI's
     // screens (gui), its search engine (modshade: Lucene), its mod classes, or its key mapping and chat code.
     var jeiHostJar = tasks.register('jeiHostJar', Jar) {
         archiveFileName = "nei-jei-host-fabric-${minecraft_version}-${jei_version}.jar"
@@ -125,6 +106,7 @@ if (jei_version != 'none') {
         from sourceSets.jeihost.output
         from jeiHostMetadata
         from '../common/src/jeihost/resources' // JEI's MIT license (META-INF/LICENSE-JEI.txt)
+        from(configurations.jeiConfigSource) { into 'META-INF/jars' }
         from({ zipTree(configurations.jeiHostSource.singleFile) }) {
             include 'mezz/jei/api/**', 'mezz/jei/common/**', 'mezz/jei/library/**', 'mezz/jei/package-info.class'
             include 'mezz/jei/fabric/package-info.class', 'mezz/jei/fabric/platform/**', 'mezz/jei/fabric/events/**'
@@ -132,7 +114,8 @@ if (jei_version != 'none') {
             include 'mezz/jei/fabric/ingredients/**', 'mezz/jei/fabric/startup/FabricPluginFinder*'
             include 'mezz/jei/fabric/mixin/package-info.class', 'mezz/jei/fabric/mixin/ClientPacketListenerRecipeUpdateMixin*'
             include 'mezz/jei/fabric/mixin/MinecraftMixin*'
-            include 'assets/jei/**', 'jei.accesswidener', 'META-INF/jars/mezz_config-*.jar'
+            include 'mezz/jei/fabric/mixin/ClientPacketListenerRespawnMixin*'
+            include 'assets/jei/**', 'jei.accesswidener'
             include 'META-INF/services/mezz.jei.common.platform.IPlatformHelper'
             // NEI's own copies in common/src/jeihost replace these: PluginCaller tells HostStarter which plugin failed,
             // RecipeRegistration holds back recipes added from other threads during the background start

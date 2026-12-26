@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
- * NEI's copy of JEI 29.53's class (Just Enough Items, MIT License, Copyright (c) 2014-2015 mezz), used in NEI's JEI
+ * NEI's copy of JEI 29.54's class (Just Enough Items, MIT License, Copyright (c) 2014-2015 mezz), used in NEI's JEI
  * host in place of JEI's own. Changes: tells {@link HostStarter} which plugin threw and what it threw (for client-thread
  * fallback), and runs {@code "Registering recipes"} across worker threads when loading in the background so one slow mod
  * plugin does not block all others; any plugin that throws on a worker is retried serially on the main loader thread.

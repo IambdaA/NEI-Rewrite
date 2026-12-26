@@ -18,7 +18,7 @@ import java.time.Duration;
 import java.util.Optional;
 
 /**
- * NEI's copy of JEI 29.53's class (Just Enough Items, MIT License, Copyright (c) 2014-2015 mezz), used in NEI's JEI
+ * NEI's copy of JEI 29.54's class (Just Enough Items, MIT License, Copyright (c) 2014-2015 mezz), used in NEI's JEI
  * host in place of JEI's own. The only change: {@link #CACHE} uses 16 concurrency stripes, a bounded size of 16,384,
  * and a 10-second expiration instead of {@code concurrencyLevel(1)} with a 1-second expiration, eliminating global
  * lock contention and expiry thrashing across NEI's parallel plugin loader and recipe reader threads.

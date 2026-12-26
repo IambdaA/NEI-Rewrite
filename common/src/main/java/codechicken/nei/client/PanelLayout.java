@@ -25,6 +25,12 @@ final class PanelLayout {
 
     private static String lastQuery = "";
 
+    /** Left edge of the active screen (the recipe window while one is open, else the container screen). */
+    static int windowLeft(AbstractContainerScreen<?> screen) {
+        if (NEIClientEvents.overlayFor(screen) != null) return (screen.width - RecipeOverlay.W) / 2;
+        return screen.leftPos;
+    }
+
     /**
      * Lays the panels out from the screen's current size. Runs every frame (it is cheap), so a screen whose values
      * were not final at init time (the creative inventory) still ends up right.
@@ -33,12 +39,13 @@ final class PanelLayout {
         GuiAreas.refresh(screen); // what other mods draw beside the inventory: the panels keep away from it
         // NEI's panels take their sizes from the screen that shows: with the recipe window open, from that window
         final RecipeOverlay open = NEIClientEvents.overlayFor(screen);
-        final int guiLeft = open != null ? (screen.width - RecipeOverlay.W) / 2 : screen.leftPos;
-        // NEI's ItemPanel.calculateBounds: against the right edge of the screen, as wide as the free space beside a
-        // centred window in whole slots. A window moved to the right (the recipe book) narrows it instead of hiding under it.
-        // world.panels.items (World > Panels Settings) moves the edges in from there.
+        final int guiLeft = windowLeft(screen);
+        // NEI's ItemPanel.calculateBounds: against the right edge of the screen, as wide as the free space beside the
+        // window in whole slots. A window moved to the right (the recipe book) narrows it; a left-aligned window
+        // (NEI Planner) uses the full space on the right. world.panels.items (World > Panels Settings) moves the edges in.
         final int windowW = windowWidth(screen);
-        final int itemsFree = Math.min((screen.width - windowW) / 2, screen.width - guiLeft - windowW) - 4;
+        final int centred = (screen.width - windowW) / 2;
+        final int itemsFree = (guiLeft == centred ? centred : screen.width - guiLeft - windowW) - 4; // NEI's own sum for a centred window
         final int maxW = (screen.width - 176) / 2 - 4;
         final int[] itemPad = NEIConfig.PANEL_ITEMS.pixels(Math.max(1, maxW), Math.max(1, screen.height - 4));
         final int cols = Math.max(0, Math.min(itemsFree - itemPad[2], maxW - itemPad[0] - itemPad[2]) / ItemPanel.SLOT);
@@ -83,6 +90,11 @@ final class PanelLayout {
             // NEI's search field: centered at the bottom, as wide as the window (at most 176) minus 4
             searchW = Math.min(windowW, 176) - 4;
             searchX = (screen.width - searchW) / 2;
+            final int minSearchX = 2 + BAR + 2 + BAR + 2; // clear the wrench and book buttons
+            if (searchX < minSearchX) {
+                searchW = Math.max(20, searchW - (minSearchX - searchX));
+                searchX = minSearchX;
+            }
             searchY = screen.height - BAR - 2;
         }
         HISTORY.layout(right, panelRight, historyTop + 4, historyTop + 4 + ItemPanel.SLOT * rows);
@@ -90,7 +102,7 @@ final class PanelLayout {
 
         // bookmarks: page row on top, grid fills the left edge, page ("namespace") row at the bottom; the wrench and
         // book buttons take the bottom left corner
-        final int toolbar = Toolbar.bottom(screen.width, windowW);
+        final int toolbar = Toolbar.bottom(guiLeft);
         // the panel keeps its whole edge; the slots under other mods' widgets stay empty (BookmarkPanel.maskSlots)
         // NEI: 2 pixels from the top, or right under the utility buttons' rows
         final int bookTop = toolbar == 0 ? 2 : toolbar;
@@ -162,7 +174,7 @@ final class PanelLayout {
      */
     static boolean searchShown(AbstractContainerScreen<?> screen) {
         if (!NEIConfig.SEARCH_CENTERED.getAsBoolean() || NEIClientEvents.overlayFor(screen) != null) return true;
-        return screen.height - screen.imageHeight > 40;
+        return screen.height - (screen.topPos + screen.imageHeight) > BAR;
     }
 
     /** How far the text field sits inside the search widget. 1.20.1 draws its border around the field, later versions inside it. */

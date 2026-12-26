@@ -224,6 +224,15 @@ public final class API {
     }
 
     /**
+     * Draws NEI's open overlay window (recipe window, crafting tree, or modal/presets window) behind another mod's popup
+     * screen, at mouse (-1, -1). Returns true when NEI drew its overlay (so the caller should skip {@code behind.render}).
+     */
+    public static boolean renderBehindOverlay(net.minecraft.client.gui.screens.Screen behind,
+            net.minecraft.client.gui.GuiGraphicsExtractor graphics, float partialTick) {
+        return codechicken.nei.client.PanelRender.renderBehindOverlay(behind, graphics, partialTick);
+    }
+
+    /**
      * Whether NEI draws something of its own over this point of the current screen: a panel, a button, the search or
      * quantity field, an open menu, the recipe window, the crafting tree or another of its windows. While the player drags a
      * stack out of a panel this is true everywhere. The delete mode over a slot does not count. To ask what a click would do

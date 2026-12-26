@@ -101,7 +101,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 /**
- * Starts JEI's library for NEI's JEI host. Based on JEI 29.53's {@code JeiStarter} (Just Enough Items, MIT License,
+ * Starts JEI's library for NEI's JEI host. Based on JEI 29.54's {@code JeiStarter} (Just Enough Items, MIT License,
  * Copyright (c) 2014-2015 mezz).
  * <p>
  * JEI does all of its start on the client thread, so the game froze on world join until every plugin had registered its
