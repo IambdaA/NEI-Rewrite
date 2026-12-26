@@ -61,7 +61,7 @@ final class KeyHotkeys {
 
         // the item zoom keys; Shift + the toggle key, like the other Shift keys, must not be stopped by the modifier
         if (treeWindow == null) {
-            if (ItemZoom.toggleKey(pressed, HotkeyHelp.isShiftDown())) {
+            if (!HotkeyHelp.isCtrlDown() && ItemZoom.toggleKey(pressed, HotkeyHelp.isShiftDown())) {
                 ItemZoom.toggle();
                 event.setCanceled(true);
                 return;

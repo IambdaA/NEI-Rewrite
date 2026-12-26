@@ -98,7 +98,8 @@ final class JeiViewer {
             final Object ingredient = typed.getIngredient();
             if (ingredient instanceof ItemStack stack) return stack;
             final net.minecraft.world.level.material.Fluid fluid = NotEnoughItems.platform().fluidOf(ingredient);
-            return fluid == null ? ItemStack.EMPTY : FluidDisplay.stackOf(fluid, 1);
+            if (fluid != null) return FluidDisplay.stackOf(fluid, 1);
+            return IngredientCarriers.of(typed);
         }
     }
 
