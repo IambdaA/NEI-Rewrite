@@ -83,7 +83,7 @@ final class KeyInput {
                 return;
             }
             if (treeWindow.searchFocused()) {
-                if (key.key() == 257 || key.key() == 335) treeWindow.searchNext(!HotkeyHelp.isShiftDown()); // Enter, keypad Enter
+                if (key.key() == GLFW.GLFW_KEY_ENTER || key.key() == GLFW.GLFW_KEY_KP_ENTER) treeWindow.searchNext(!HotkeyHelp.isShiftDown()); // Enter, keypad Enter
                 else treeWindow.searchBox().keyPressed(key.key(), key.scan(), key.modifiers());
                 return;
             }
