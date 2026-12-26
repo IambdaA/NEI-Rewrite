@@ -19,7 +19,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * NEI's JEI host uses this copy of JEI 30.47's class (Just Enough Items, MIT License, Copyright (c) 2014-2015 mezz) in
+ * NEI's JEI host uses this copy of JEI 30.48's class (Just Enough Items, MIT License, Copyright (c) 2014-2015 mezz) in
  * place of JEI's own. It has two changes. While NEI loads JEI in the background, recipes added from any other thread
  * wait until that load is done (see {@link HostStarter#addLater}). Some mods keep this registration and add recipes
  * that the server sends after you join. JEI started on the client thread, so those additions never overlapped with it.

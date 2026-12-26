@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.5.1
+
+- Mods that ask for JEI 30.48 no longer stop the game from starting on NeoForge when JEI isn't installed. NEI's own JEI library is now 30.48.0.244.
+- Added `API.renderBehindOverlay` so companion overlay mods can render NEI behind their menus.
+- Fixed the anvil's name field stopping accepting letters (and IME input turning off on 26.1.2 and 26.2) after clicking NEI's search or quantity box.
+- Fixed the centred search field hiding one pixel too early, the item panel losing a column beside a centred window, and the toolbar overflowing when there is no room left of the window.
+- Fixed tooltips from another mod's window going missing while NEI is hidden.
+- Fixed `Shift+Ctrl+Z` triggering the item zoom toggle and chemical/non-item lookups in JEI viewer views.
+
 ## 1.5.0
 
 - The recipe window now replaces the inventory screen, as in GTNH's NEI. It used to be drawn over the dimmed inventory. While it is open the inventory's slot keys do nothing, and the inventory key takes you back to the inventory, as Escape does.

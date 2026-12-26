@@ -53,8 +53,8 @@ final class Toolbar {
         return n;
     }
 
-    private static int perRow(int screenWidth, int xSize) {
-        return Math.max(((screenWidth - xSize) / 2 - 4) / 20, 1);
+    private static int perRow(int guiLeft) {
+        return Math.max(0, (guiLeft - 4) / 20);
     }
 
     private static String playerName() {
@@ -203,16 +203,16 @@ final class Toolbar {
         }
     }
 
-    /** How many button rows the toolbar takes (0 when hidden): the bookmark panel starts below them. */
-    static int rows(int screenWidth, int xSize) {
-        if (!visible() || count() == 0) return 0;
-        final int[] last = pos(count() - 1, screenWidth, xSize);
+    /** How many button rows the toolbar takes (0 when hidden or no room left of the window): the bookmark panel starts below them. */
+    static int rows(int guiLeft) {
+        if (!visible() || count() == 0 || perRow(guiLeft) == 0) return 0;
+        final int[] last = pos(count() - 1, guiLeft);
         return (last[1] - MARGIN) / (H + MARGIN) + 1;
     }
 
     /** Bottom edge of the toolbar, or 0 when hidden. */
-    static int bottom(int screenWidth, int xSize) {
-        final int rows = rows(screenWidth, xSize);
+    static int bottom(int guiLeft) {
+        final int rows = rows(guiLeft);
         return rows == 0 ? 0 : MARGIN + rows * (H + MARGIN);
     }
 
@@ -221,8 +221,9 @@ final class Toolbar {
      * beside the inventory (FTB Library's sidebar buttons, areas mods register with JEI, their widgets) is skipped and the
      * button takes the next free cell, so the toolbar never covers another mod's buttons (the panels do the same).
      */
-    private static int[] pos(int index, int screenWidth, int xSize) {
-        final int n = perRow(screenWidth, xSize);
+    private static int[] pos(int index, int guiLeft) {
+        final int n = perRow(guiLeft);
+        if (n == 0) return new int[] { MARGIN, MARGIN };
         final java.util.List<int[]> areas = GuiAreas.current();
         int free = -1;
         for (int cell = 0; cell < 400; cell++) {
@@ -235,11 +236,12 @@ final class Toolbar {
     }
 
     static void render(GuiGraphicsExtractor g, int mx, int my, AbstractContainerScreen<?> screen) {
-        if (!visible()) return;
+        final int guiLeft = PanelLayout.windowLeft(screen);
+        if (!visible() || perRow(guiLeft) == 0) return;
         final List<B> buttons = buttons(screen);
         for (int i = 0; i < buttons.size(); i++) {
             final B b = buttons.get(i);
-            final int[] p = pos(i, screen.width, PanelLayout.windowWidth(screen));
+            final int[] p = pos(i, guiLeft);
             final boolean over = Draw.in(mx, my, p[0], p[1], W, H);
             Draw.button(g, p[0], p[1], W, H, over || b.active());
             if (b.active()) { // NEI marks a switched-on button with a white outline
@@ -259,9 +261,10 @@ final class Toolbar {
 
     /** Whether the point is on a toolbar button. */
     static boolean contains(double mx, double my, AbstractContainerScreen<?> screen) {
-        if (!visible()) return false;
+        final int guiLeft = PanelLayout.windowLeft(screen);
+        if (!visible() || perRow(guiLeft) == 0) return false;
         for (int i = 0; i < count(); i++) {
-            final int[] p = pos(i, screen.width, PanelLayout.windowWidth(screen));
+            final int[] p = pos(i, guiLeft);
             if (Draw.in(mx, my, p[0], p[1], W, H)) return true;
         }
         return false;
@@ -271,9 +274,10 @@ final class Toolbar {
     static boolean click(double mx, double my, int button, AbstractContainerScreen<?> screen) {
         if (!contains(mx, my, screen)) return false;
         if (button != 0 && button != 1) return true;
+        final int guiLeft = PanelLayout.windowLeft(screen);
         final List<B> buttons = buttons(screen);
         for (int i = 0; i < buttons.size(); i++) {
-            final int[] p = pos(i, screen.width, PanelLayout.windowWidth(screen));
+            final int[] p = pos(i, guiLeft);
             if (Draw.in(mx, my, p[0], p[1], W, H)) {
                 if (buttons.get(i).name().equals("delete")) Deleting.button(screen, button == 1); // NEI: the delete button also takes a right click
                 else if (button == 0) buttons.get(i).action().run();

@@ -217,7 +217,7 @@ var jeiHostJar = tasks.register('jeiHostJar', Jar) {
     }
 }
 // JEI's config library (mezz_config, MIT, by mezz) is nested in JEI's jar and JEI's core needs it: nest it here too
-var jeiHostConfigLib = tasks.register('jeiHostConfigLib', Copy) {
+var jeiHostConfigLib = tasks.register('jeiHostConfigLib', Sync) {
     if (mezzConfigVersion) {
         from configurations.jeiConfigSource
     } else {

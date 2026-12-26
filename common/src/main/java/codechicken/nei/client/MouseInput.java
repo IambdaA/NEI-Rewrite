@@ -90,6 +90,7 @@ final class MouseInput {
                 } else {
                     searchBox.mouseClicked(mouse, false);
                 }
+                blurScreen(screen); // first: on 26.1.2 and 26.2 any text box that loses focus switches the game's IME input off
                 searchBox.setFocused(true);
                 event.setCanceled(true);
                 return;
@@ -99,7 +100,10 @@ final class MouseInput {
 
         if (quantityShown ? QUANTITY.click(mx, my, button, HotkeyHelp.isCtrlDown(), HotkeyHelp.isShiftDown())
                 : blurQuantity()) {
-            if (QUANTITY.focused() && searchBox != null) searchBox.setFocused(false);
+            if (QUANTITY.focused()) {
+                if (searchBox != null) searchBox.setFocused(false);
+                blurScreen(screen);
+            }
             event.setCanceled(true);
             return;
         }
@@ -264,6 +268,18 @@ final class MouseInput {
         final var container = (AbstractContainerScreen<?>) event.getScreen();
         final var slot = container.hoveredSlot;
         FastTransfer.after(container.getMenu(), slot == null ? -999 : container.getMenu().slots.indexOf(slot));
+    }
+
+    /**
+     * Takes the keyboard away from a text box of the screen itself. One that never gives it up (the anvil's name field) stays
+     * the screen's focus, or it would show a cursor and take no letters once NEI's field is left again.
+     */
+    private static void blurScreen(Screen screen) {
+        if (screen.getFocused() instanceof net.minecraft.client.gui.components.EditBox box) {
+            box.setFocused(false);
+            if (box.isFocused()) return;
+        }
+        screen.setFocused(null);
     }
 
     private static boolean blurQuantity() {
@@ -440,12 +456,19 @@ final class MouseInput {
         }
         final RecipeOverlay open = overlayFor(screen);
         if (open != null && open.contains(mx, my)) return;
-        if (open == null && GhostTargets.drop(screen, mx, my, held)) return;
+        if (open == null && GhostTargets.drop(screen, mx, my, held)) {
+            if (screen instanceof AbstractContainerScreen<?> c && c.getMenu().slots.isEmpty()) ItemDrag.end();
+            return;
+        }
         if (PanelLayout.overSearch(mx, my)) {
             searchBox.setValue(codechicken.nei.search.SearchParser.escapedText(held.getHoverName().getString()));
             return;
         }
         if (open == null && screen instanceof AbstractContainerScreen<?> container && inWindow(container, mx, my)) {
+            if (container.getMenu().slots.isEmpty()) {
+                ItemDrag.end();
+                return;
+            }
             final var slot = container.hoveredSlot;
             if (slot != null && !ItemDrag.dropInto(container, slot, button)) ItemDrag.end();
             return;

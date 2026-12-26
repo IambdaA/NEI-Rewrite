@@ -139,12 +139,14 @@ if (jei_version != 'none') {
     var jeiHostMetadata = tasks.register('jeiHostMetadata', ProcessResources) {
         inputs.property 'jei_version', jei_version
         inputs.files configurations.jeiHostSource, configurations.jeiConfigSource
-        expand jei_version: jei_version, mezz_config_jar: "${-> mezzConfigJar.get()}"
+        // JEI's mixin that lets go of the old player after a respawn or a dimension change; JEI 30 (26.2) has none
+        expand jei_version: jei_version, mezz_config_jar: "${-> mezzConfigJar.get()}",
+                respawn_mixin: minecraft_version == '26.2' ? '' : ' "ClientPacketListenerRespawnMixin",'
         from 'src/jeihost/templates'
         into layout.buildDirectory.dir('generated/jeiHostMetadata')
     }
-    // What of JEI's jar the host takes: the API, JEI's core (common, library), its Fabric platform code, the two mixins
-    // that tell JEI when the recipes have arrived and when the world is left, and its nested mezz_config. Not JEI's
+    // What of JEI's jar the host takes: the API, JEI's core (common, library), its Fabric platform code, the mixins
+    // that tell JEI when the recipes have arrived, when the player respawns and when the world is left, and its nested mezz_config. Not JEI's
     // screens (gui), its search engine (modshade: Lucene), its mod classes, or its key mapping and chat code.
     var jeiHostJar = tasks.register('jeiHostJar', Jar) {
         archiveFileName = "nei-jei-host-fabric-${minecraft_version}-${jei_version}.jar"
@@ -160,6 +162,7 @@ if (jei_version != 'none') {
             include 'mezz/jei/fabric/ingredients/**', 'mezz/jei/fabric/startup/FabricPluginFinder*'
             include 'mezz/jei/fabric/mixin/package-info.class', 'mezz/jei/fabric/mixin/ClientPacketListenerRecipeUpdateMixin*'
             include 'mezz/jei/fabric/mixin/MinecraftMixin*'
+            include 'mezz/jei/fabric/mixin/ClientPacketListenerRespawnMixin*'
             include 'assets/jei/**', 'jei.accesswidener', 'META-INF/jars/mezz_config-*.jar'
             include 'META-INF/services/mezz.jei.common.platform.IPlatformHelper'
             // NEI's own copies in common/src/jeihost replace these: PluginCaller tells HostStarter which plugin failed,

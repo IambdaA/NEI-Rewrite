@@ -20,7 +20,7 @@ import net.minecraft.world.item.ItemStack;
  * Also the start of each frame (layout, search history, tooltips) and the Alt help box over the container's slots.
  * Input is in {@link MouseInput} and {@link KeyInput}.
  */
-final class PanelRender {
+public final class PanelRender {
 
     private PanelRender() {}
 
@@ -190,8 +190,43 @@ final class PanelRender {
         if (ItemTooltip.drawingPage()) return false; // a recipe page's own tooltip, drawn by its category
         final Screen screen = Screens.current();
         // a window over the screen (recipes, crafting tree, presets) hides the slots under it, and their tooltips too
-        return screen != null && (overlayFor(screen) != null || treeFor(screen) != null || presetsFor(screen) != null
+        return active(screen) && (overlayFor(screen) != null || treeFor(screen) != null || presetsFor(screen) != null
                 || !slotHelpStack(screen).isEmpty());
+    }
+
+    /**
+     * Draws NEI's open overlay window (recipe window, crafting tree, or modal/presets window) behind another mod's popup
+     * screen, at mouse (-1, -1) so nothing hovers or shows tooltips. Returns false when no NEI overlay is open on {@code behind}.
+     */
+    public static boolean renderBehindOverlay(Screen behind, net.minecraft.client.gui.GuiGraphicsExtractor graphics, float partialTick) {
+        if (behind == null || !active(behind)) return false;
+        final RecipeOverlay open = overlayFor(behind);
+        final CraftingTreeOverlay treeWindow = treeFor(behind);
+        final ModalWindow modalWindow = presetsFor(behind);
+        if (open == null && treeWindow == null && modalWindow == null) return false;
+
+        if (treeWindow != null) {
+            treeWindow.render(graphics, -1, -1, behind.width, behind.height, false);
+            if (open != null) {
+                graphics.fill(0, 0, behind.width, behind.height, 0x90000000);
+                open.render(graphics, -1, -1, behind.width, behind.height);
+            }
+            return true;
+        }
+        if (modalWindow != null) {
+            if (modalWindow instanceof PresetsWindow) {
+                graphics.fillGradient(0, 0, behind.width, behind.height, 0xC0101010, 0xD0101010);
+            }
+            modalWindow.render(graphics, -1, -1, behind.width, behind.height);
+            return true;
+        }
+        graphics.fillGradient(0, 0, behind.width, behind.height, 0xC0101010, 0xD0101010);
+        SidebarMover.draw(behind, graphics, -1, -1, partialTick);
+        drawPanels(graphics, -1, -1, behind);
+        drawControls(graphics, -1, -1, partialTick, behind);
+        if (SubsetMenu.isOpen()) drawSubsets(graphics, -1, -1, behind);
+        open.render(graphics, -1, -1, behind.width, behind.height);
+        return true;
     }
 
     public static void onRender(ScreenEv event) {
